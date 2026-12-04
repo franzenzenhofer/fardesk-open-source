@@ -1,4 +1,5 @@
 import FardeskDemo
+import FardeskSearch
 import FardeskStore
 import Observation
 import SwiftUI
@@ -14,6 +15,8 @@ final class DemoMode {
         let id = UUID()
         let model: AppModel
         let coordinator = SessionCoordinator()
+        /// The chat search over the demo's chats (its own index, like its own model).
+        let searchFeed: SearchFeed?
     }
 
     private(set) var running: Running?
@@ -22,8 +25,21 @@ final class DemoMode {
     func enter() {
         guard running == nil else { return }
         do {
-            let model = AppModel.makeDemo(world: try DemoWorld())
-            running = Running(model: model)
+            var trouble = DemoTrouble(
+                refuseFirstSend: DebugFlags.refuseFirstSend, slowUploads: DebugFlags.slowUploads,
+                slowPictures: DebugFlags.slowPictures, failPictures: DebugFlags.failPictures
+            )
+            trouble.failFirstStart = DebugFlags.failFirstStart
+            trouble.manyAgents = DebugFlags.manyAgents
+            trouble.slowOlderRows = DebugFlags.slowOlderRows
+            trouble.onCall = { name in Task { @MainActor in TapClock.count("demo.\(name)") } }
+            let world = try DemoWorld(
+                longChatRows: DebugFlags.longChatRows, olderChats: DebugFlags.olderChats, trouble: trouble, oneComputer: DebugFlags.demoOneComputer,
+                computers: DebugFlags.demoComputers
+            )
+            let model = AppModel.makeDemo(world: world, firstPageRows: DebugFlags.firstPageRows, draftsFolder: Self.keptDraftsFolder)
+            model.demoActionsAllowed = Self.isDemoActionsLaunch
+            running = Running(model: model, searchFeed: try? SearchFeed.following(model))
             failure = nil
             Task { await model.start() }
         } catch {
@@ -35,20 +51,46 @@ final class DemoMode {
         running?.model.endDemo()
         running = nil
     }
+
+    /// `-FardeskDemoDrafts keep` (Debug only): the demo's drafts live in one folder that outlives a restart, so the draft
+    /// tour finds its draft after relaunching the app; `fresh` empties the folder first. Otherwise they go with the demo.
+    private static var keptDraftsFolder: URL? {
+        guard let mode = DebugFlags.demoDrafts else { return nil }
+        let folder = FileManager.default.temporaryDirectory.appending(path: "fardesk-demo-drafts", directoryHint: .isDirectory)
+        if mode == "fresh" { try? FileManager.default.removeItem(at: folder) }
+        return folder
+    }
+
+    /// Launch argument `-FardeskDemoActions YES` (Debug builds only): the flow tour walks whole flows in the demo, so
+    /// its buttons act on the pretend machines instead of being greyed. A shipped demo never acts.
+    private static var isDemoActionsLaunch: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: "FardeskDemoActions")
+        #else
+        false
+        #endif
+    }
 }
 
 /// The demo notice is content, never an overlay on the navigation bar or toolbar (ticket #98): the first row of the
-/// sessions list, with the way out, and a one-line `DemoNoticeLine` at the top of every other demo screen. Both are
-/// plain text in the body font, so they grow with Dynamic Type and wrap instead of covering anything.
+/// sessions list, with the way out (`DemoNoticeRow`). `DemoNoticeLine` is the same sentence without the button, for a
+/// screen without a list. One sentence in one style, plain body text, so it grows with Dynamic Type and wraps.
+private struct DemoNoticeText: View {
+    var body: some View {
+        Text("Demo: sample data, nothing leaves this device.")
+            .font(.body.weight(.semibold))
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct DemoNoticeRow: View {
     @Environment(DemoMode.self) private var demo
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            (Text("Demo ").bold() + Text("Sample data. Nothing leaves this device."))
-                .font(.body)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("demo-tag")
+            DemoNoticeText().accessibilityIdentifier("demo-tag")
             Button("Leave demo") { demo.leave() }
                 .buttonStyle(.fardeskSecondary)
                 .accessibilityIdentifier("demo-leave")
@@ -58,17 +100,12 @@ struct DemoNoticeRow: View {
     }
 }
 
-/// The one line at the top of the content of a demo screen (a session, the new-session form, Settings).
 struct DemoNoticeLine: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         if model.isDemo {
-            Text("Demo: sample data, nothing leaves this device.")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            DemoNoticeText()
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
                 .accessibilityIdentifier("demo-notice-line")

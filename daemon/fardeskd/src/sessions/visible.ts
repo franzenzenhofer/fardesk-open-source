@@ -1,19 +1,24 @@
-// Which sessions clients (app, CLI, hub) see: every live session, plus only the newest ended ones of the
-// last weeks. On 2026-11-16 the three machines reported 436 sessions, 415 of them ended and 269 from test
+// Which sessions clients (app, CLI, hub) see: ongoing and recent ones. Every live session that works, waits or moved
+// lately, plus only the newest ended ones of the last days. Pinned sessions always stay. On 2026-11-16 the three machines reported 436 sessions, 415 of them ended and 269 from test
 // folders; each hub probe re-sent that whole list to the phone. The coordinator still reads the full store.
 import { existsSync } from "node:fs";
 import { sep } from "node:path";
 import type { SessionSummary } from "../contract/schema.js";
 
-const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+
+/** The name the app gives the helper chat that "Fix it" starts ("Fix it: <title>"): once ended it has done its job. */
+export const FIX_IT_NAME_PREFIX = "Fix it: ";
 
 /**
- * endedWithinDays / maxEnded: the window and cap for ended sessions. hiddenRoots: folders whose ended sessions
+ * endedWithinHours / maxEnded: the window and cap for ended sessions. hiddenRoots: folders whose ended sessions
  * are clutter (the OS temp dirs test runs use, the coordinator's own folder: its old sessions are not projects).
  */
 export type ListRules = {
   now: number;
-  endedWithinDays: number;
+  endedWithinHours: number;
+  /** A live session that only sits there (idle, nothing in the background) for this long leaves the list until it moves again. */
+  quietAfterHours: number;
   maxEnded: number;
   hiddenRoots: readonly string[];
   /** Ids the user removed from the list: an ended session of them is left out, also when pinned; a session that runs again is shown. */
@@ -24,9 +29,17 @@ export type ListRules = {
 
 export const isUnder = (path: string, root: string): boolean => path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
 
+const ageMs = (session: SessionSummary, rules: ListRules): number => rules.now - Date.parse(session.updatedAt);
+
+/** A live session nobody is waiting on and that has not moved for the quiet limit: a tab left open, not ongoing work. */
+function isQuiet(session: SessionSummary, rules: ListRules): boolean {
+  return session.status === "idle" && session.background === 0 && ageMs(session, rules) >= rules.quietAfterHours * HOUR_MS;
+}
+
 function worthListing(session: SessionSummary, rules: ListRules): boolean {
   if (rules.hiddenRoots.some((root) => isUnder(session.cwd, root))) return false;
-  if (rules.now - Date.parse(session.updatedAt) > rules.endedWithinDays * DAY_MS) return false;
+  if (session.label.name?.startsWith(FIX_IT_NAME_PREFIX) === true) return false;
+  if (ageMs(session, rules) > rules.endedWithinHours * HOUR_MS) return false;
   return (rules.folderExists ?? existsSync)(session.cwd);
 }
 
@@ -38,5 +51,6 @@ export function visibleSessions(sessions: SessionSummary[], rules: ListRules): S
     if (kept.size >= rules.maxEnded) break;
     if (worthListing(session, rules)) kept.add(session.id);
   }
-  return sessions.filter((session) => !isHidden(session) && (session.status !== "ended" || session.label.pinned || kept.has(session.id)));
+  const listed = (session: SessionSummary): boolean => (session.status === "ended" ? kept.has(session.id) : !isQuiet(session, rules));
+  return sessions.filter((session) => !isHidden(session) && (session.label.pinned || listed(session)));
 }

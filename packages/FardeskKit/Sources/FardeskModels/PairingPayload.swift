@@ -18,22 +18,10 @@ public struct PairingPayload: Codable, Sendable, Hashable {
     /// The shortest code the daemon issues (and accepts): 32 characters.
     public static let minimumCodeLength = 32
 
-    private struct AnyKey: CodingKey {
-        let stringValue: String
-        let intValue: Int? = nil
-        init?(stringValue: String) { self.stringValue = stringValue }
-        init?(intValue: Int) { return nil }
-    }
-
-    /// Strict like the daemon's schema: http address on a tailnet address (`MachineAddress`), a code of at least 32 characters, no unknown keys.
+    /// Tolerant reading (VERSIONING.md): a key a newer app added is ignored, so an optional field never breaks
+    /// pairing for an older app. Every check on what is read stays: http address on a tailnet address
+    /// (`MachineAddress`), a code of at least 32 characters, a known contract version.
     public init(from decoder: any Decoder) throws {
-        let known = Set(["v", "name", "url", "code", "hub"])
-        let anyKeys = try decoder.container(keyedBy: AnyKey.self)
-        if let unknown = anyKeys.allKeys.map(\.stringValue).filter({ !known.contains($0) }).sorted().first {
-            throw DecodingError.dataCorrupted(
-                .init(codingPath: decoder.codingPath, debugDescription: "Unknown key in the pairing link: \(unknown)")
-            )
-        }
         let c = try decoder.container(keyedBy: CodingKeys.self)
         v = try c.decode(ContractVersion.self, forKey: .v)
         name = try c.decode(String.self, forKey: .name)

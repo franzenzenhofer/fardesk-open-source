@@ -5,3 +5,6 @@
 FARDESK_BUNDLE_PREFIX = com.example
 // Your Apple developer team id; empty = choose the team in Xcode.
 FARDESK_TEAM_ID =
+// The push relay of this build (https, write // as /$()/ because xcconfig treats // as a comment). Empty: the app never offers it.
+// Example: FARDESK_PUSH_RELAY_URL = https:/$()/relay.example.com
+FARDESK_PUSH_RELAY_URL =

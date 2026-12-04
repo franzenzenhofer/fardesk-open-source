@@ -1,20 +1,28 @@
 // What the hub remembers of one peer: its machine, its sessions and the latest activity rows of some sessions.
-import type { Activity, ActivityPage, Machine, SessionSummary, StreamEvent } from "../contract/schema.js";
+import type { SessionSummary } from "../contract/schema.js";
 import { BROKER_ID_PREFIX } from "../permissions/broker.js";
+import type { PeerActivity, PeerActivityPage, PeerMachine, PeerStreamEvent } from "./tolerantPeer.js";
 
 export const MAX_CACHED_ROWS = 200;
 
-type Feed = { rows: Activity[]; hasMore: boolean };
+type Feed = { rows: PeerActivity[]; hasMore: boolean };
 
 export type PeerCache = {
-  machine(): Machine | null;
-  setMachine(machine: Machine): void;
+  machine(): PeerMachine | null;
+  setMachine(machine: PeerMachine): void;
   sessions(): SessionSummary[];
   /** Applies one upstream stream event (hello replaces everything the stream told us before). */
-  apply(event: StreamEvent): void;
+  apply(event: PeerStreamEvent): void;
   /** The newest `limit` cached rows of the session, or null when no page of it was fetched yet. */
-  page(sessionId: string, limit: number): ActivityPage | null;
-  seed(sessionId: string, page: ActivityPage): void;
+  page(sessionId: string, limit: number): PeerActivityPage | null;
+  seed(sessionId: string, page: PeerActivityPage): void;
+  /**
+   * Fetches the first page of a session's feed and installs it. Events that arrive while the page is on its way are
+   * held back and merged after it (by row id), so the newest row is never lost; concurrent callers share one fetch, so
+   * an older snapshot cannot replace a newer one. `fetchFirst` resolves to null when there is nothing to cache (an
+   * error answer, a page the hub cannot read). Resolves to whether a feed is cached now.
+   */
+  loadFeed(sessionId: string, fetchFirst: () => Promise<PeerActivityPage | null>): Promise<boolean>;
   /**
    * Takes the peer's own session list, read over HTTP from `readStartedAt` on (ms epoch), into the cache (feeds stay).
    * The stream never says that a session went away, so without this the hub keeps stale sessions "working" forever.
@@ -29,7 +37,17 @@ export type SessionDiff =
   | { kind: "changed"; sessions: SessionSummary[] }
   | { kind: "removed"; sessions: SessionSummary[] };
 
-type State = { machine: Machine | null; sessions: Map<string, SessionSummary>; feeds: Map<string, Feed>; touched: Map<string, number> };
+type State = {
+  machine: PeerMachine | null;
+  sessions: Map<string, SessionSummary>;
+  feeds: Map<string, Feed>;
+  touched: Map<string, number>;
+  /** Rows that arrived for a feed whose first page is still being fetched. */
+  held: Map<string, PeerActivity[]>;
+  loads: Map<string, Promise<boolean>>;
+  /** Counts hellos: a first page that was requested before one is older than what the hello cleared. */
+  epoch: number;
+};
 
 const isNewerThanRead = (state: State, id: string, readStartedAt: number): boolean => (state.touched.get(id) ?? 0) >= readStartedAt;
 
@@ -50,7 +68,7 @@ function reconcile(state: State, next: SessionSummary[], readStartedAt: number):
   return changed.length === 0 ? { kind: "none" } : { kind: "changed", sessions: changed };
 }
 
-function upsert(feed: Feed, activity: Activity): void {
+function upsert(feed: Feed, activity: PeerActivity): void {
   const index = feed.rows.findIndex((row) => row.id === activity.id);
   if (index === -1) feed.rows.push(activity);
   else feed.rows[index] = activity;
@@ -63,12 +81,12 @@ function upsert(feed: Feed, activity: Activity): void {
 // The peer's own feed lists a broker request (`req-...` id) only while it is pending: once answered, the
 // transcript row of the same tool call (its own `toolu_` id) is the one record. The stream still carries the
 // resolved request, so the cache must drop it, or an answered question shows twice (F5, 2026-11-16).
-function isResolvedRequest(activity: Activity): boolean {
+function isResolvedRequest(activity: PeerActivity): boolean {
   const isRequest = activity.kind === "permission" || activity.kind === "question" || activity.kind === "dialog";
-  return isRequest && activity.id.startsWith(BROKER_ID_PREFIX) && activity.state !== "pending";
+  return isRequest && activity.id.startsWith(BROKER_ID_PREFIX) && activity["state"] !== "pending";
 }
 
-function applyActivity(feed: Feed, activity: Activity): void {
+function applyActivity(feed: Feed, activity: PeerActivity): void {
   if (!isResolvedRequest(activity)) {
     upsert(feed, activity);
     return;
@@ -77,8 +95,9 @@ function applyActivity(feed: Feed, activity: Activity): void {
   if (index !== -1) feed.rows.splice(index, 1);
 }
 
-function applyEvent(state: State, event: StreamEvent): void {
+function applyEvent(state: State, event: PeerStreamEvent): void {
   if (event.type === "hello") {
+    state.epoch += 1;
     state.machine = event.machine;
     state.sessions.clear();
     state.touched.clear();
@@ -93,10 +112,36 @@ function applyEvent(state: State, event: StreamEvent): void {
   } else if (event.type === "activity") {
     const feed = state.feeds.get(event.sessionId);
     if (feed !== undefined) applyActivity(feed, event.activity);
+    else state.held.get(event.sessionId)?.push(event.activity);
   }
 }
 
-function pageOf(feed: Feed, limit: number): ActivityPage {
+function install(state: State, sessionId: string, page: PeerActivityPage): void {
+  const feed: Feed = { rows: [...page.items], hasMore: page.nextBefore !== null };
+  state.feeds.set(sessionId, feed);
+  for (const activity of state.held.get(sessionId) ?? []) applyActivity(feed, activity);
+}
+
+function loadFeed(state: State, sessionId: string, fetchFirst: () => Promise<PeerActivityPage | null>): Promise<boolean> {
+  const running = state.loads.get(sessionId);
+  if (running !== undefined) return running;
+  const epoch = state.epoch;
+  state.held.set(sessionId, []);
+  const load = fetchFirst().then(
+    (page) => {
+      if (page === null || epoch !== state.epoch) return false;
+      install(state, sessionId, page);
+      return true;
+    },
+  ).finally(() => {
+    state.held.delete(sessionId);
+    state.loads.delete(sessionId);
+  });
+  state.loads.set(sessionId, load);
+  return load;
+}
+
+function pageOf(feed: Feed, limit: number): PeerActivityPage {
   const start = Math.max(0, feed.rows.length - limit);
   const items = feed.rows.slice(start);
   const older = start > 0 || feed.hasMore;
@@ -104,7 +149,7 @@ function pageOf(feed: Feed, limit: number): ActivityPage {
 }
 
 export function createPeerCache(): PeerCache {
-  const state: State = { machine: null, sessions: new Map(), feeds: new Map(), touched: new Map() };
+  const state: State = { machine: null, sessions: new Map(), feeds: new Map(), touched: new Map(), held: new Map(), loads: new Map(), epoch: 0 };
   return {
     machine: () => state.machine,
     setMachine(next): void {
@@ -114,7 +159,7 @@ export function createPeerCache(): PeerCache {
     apply(event): void {
       applyEvent(state, event);
     },
-    page(sessionId, limit): ActivityPage | null {
+    page(sessionId, limit): PeerActivityPage | null {
       const feed = state.feeds.get(sessionId);
       if (feed === undefined) return null;
       const holdsLess = feed.rows.length < Math.min(limit, MAX_CACHED_ROWS);
@@ -123,6 +168,7 @@ export function createPeerCache(): PeerCache {
     seed(sessionId, page): void {
       state.feeds.set(sessionId, { rows: [...page.items], hasMore: page.nextBefore !== null });
     },
+    loadFeed: (sessionId, fetchFirst) => loadFeed(state, sessionId, fetchFirst),
     reconcileSessions: (sessions, readStartedAt) => reconcile(state, sessions, readStartedAt),
   };
 }

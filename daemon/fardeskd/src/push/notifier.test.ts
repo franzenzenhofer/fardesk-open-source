@@ -1,88 +1,8 @@
-import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { APNS_TEST_CERT, startApnsServer } from "../../test/support/apnsServer.js";
-import type { ApnsTestServer } from "../../test/support/apnsServer.js";
-import { makeTempDir, sleep, waitUntil } from "../../test/support/env.js";
-import type { PushContent } from "../config/config.js";
-import { sessionSummaryFixtures } from "../contract/fixturesSessions.js";
-import { sessionSummarySchema } from "../contract/schema.js";
-import type { Activity, NotificationType, SessionSummary } from "../contract/schema.js";
-import { createBus } from "../core/bus.js";
-import { createLogger } from "../core/log.js";
-import { createApnsClient } from "./apns.js";
-import type { ApnsClient } from "./apns.js";
-import { createDeviceStore } from "./deviceStore.js";
-import type { DeviceStore } from "./deviceStore.js";
-import { DONE_BODY_MAX_CHARS, REQUEST_BODY_MAX_CHARS, createNotifier } from "./notifier.js";
-import type { Notifier } from "./notifier.js";
-
-const TOKEN_A = "aa".repeat(32);
-const TOKEN_B = "bb".repeat(32);
-const ALL: NotificationType[] = ["done", "permission", "question", "ended"];
-const NOW = "2026-11-15T10:00:00.000Z";
-
-const servers: ApnsTestServer[] = [];
-const clients: ApnsClient[] = [];
-const notifiers: Notifier[] = [];
-
-afterEach(async () => {
-  for (const notifier of notifiers.splice(0)) notifier.close();
-  for (const client of clients.splice(0)) client.close();
-  for (const server of servers.splice(0)) await server.stop();
-});
-
-type Setup = {
-  bus: ReturnType<typeof createBus>;
-  sandbox: ApnsTestServer;
-  production: ApnsTestServer;
-  devices: DeviceStore;
-  notifier: Notifier;
-  logs: string[];
-  muted: Set<string>;
-  state: { paused: boolean; working: Set<string>; unknown: Set<string>; settled: Set<string> };
-};
-
-type Options = { enabled?: NotificationType[]; withApns?: boolean; doneDelayMs?: number; content?: PushContent };
-
-async function setup(options: Options = {}): Promise<Setup> {
-  const sandbox = await startApnsServer();
-  const production = await startApnsServer();
-  servers.push(sandbox, production);
-  const client = createApnsClient({
-    tokenSource: { token: (): string => "jwt" },
-    topic: "com.example.fardesk",
-    hosts: { sandbox: sandbox.host, production: production.host },
-    ca: APNS_TEST_CERT,
-  });
-  clients.push(client);
-  const bus = createBus();
-  const logs: string[] = [];
-  const muted = new Set<string>();
-  const state = { paused: false, working: new Set<string>(), unknown: new Set<string>(), settled: new Set<string>() };
-  const devices = createDeviceStore(join(makeTempDir(), "devices.json"), () => new Date(NOW));
-  const notifier = createNotifier({
-    bus,
-    apns: options.withApns === false ? null : client,
-    devices,
-    describe: (id) => ({ title: `Title of ${id}`, summary: id === "s-quiet" ? "" : "Session summary" }),
-    isMuted: (id) => muted.has(id),
-    notificationsEnabled: options.enabled ?? ALL,
-    machineName: "mac-mini",
-    content: options.content ?? "full",
-    isPaused: () => state.paused,
-    isWorking: (id) => state.working.has(id),
-    isKnown: (id) => !state.unknown.has(id),
-    stillWaiting: (_id, requestId) => !state.settled.has(requestId),
-    doneDelayMs: options.doneDelayMs ?? 0,
-    log: createLogger((line) => logs.push(line), () => new Date(NOW)),
-  });
-  notifiers.push(notifier);
-  return { bus, sandbox, production, devices, notifier, logs, muted, state };
-}
-
-function register(devices: DeviceStore, token: string, notifications: NotificationType[], environment: "sandbox" | "production" = "sandbox"): void {
-  devices.upsert({ apnsToken: token, environment, name: "iPhone", notifications });
-}
+import { describe, expect, it } from "vitest";
+import { sleep, waitUntil } from "../../test/support/env.js";
+import { ALL, NOW, TOKEN_A, TOKEN_B, payload, register, session, setup } from "../../test/support/notifierRig.js";
+import type { Activity } from "../contract/schema.js";
+import { COLD_WAIT_BODY, DEFAULT_DONE_DELAY_MS, DONE_BODY_MAX_CHARS, REQUEST_BODY_MAX_CHARS } from "./notifier.js";
 
 const permission = (state: "pending" | "allowed" = "pending"): Extract<Activity, { kind: "permission" }> => ({
   id: "req-r1",
@@ -98,12 +18,6 @@ const permission = (state: "pending" | "allowed" = "pending"): Extract<Activity,
 });
 
 const question: Extract<Activity, { kind: "question" }> = { id: "req-q1", ts: NOW, kind: "question", requestId: "q1", text: "Tea or coffee?", options: ["Tea", "Coffee"], state: "pending" };
-const session = (status: SessionSummary["status"], id = "s1", summary = "All fine"): SessionSummary => ({ ...sessionSummarySchema.parse(sessionSummaryFixtures.working), id, title: "t", cwd: "/work", status, waitingFor: null, summary, startedAt: NOW, updatedAt: NOW });
-
-function payload(server: ApnsTestServer, index = 0): { aps: Record<string, unknown> } & Record<string, string> {
-  return JSON.parse(server.requests[index]?.body ?? "{}") as { aps: Record<string, unknown> } & Record<string, string>;
-}
-
 describe("requests that need an answer", () => {
   it("pushes a pending permission request with category, title, body and data", async () => {
     const { bus, sandbox, devices } = await setup();
@@ -136,6 +50,18 @@ describe("requests that need an answer", () => {
     await waitUntil(() => sandbox.requests.length === 1);
     expect(payload(sandbox).aps).toMatchObject({ alert: { body: "Tea or coffee?" }, category: "QUESTION" });
     expect(payload(sandbox)["requestId"]).toBe("q1");
+  });
+
+  it("says what Fardesk's own cold question is about, and keeps Claude Code's dialogs as before (#237)", async () => {
+    const { bus, sandbox, devices } = await setup();
+    register(devices, TOKEN_A, ALL);
+    const dialog = (requestId: string, payloadOf: Record<string, unknown>): Activity => ({ id: `req-${requestId}`, ts: NOW, kind: "dialog", requestId, dialogKind: "cold_resume_quota", payload: payloadOf, choices: ["resume"], state: "pending" });
+    bus.publish({ type: "activity", sessionId: "s1", activity: dialog("d1", { askedBy: "fardesk", contextTokens: 150_000 }) });
+    await waitUntil(() => sandbox.requests.length === 1);
+    expect(payload(sandbox).aps).toMatchObject({ alert: { body: COLD_WAIT_BODY }, category: "QUESTION" });
+    bus.publish({ type: "activity", sessionId: "s2", activity: dialog("d2", { contextTokens: 150_000 }) });
+    await waitUntil(() => sandbox.requests.length === 2);
+    expect(payload(sandbox, 1).aps).toMatchObject({ alert: { body: "Claude Code needs your decision" } });
   });
 
   it("does not push for resolved requests, other activities or other events", async () => {
@@ -205,6 +131,28 @@ describe("push content generic", () => {
     expect(alerts).toContainEqual({ title: "Fardesk", body: "A session on mac-mini needs you" });
     expect(alerts).toContainEqual({ title: "Fardesk", body: "A session on mac-mini is done" });
     expect(alerts).toContainEqual({ title: "Fardesk", body: "A session on mac-mini has ended" });
+  });
+});
+
+describe("a renamed machine (#149)", () => {
+  it("says the display name in the generic text and keeps the configured name in data.machine", async () => {
+    const { bus, sandbox, devices } = await setup({ content: "generic", displayName: "Office Mac" });
+    register(devices, TOKEN_A, ALL);
+    bus.publish({ type: "activity", sessionId: "s1", activity: permission() });
+    await waitUntil(() => sandbox.requests.length === 1);
+    expect(payload(sandbox).aps["alert"]).toEqual({ title: "Fardesk", body: "A session on Office Mac needs you" });
+    expect(payload(sandbox)["machine"]).toBe("mac-mini");
+  });
+});
+
+describe("a notice about another machine's chat (#261)", () => {
+  it("shows its words as written also in generic mode and opens the chat on that machine", async () => {
+    const { sandbox, devices, notifier } = await setup({ content: "generic" });
+    register(devices, TOKEN_A, ALL);
+    expect(await notifier.notice({ machine: "Laptop", sessionId: "s9", title: "Message not sent", body: "A message the hub kept for Laptop was not taken there." })).toBe(1);
+    expect(payload(sandbox).aps["alert"]).toEqual({ title: "Message not sent", body: "A message the hub kept for Laptop was not taken there." });
+    expect(payload(sandbox)["machine"]).toBe("Laptop");
+    expect(payload(sandbox)["sessionId"]).toBe("s9");
   });
 });
 
@@ -318,6 +266,22 @@ describe("withdrawing a request push once it is handled", () => {
     await waitUntil(() => sandbox.requests.length === 2);
     expect(sandbox.requests[1]?.headers["apns-collapse-id"]).toBe("s1:QUESTION");
     expect(payload(sandbox, 1)["kind"]).toBe("resolved");
+  });
+
+  it("withdraws the push of a session that was muted or paused after the push went out (#112: mute and pause do not stop it)", async () => {
+    const { bus, sandbox, devices, muted, state } = await setup();
+    register(devices, TOKEN_A, ALL);
+    bus.publish({ type: "activity", sessionId: "s1", activity: permission() });
+    bus.publish({ type: "activity", sessionId: "s2", activity: { ...question } });
+    await waitUntil(() => sandbox.requests.length === 2);
+    muted.add("s1");
+    state.paused = true;
+    bus.publish({ type: "activity", sessionId: "s1", activity: permission("allowed") });
+    bus.publish({ type: "activity", sessionId: "s2", activity: { ...question, state: "answered" } });
+    await waitUntil(() => sandbox.requests.length === 4);
+    expect(sandbox.requests.slice(2).map((request) => request.headers["apns-collapse-id"]).sort()).toEqual(["s1:PERMISSION", "s2:QUESTION"]);
+    expect(payload(sandbox, 2)["kind"]).toBe("resolved");
+    expect(payload(sandbox, 3)["kind"]).toBe("resolved");
   });
 
   it("sends the withdrawal once, only for a request that had a push, and keeps generic mode generic", async () => {
@@ -454,6 +418,34 @@ describe("pause, quiet period and logging", () => {
     expect(sandbox.requests).toHaveLength(0);
   });
 
+  it("holds done while background jobs still run and sends it when the last one finished (#111)", async () => {
+    const { bus, sandbox, devices, notifier, state } = await setup({ doneDelayMs: 40 });
+    register(devices, TOKEN_A, ALL);
+    state.background.set("s1", 2);
+    notifier.done({ sessionId: "s1", lastAssistantMessage: "built it" });
+    await sleep(120);
+    expect(sandbox.requests).toHaveLength(0);
+    bus.publish({ type: "session", session: { ...session("idle"), background: 1 } });
+    await sleep(40);
+    expect(sandbox.requests).toHaveLength(0);
+    bus.publish({ type: "session", session: { ...session("idle"), background: 0 } });
+    await waitUntil(() => sandbox.requests.length === 1);
+    expect((payload(sandbox).aps["alert"] as { body: string }).body).toBe("built it");
+  });
+
+  it("drops a held done when the session works again before its jobs finished", async () => {
+    const { bus, sandbox, devices, notifier, state, logs } = await setup({ doneDelayMs: 40 });
+    register(devices, TOKEN_A, ALL);
+    state.background.set("s1", 1);
+    notifier.done({ sessionId: "s1", lastAssistantMessage: "x" });
+    await sleep(100);
+    bus.publish({ type: "session", session: { ...session("working"), background: 1 } });
+    bus.publish({ type: "session", session: { ...session("idle"), background: 0 } });
+    await sleep(60);
+    expect(sandbox.requests).toHaveLength(0);
+    expect(logs.some((line) => line.includes("working again"))).toBe(true);
+  });
+
   it("clears pending done timers on close", async () => {
     const { sandbox, devices, notifier } = await setup({ doneDelayMs: 80 });
     register(devices, TOKEN_A, ALL);
@@ -461,6 +453,15 @@ describe("pause, quiet period and logging", () => {
     notifier.close();
     await sleep(200);
     expect(sandbox.requests).toHaveLength(0);
+  });
+
+  it("says in the ended push that the session stopped in the middle of work", async () => {
+    const { bus, sandbox, devices } = await setup();
+    register(devices, TOKEN_A, ALL);
+    bus.publish({ type: "session", session: session("working") });
+    bus.publish({ type: "session", session: { ...session("ended", "s1", "Running the build"), endedWhile: "working" } });
+    await waitUntil(() => sandbox.requests.length === 1);
+    expect(payload(sandbox).aps).toMatchObject({ alert: { body: "Stopped while working: Running the build" }, category: "ENDED" });
   });
 
   it("logs push_sent with the number of devices that accepted it", async () => {
@@ -473,5 +474,9 @@ describe("pause, quiet period and logging", () => {
     const line = logs.find((entry) => entry.includes("push_sent")) ?? "";
     expect(line).toContain('"devices":2');
     expect(line).toContain('"sessionId":"s1"');
+  });
+
+  it("waits 8 s of quiet before the done push by default", () => {
+    expect(DEFAULT_DONE_DELAY_MS).toBe(8000);
   });
 });

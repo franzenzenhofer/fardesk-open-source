@@ -3,29 +3,45 @@ import { z } from "zod";
 import type { DeviceRequest } from "../contract/schema.js";
 import {
   answerRequestSchema,
+  chatRequestSchema,
   dialogAnswerRequestSchema,
+  setModelRequestSchema,
   coordinatorRequestSchema,
   deviceRequestSchema,
+  dismissAttentionRequestSchema,
   messageRequestSchema,
   killRequestSchema,
   labelRequestSchema,
   muteRequestSchema,
   newSessionRequestSchema,
   permissionRequestSchema,
+  screenDialogAnswerRequestSchema,
 } from "../contract/schema.js";
-import { MASTER_DEVICE_ID } from "../auth/deviceRegistry.js";
-import { FardeskError } from "../core/errors.js";
+import { MASTER_ROUTE, requireMasterCaller } from "../auth/masterRoutes.js";
+import { dropUnknownNotifications } from "../contract/notificationType.js";
+import { failureIssueRequestSchema } from "../failures/record.js";
 import { DEFAULT_FOLDER_LIMIT, MAX_FOLDER_LIMIT } from "../folders/search.js";
+import type { Logger } from "../core/log.js";
+import type { MessageOutcome } from "../feed/messageOutcome.js";
 import type { Services } from "../service/types.js";
+import { createMessageDedupe } from "./messageDedupe.js";
 import type { App } from "./context.js";
 import { registerAuthRoutes } from "./authRoutes.js";
 import { registerImageRoutes } from "./imageRoutes.js";
 import { registerIntakeRoutes } from "./intakeRoutes.js";
 import { registerUpdateRoutes } from "./updateRoutes.js";
+import { registerMachineNameRoute } from "./machineNameRoute.js";
+import { registerPushRelayRoutes } from "./pushRelayRoutes.js";
 import { parseBody, parseOptionalBody, parseWith } from "./validate.js";
 
 /** Extra work a hub does after a route ran. deviceRegistered: a phone registered its APNs token here. */
-export type RouteHooks = { deviceRegistered?: (request: DeviceRequest) => Promise<void> };
+export type RouteHooks = {
+  deviceRegistered?: (request: DeviceRequest, deviceId: string) => Promise<void>;
+  /** Throws `conflict` when another machine of the hub already has this display name. */
+  checkMachineName?: (name: string) => void;
+  /** What this machine can do as a hub, added to the features of `GET /v1/machine` (only on a hub). */
+  hubFeatures?: readonly string[];
+};
 
 const OK = { ok: true } as const;
 const activityQuerySchema = z.strictObject({
@@ -40,8 +56,11 @@ const folderSearchQuerySchema = z.strictObject({
 
 const sessionListQuerySchema = z.strictObject({ scope: z.enum(["visible", "all"]).default("visible") });
 
-function readRoutes(app: App, services: Services): void {
-  app.get("/v1/machine", (c) => c.json(services.machine()));
+function readRoutes(app: App, services: Services, hooks: RouteHooks): void {
+  app.get("/v1/machine", (c) => {
+    const machine = services.machine();
+    return c.json(hooks.hubFeatures === undefined ? machine : { ...machine, features: [...machine.features, ...hooks.hubFeatures] });
+  });
   app.post("/v1/machine/ghostty/probe", async (c) => c.json({ ghosttyAutomation: await services.ghosttyProbe() }));
   app.get("/v1/sessions", (c) => {
     const query = parseWith(sessionListQuerySchema, c.req.query(), "query");
@@ -54,6 +73,8 @@ function readRoutes(app: App, services: Services): void {
     return c.json(services.searchFolders(query.q, query.limit));
   });
   app.get("/v1/coordinator", (c) => c.json(services.coordinatorState()));
+  // Feature "failure-records": one record of this computer, for the Coordinator's read_failure; 404 for an id it does not keep.
+  app.get("/v1/failures/:id", (c) => c.json(services.failure(c.req.param("id"))));
   app.get("/v1/sessions/:id/activity", (c) => {
     const query = parseWith(activityQuerySchema, c.req.query(), "query");
     return c.json(services.activity(c.req.param("id"), query));
@@ -61,10 +82,17 @@ function readRoutes(app: App, services: Services): void {
   app.get("/v1/sessions/:id/activity/:aid/detail", (c) => c.json(services.detail(c.req.param("id"), c.req.param("aid"))));
 }
 
-function commandRoutes(app: App, services: Services): void {
+function commandRoutes(app: App, services: Services, log: Logger): void {
+  const dedupe = createMessageDedupe();
   app.post("/v1/sessions/:id/message", async (c) => {
     const request = await parseBody(c, messageRequestSchema);
-    const outcome = await services.message(c.req.param("id"), request.text, request.attachments);
+    const sessionId = c.req.param("id");
+    // The device behind the request (through the hub: the acting device): a held message goes with it when it is revoked (L-6).
+    const sender = c.get("actingDevice") ?? c.get("deviceId");
+    const deliver = (): Promise<MessageOutcome> => services.message(sessionId, request.text, request.attachments, { clientMessageId: request.clientMessageId, sender });
+    const outcome = request.clientMessageId === undefined
+      ? await deliver()
+      : await dedupe.once(sessionId, request.clientMessageId, deliver, () => { log.info("message_duplicate_dropped", { sessionId }); });
     return c.json(outcome === "queued" ? { ...OK, queued: true } : OK);
   });
   app.post("/v1/sessions/:id/stop", async (c) => {
@@ -77,10 +105,15 @@ function commandRoutes(app: App, services: Services): void {
   });
 }
 
-/** What the user decides about a session on the phone: mute, hide, name and colour. */
+/** What the user decides about a session on the phone: mute, dismiss a wait, hide, name and colour. */
 function preferenceRoutes(app: App, services: Services): void {
   app.post("/v1/sessions/:id/mute", async (c) => {
     services.mute(c.req.param("id"), (await parseBody(c, muteRequestSchema)).muted);
+    return c.json(OK);
+  });
+  // Feature "dismiss-attention" (#260): only the daemon's own state changes, nothing reaches the computer.
+  app.post("/v1/sessions/:id/attention/dismiss", async (c) => {
+    services.dismissAttention(c.req.param("id"), (await parseBody(c, dismissAttentionRequestSchema)).attentionId);
     return c.json(OK);
   });
   app.post("/v1/sessions/:id/hide", (c) => {
@@ -91,6 +124,7 @@ function preferenceRoutes(app: App, services: Services): void {
     services.hide(c.req.param("id"), false);
     return c.json(OK);
   });
+  app.post("/v1/sessions/:id/name", async (c) => c.json({ ok: true, name: await services.generateName(c.req.param("id")) }));
   app.post("/v1/sessions/:id/label", async (c) => {
     services.label(c.req.param("id"), await parseBody(c, labelRequestSchema));
     return c.json(OK);
@@ -104,7 +138,13 @@ function decisionRoutes(app: App, services: Services, hooks: RouteHooks): void {
     return c.json(OK);
   });
   app.post("/v1/sessions/:id/answer/:qid", async (c) => {
-    await services.answer(c.req.param("id"), c.req.param("qid"), (await parseBody(c, answerRequestSchema)).option);
+    const { option, answers, notes } = await parseBody(c, answerRequestSchema);
+    await services.answer(c.req.param("id"), c.req.param("qid"), option, { answers, notes });
+    return c.json(OK);
+  });
+  app.post("/v1/sessions/:id/questions/:qid/chat", async (c) => {
+    const { message } = await parseOptionalBody(c, chatRequestSchema, {});
+    await services.chat(c.req.param("id"), c.req.param("qid"), message);
     return c.json(OK);
   });
   app.post("/v1/sessions/:id/dialog/:rid", async (c) => {
@@ -112,10 +152,21 @@ function decisionRoutes(app: App, services: Services, hooks: RouteHooks): void {
     return c.json(OK);
   });
   app.post("/v1/devices", async (c) => {
-    const request = await parseBody(c, deviceRequestSchema);
-    services.registerDevice(request);
+    const request = await parseBody(c, deviceRequestSchema, dropUnknownNotifications);
+    const owner = c.get("actingDevice") ?? c.get("deviceId");
+    services.registerDevice(request, owner);
     services.auth.attachPush(c.get("deviceId"), request);
-    await hooks.deviceRegistered?.(request);
+    await hooks.deviceRegistered?.(request, owner);
+    return c.json(OK);
+  });
+}
+
+/** Feature "screen-dialogs" (#255): a dialog no request describes, read from the chat's terminal, and a choice typed into it. */
+function screenDialogRoutes(app: App, services: Services): void {
+  app.get("/v1/sessions/:id/screen-dialog", async (c) => c.json(await services.screenDialog(c.req.param("id"))));
+  app.post("/v1/sessions/:id/screen-dialog", async (c) => {
+    const { id, digit } = await parseBody(c, screenDialogAnswerRequestSchema);
+    await services.answerScreenDialog(c.req.param("id"), id, digit);
     return c.json(OK);
   });
 }
@@ -124,24 +175,35 @@ function sessionActionRoutes(app: App, services: Services): void {
   app.post("/v1/sessions/new", async (c) => c.json(await services.newSession(await parseBody(c, newSessionRequestSchema))));
   app.post("/v1/coordinator", async (c) => c.json(await services.coordinator((await parseBody(c, coordinatorRequestSchema)).prompt)));
   app.post("/v1/sessions/:id/resume", async (c) => c.json(await services.resume(c.req.param("id"))));
+  app.post("/v1/sessions/:id/terminal", async (c) => c.json(await services.openInTerminal(c.req.param("id"))));
   app.post("/v1/sessions/:id/takeover", async (c) => c.json(await services.takeover(c.req.param("id"))));
   app.post("/v1/sessions/:id/fork", async (c) => c.json(await services.fork(c.req.param("id"))));
   app.post("/v1/sessions/:id/clear", async (c) => c.json(await services.clear(c.req.param("id"))));
   app.post("/v1/sessions/:id/compact", async (c) => c.json(await services.compact(c.req.param("id"))));
+  app.post("/v1/sessions/:id/model", async (c) => c.json(await services.setModel(c.req.param("id"), (await parseBody(c, setModelRequestSchema)).model)));
 }
 
-export function registerRoutes(app: App, services: Services, hooks: RouteHooks = {}): void {
-  readRoutes(app, services);
-  commandRoutes(app, services);
+export function registerRoutes(app: App, services: Services, hooks: RouteHooks, log: Logger): void {
+  readRoutes(app, services, hooks);
+  commandRoutes(app, services, log);
   preferenceRoutes(app, services);
   decisionRoutes(app, services, hooks);
+  screenDialogRoutes(app, services);
   sessionActionRoutes(app, services);
   registerIntakeRoutes(app, services);
   registerImageRoutes(app, services);
   registerUpdateRoutes(app, services);
+  registerMachineNameRoute(app, services, hooks);
+  registerPushRelayRoutes(app, services);
   registerAuthRoutes(app, services);
+  app.post("/v1/machine/hooks/repair", (c) => c.json(services.repairHooks()));
+  // Feature "bug-reports": the Coordinator notes the issue a record was reported in, so it is not reported twice.
+  app.post("/v1/failures/:id/issue", async (c) => {
+    services.noteFailureIssue(c.req.param("id"), (await parseBody(c, failureIssueRequestSchema)).issue);
+    return c.json(OK);
+  });
   app.post("/v1/homes/reload", (c) => {
-    if (c.get("deviceId") !== MASTER_DEVICE_ID) throw new FardeskError("unauthorized", "only the master token can reload the Claude homes");
+    requireMasterCaller(MASTER_ROUTE.homesReload, c.get("deviceId"), "reload the Claude homes");
     return c.json(services.reloadHomes());
   });
 }

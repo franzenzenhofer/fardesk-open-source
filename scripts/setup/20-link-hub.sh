@@ -8,7 +8,7 @@ setup_init "$@"
 
 fardesk_require FARDESK_MACHINES FARDESK_PORT || exit 1
 if [[ -z "${FARDESK_HUB:-}" ]]; then say "no FARDESK_HUB: the phone pairs with each machine, nothing to link"; setup_finish; exit 0; fi
-HUB_TARGET="$(machine_target "$FARDESK_HUB")"
+HUB_TARGET="$(machine_target "$FARDESK_HUB")" || exit 1
 [[ "$HUB_TARGET" != "local" ]] || die "the hub is reached over ssh: run this script on another machine, or give the hub an ssh target"
 
 # The peers the hub should know: every machine but the hub, as [{name, url}]. The url (plain http, Tailscale encrypts the link) holds the machine's tailnet address (100.64.0.0/10), resolved here with `tailscale ip -4` when the host is a name: the daemon accepts no other peer address.
@@ -23,11 +23,11 @@ wanted_peers() {
 }
 
 hub_peers() {
-  on_machine "$HUB_TARGET" "jq -cS '(.peers // []) | sort_by(.name)' ~/.config/fardesk/config.json"
+  on_machine "$HUB_TARGET" "jq -cS '(.peers // []) | sort_by(.name)' $MACHINE_CONFIG"
 }
 
 hub_peer_token_names() {
-  on_machine "$HUB_TARGET" "jq -cS '(.coordinator.peerTokens // {}) | keys' ~/.config/fardesk/config.json"
+  on_machine "$HUB_TARGET" "jq -cS '(.coordinator.peerTokens // {}) | keys' $MACHINE_CONFIG"
 }
 
 wanted_token_names() {
@@ -44,8 +44,7 @@ link_peers() {
   have="$(hub_peers)" || { problem "hub $FARDESK_HUB: no config.json (run 10-daemon.sh first)"; return; }
   if [[ "$have" == "$want" ]]; then ok "hub peers: $want"; return; fi
   if [[ "$CHECK_ONLY" -eq 1 ]]; then would "hub peers are $have, want $want"; return; fi
-  scp -q "$REPO_ROOT/deploy/set-peers.sh" "$HUB_TARGET:.config/fardesk/set-peers.sh" || { problem "could not copy set-peers.sh to the hub"; return; }
-  on_machine "$HUB_TARGET" "FARDESK_LABEL='$(fardesk_label)' bash ~/.config/fardesk/set-peers.sh '$want' > /dev/null"
+  fardesk_run_helper "$HUB_TARGET" set-peers.sh "$want" > /dev/null || { problem "deploy/set-peers.sh failed on the hub $FARDESK_HUB"; return; }
   changed "hub peers set to $want"
 }
 
@@ -73,12 +72,7 @@ hub_address() {
 # set_hub_address NAME TARGET ADDRESS: writes `hubAddress` on a member (deploy/set-hub-address.sh) and restarts its daemon.
 set_hub_address() {
   local name="$1" target="$2" address="$3"
-  if [[ "$target" == "local" ]]; then
-    FARDESK_LABEL="$(fardesk_label)" bash "$REPO_ROOT/deploy/set-hub-address.sh" "$address" > /dev/null || { problem "$name: deploy/set-hub-address.sh failed"; return; }
-  else
-    scp -q "$REPO_ROOT/deploy/set-hub-address.sh" "$target:.config/fardesk/set-hub-address.sh" || { problem "could not copy set-hub-address.sh to $name"; return; }
-    on_machine "$target" "FARDESK_LABEL='$(fardesk_label)' bash ~/.config/fardesk/set-hub-address.sh '$address' > /dev/null" || { problem "$name: set-hub-address.sh failed"; return; }
-  fi
+  fardesk_run_helper "$target" set-hub-address.sh "$address" > /dev/null || { problem "$name: deploy/set-hub-address.sh failed"; return; }
   changed "$name hubAddress set to $address"
 }
 
@@ -87,7 +81,7 @@ link_hub_address() {
   want="$(hub_address)" || { problem "could not resolve the tailnet address of the hub"; return; }
   while IFS='|' read -r name target _; do
     [[ "$name" == "$FARDESK_HUB" ]] && continue
-    have="$(on_machine "$target" "jq -r '.hubAddress // empty' ~/.config/fardesk/config.json")" || { problem "$name: no config.json (run 10-daemon.sh first)"; continue; }
+    have="$(on_machine "$target" "jq -r '.hubAddress // empty' $MACHINE_CONFIG")" || { problem "$name: no config.json (run 10-daemon.sh first)"; continue; }
     if [[ "$have" == "$want" ]]; then ok "$name accepts its master token from the hub $want"; continue; fi
     if [[ "$CHECK_ONLY" -eq 1 ]]; then would "$name hubAddress is ${have:-unset}, want $want"; continue; fi
     set_hub_address "$name" "$target" "$want"

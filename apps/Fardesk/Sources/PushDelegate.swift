@@ -1,4 +1,5 @@
 #if os(iOS)
+import FardeskModels
 import FardeskStore
 import UIKit
 import UserNotifications
@@ -10,7 +11,8 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
-        UNUserNotificationCenter.current().setNotificationCategories(PushCategories.all)
+        let mode = AppLockMigration.migrate(.standard)
+        UNUserNotificationCenter.current().setNotificationCategories(PushCategories.categories(for: mode))
         return true
     }
 
@@ -28,7 +30,8 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     ) async -> UIBackgroundFetchResult {
         await Self.record("received silently", type: Self.type(userInfo))
         let info = Self.strings(userInfo)
-        guard let action = PushAction.parse(actionIdentifier: "", userInfo: info, text: nil), action == .wipe else {
+        let allowed = WipeGate.allows(userInfo: userInfo, vault: RelayKeyVault.shared())
+        guard let action = PushAction.parse(actionIdentifier: "", userInfo: info, text: nil, wipeAllowed: allowed), action == .wipe else {
             return .noData
         }
         await MainActor.run { AppServices.shared.model.wipe() }
@@ -43,8 +46,8 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         await Self.record("received in the app", type: Self.type(userInfo))
         // "Answered" (kind resolved): the request was handled elsewhere. Its own notification goes, and this one is
         // not shown on top of the open app, which already shows the change.
-        if userInfo["kind"] as? String == "resolved" {
-            await Self.removeDelivered(requestID: userInfo["requestId"] as? String, keeping: notification.request.identifier)
+        if let requestID = PushWithdrawal.requestID(resolvedPush: Self.strings(userInfo)) {
+            await DeliveredNotifications.remove(requestID: requestID, keeping: notification.request.identifier)
             return []
         }
         // The open app already shows every change live; a banner would only cover the
@@ -59,20 +62,10 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         await Self.record("opened", type: Self.type(response.notification.request.content.userInfo))
         let info = Self.strings(response.notification.request.content.userInfo)
         let text = (response as? UNTextInputNotificationResponse)?.userText
-        guard let action = PushAction.parse(actionIdentifier: response.actionIdentifier, userInfo: info, text: text)
+        let allowed = WipeGate.allows(userInfo: response.notification.request.content.userInfo, vault: RelayKeyVault.shared())
+        guard let action = PushAction.parse(actionIdentifier: response.actionIdentifier, userInfo: info, text: text, wipeAllowed: allowed)
         else { return }
-        await Self.perform(action)
-    }
-
-    /// Removes the delivered notifications of one request (the Allow / Deny push that was answered elsewhere).
-    private nonisolated static func removeDelivered(requestID: String?, keeping identifier: String) async {
-        guard let requestID else { return }
-        let center = UNUserNotificationCenter.current()
-        let delivered = await center.deliveredNotifications()
-        let stale = delivered
-            .filter { $0.request.content.userInfo["requestId"] as? String == requestID && $0.request.identifier != identifier }
-            .map(\.request.identifier)
-        center.removeDeliveredNotifications(withIdentifiers: stale)
+        await Self.perform(action, thread: response.notification.request.content.threadIdentifier, info: info)
     }
 
     private nonisolated static func type(_ userInfo: [AnyHashable: Any]) -> String {
@@ -84,12 +77,31 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     }
 
     @MainActor
-    private static func perform(_ action: PushAction) async {
+    private static func perform(_ action: PushAction, thread: String, info userInfo: [String: String]) async {
         let services = AppServices.shared
         if services.model.phase != .ready { await services.model.start() }
-        if let ref = await services.model.handle(action), isOpening(action) {
-            services.coordinator.selection = ref
+        await services.lock.runNotificationAction(action) { held in
+            // An Allow on a destructive request is not decided here: the chat opens and its card asks. The banner action
+            // shows nothing, so a local notification in the same thread says why nothing was allowed.
+            let holds = await services.model.holdsForConfirmation(held)
+            guard let ref = await services.model.handle(held) else { return }
+            if isOpening(held) || holds { services.coordinator.selection = ref }
+            if holds { await announceConfirmation(thread: thread, userInfo: userInfo) }
         }
+    }
+
+    private static let confirmationText = "This looks destructive. Open Fardesk to confirm."
+
+    @MainActor
+    private static func announceConfirmation(thread: String, userInfo: [String: String]) async {
+        let content = UNMutableNotificationContent()
+        content.title = "Not allowed yet"
+        content.body = confirmationText
+        content.threadIdentifier = thread
+        content.userInfo = userInfo
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        try? await UNUserNotificationCenter.current().add(request)
     }
 
     private static func isOpening(_ action: PushAction) -> Bool {

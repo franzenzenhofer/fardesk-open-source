@@ -4,13 +4,15 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { WebSocket } from "ws";
 import { pairAs } from "../../test/support/auth.js";
-import { hubConfig } from "../../test/support/hubRig.js";
+import { addIdleSession, hubConfig } from "../../test/support/hubRig.js";
 import { TEST_TOKEN, startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { waitUntil } from "../../test/support/env.js";
 import { NOT_LINKED, SERVICE_NOT_RUNNING } from "./failure.js";
 import { activityPageSchema, authDeviceListSchema, errorResponseSchema, hubStateSchema, machineSchema, sessionSummarySchema, streamEventSchema } from "../contract/schema.js";
 import type { StreamEvent } from "../contract/schema.js";
+
+const RELAY_MAX_MS = 1_000;
 
 let peer: TestDaemon;
 let hub: TestDaemon;
@@ -37,10 +39,7 @@ async function untilPeerLive(): Promise<void> {
 }
 
 async function addSession(): Promise<string> {
-  const { sessionId } = peer.home.addTranscript({ fixture: "01-simple-session" });
-  peer.home.addRegistry({ fixture: "idle", sessionId });
-  await waitUntil(() => peer.services.sessions().some((session) => session.id === sessionId));
-  return sessionId;
+  return addIdleSession(peer);
 }
 
 beforeEach(async () => {
@@ -65,8 +64,10 @@ describe("GET /v1/hub", () => {
     const dead = await waitForProblem("dead");
     expect(dead).toMatchObject({ online: false, latencyMs: null });
     expect(dead.problem).toBe(SERVICE_NOT_RUNNING);
+    expect(dead.reason).toBe("daemon-not-running");
+    expect((await entry("Peer A"))?.reason).toBeUndefined();
     expect(dead.detail).toContain("ECONNREFUSED");
-    expect(await entry("unlinked")).toMatchObject({ problem: NOT_LINKED.problem, detail: NOT_LINKED.detail });
+    expect(await entry("unlinked")).toMatchObject({ problem: NOT_LINKED.problem, detail: NOT_LINKED.detail, reason: "refused" });
   });
 
   it("counts sessions of a peer from its stream", async () => {
@@ -74,6 +75,34 @@ describe("GET /v1/hub", () => {
     await addSession();
     await eventually(async () => (await entry("Peer A"))?.sessions === 1);
     expect((await entry("Peer A"))?.sessions).toBe(1);
+  });
+
+  it("shows a prompt with the same words as an earlier one as its own new row, in the member's answer and through the hub", async () => {
+    await untilPeerLive();
+    const { sessionId, path } = peer.home.addTranscript({ fixture: "01b-minimal-session" });
+    peer.home.addRegistry({ fixture: "busy", sessionId });
+    await waitUntil(() => peer.services.sessions().some((session) => session.id === sessionId));
+    const rows = async (target: TestDaemon, base: string): Promise<{ id: string; kind: string; text?: string }[]> =>
+      (activityPageSchema.parse((await target.call("GET", `${base}/v1/sessions/${sessionId}/activity`)).json).items);
+    const before = await rows(hub, "/m/Peer%20A");
+    const first = before.find((row) => row.kind === "user");
+    expect(first?.text).toBeDefined();
+    // The app sends the same words first (the member refuses the seeded session), then the row appears in the transcript.
+    await hub.call("POST", `/m/Peer%20A/v1/sessions/${sessionId}/message`, { text: first?.text });
+    peer.home.appendLine(path, JSON.stringify({ parentUuid: null, isSidechain: false, type: "user", message: { role: "user", content: first?.text }, uuid: "the-same-words-again", timestamp: new Date().toISOString(), sessionId, cwd: "/Users/dev/dev", version: "2.1.318", userType: "external", entrypoint: "cli" }));
+    await eventually(async () => (await rows(peer, "")).some((row) => row.id === "the-same-words-again"));
+    await eventually(async () => (await rows(hub, "/m/Peer%20A")).some((row) => row.id === "the-same-words-again"));
+  });
+
+  it("shows nothing working or waiting for a peer that went offline, however busy it was", async () => {
+    await untilPeerLive();
+    const { sessionId } = peer.home.addTranscript({ fixture: "01-simple-session" });
+    peer.home.addRegistry({ fixture: "busy", sessionId });
+    await eventually(async () => (await entry("Peer A"))?.working === 1);
+    await peer.close();
+    peer = await startTestDaemon({ name: "Peer B" });
+    await eventually(async () => (await entry("Peer A"))?.online === false);
+    expect(await entry("Peer A")).toMatchObject({ sessions: 1, working: 0, waiting: 0 });
   });
 });
 
@@ -110,6 +139,19 @@ describe("/m/<machine>", () => {
     expect(second.items).toEqual(direct.items.slice(-2));
     const older = await hub.call("GET", `/m/Peer%20A/v1/sessions/${id}/activity?limit=2&before=${second.nextBefore}`);
     expect(activityPageSchema.parse(older.json).items).toEqual(direct.items.slice(-4, -2));
+  });
+
+  it("forwards the full list (scope=all, Older chats) to the peer instead of answering it with the cached main list", async () => {
+    await untilPeerLive();
+    const { sessionId: id } = peer.home.addTranscript({ fixture: "01b-minimal-session" });
+    await waitUntil(() => peer.services.sessions().some((session) => session.id === id));
+    await eventually(async () => (await entry("Peer A"))?.sessions === 1);
+    expect((await peer.call("POST", `/v1/sessions/${id}/hide`)).status).toBe(200);
+    await eventually(async () => (await entry("Peer A"))?.sessions === 0);
+    const all = sessionSummarySchema.array().parse((await hub.call("GET", "/m/Peer%20A/v1/sessions?scope=all")).json);
+    const direct = sessionSummarySchema.array().parse((await peer.call("GET", "/v1/sessions?scope=all")).json);
+    expect(all.map((session) => session.id)).toEqual(direct.map((session) => session.id));
+    expect(all.map((session) => session.id)).toContain(id);
   });
 
   it("serves a longer page than the one that filled its cache, with the same rows the peer has", async () => {
@@ -172,7 +214,7 @@ describe("/m/<machine>", () => {
     expect(offline.status).toBe(503);
     const error = errorResponseSchema.parse(offline.json).error;
     expect(error.code).toBe("machine_offline");
-    expect(error.message).toContain(`dead is offline: ${SERVICE_NOT_RUNNING} (connection refused (ECONNREFUSED))`);
+    expect(error.message).toBe(`The hub could not reach dead. ${SERVICE_NOT_RUNNING} Detail: connection refused (ECONNREFUSED). It has not answered since the hub started.`);
     const unlinked = await hub.call("POST", "/m/unlinked/v1/sessions/x/stop");
     expect(unlinked.status).toBe(503);
     const unknown = await hub.call("GET", "/m/Nowhere/v1/sessions");
@@ -239,17 +281,15 @@ describe("auth", () => {
     expect((await hub.call("GET", "/m/Peer%20A/v1/auth/devices")).status).toBe(200);
   });
 
-  it("tells a caller without a bearer nothing about the machines behind the hub on the public pairing path", async () => {
+  it("does not forward the pairing redeem: no bearer is 401 without naming any machine, and a bearer is refused too (F06)", async () => {
     await waitForProblem("dead");
     const pair = { code: "x".repeat(43), deviceName: "probe" };
-    const unknown = await hub.call("POST", "/m/Nowhere/v1/auth/pair", pair, null);
-    expect(unknown.status).toBe(404);
-    const offline = await hub.call("POST", "/m/dead/v1/auth/pair", pair, null);
-    expect(offline.status).toBe(503);
-    for (const answer of [unknown, offline]) {
-      const { message } = errorResponseSchema.parse(answer.json).error;
-      expect(message).toBe("no such machine is available");
+    for (const machine of ["Nowhere", "dead", "Peer%20A"]) {
+      const anonymous = await hub.call("POST", `/m/${machine}/v1/auth/pair`, pair, null);
+      expect(anonymous.status).toBe(401);
+      const { message } = errorResponseSchema.parse(anonymous.json).error;
       for (const name of ["hub-box", "Peer A", "dead", "unlinked"]) expect(message).not.toContain(name);
+      expect((await hub.call("POST", `/m/${machine}/v1/auth/pair`, pair)).status).toBe(400);
     }
     // An authenticated caller on a bearer route still gets the full explanation.
     expect(errorResponseSchema.parse((await hub.call("GET", "/m/Nowhere/v1/sessions")).json).error.message).toContain("hub-box, Peer A, dead, unlinked");
@@ -287,6 +327,21 @@ describe("stream relay", () => {
     if (hello?.type === "hello") expect(hello.machine.name).toBe("Peer A");
     const id = await addSession();
     await waitUntil(() => relay.events.some((event) => event.type === "session" && event.session.id === id));
+    relay.ws.close();
+  });
+
+  it("relays the peer's hello to the phone when a chat is removed from its list", async () => {
+    const { sessionId } = peer.home.addTranscript({ fixture: "01b-minimal-session" });
+    await waitUntil(() => peer.services.sessions().some((session) => session.id === sessionId));
+    await untilPeerLive();
+    await waitUntil(() => peer.services.sessions().length > 0);
+    const relay = openRelay("/m/Peer%20A/v1/stream");
+    await relay.opened;
+    const listsOf = (): string[][] => relay.events.flatMap((event) => (event.type === "hello" ? [event.sessions.map((session) => session.id)] : []));
+    await waitUntil(() => listsOf().some((list) => list.includes(sessionId)));
+    const seen = listsOf().length;
+    expect((await peer.call("POST", `/v1/sessions/${sessionId}/hide`)).status).toBe(200);
+    await waitUntil(() => listsOf().length > seen && !(listsOf().at(-1) ?? []).includes(sessionId), RELAY_MAX_MS);
     relay.ws.close();
   });
 

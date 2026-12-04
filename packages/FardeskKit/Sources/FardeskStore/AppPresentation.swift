@@ -2,14 +2,12 @@ import FardeskModels
 import Foundation
 
 extension SessionPresentation {
-    private static let separator = " \u{00B7} "
-
     /// The grey line under a session title in the list.
-    public var subtitle: String { subtitleParts.joined(separator: Self.separator) }
+    public var subtitle: String { subtitleParts.joined(separator: TextSeparator.dot) }
 
     /// "machine - folder - status": the line under the session title.
     public func headerSubtitle(machineName: String) -> String {
-        (headerLeadParts(machineName: machineName) + [statusLabel]).joined(separator: Self.separator)
+        (headerLeadParts(machineName: machineName) + [statusLabel]).joined(separator: TextSeparator.dot)
     }
 }
 
@@ -25,7 +23,8 @@ public struct ResolvedRequestPresentation: Equatable, Sendable {
 
     public init(question: QuestionActivity) {
         symbolName = FardeskSymbol.question
-        text = "\(question.text) (\(question.state.rawValue))"
+        let shown = question.answer.map { "\(question.state.rawValue): \($0)" } ?? question.state.rawValue
+        text = "\(question.text) (\(shown))"
     }
 
     public init(dialog: DialogActivity) {
@@ -55,10 +54,10 @@ public struct NotificationPreferences: Sendable {
 
     public static func label(for type: NotificationType) -> String {
         switch type {
-        case .done: "Session done"
-        case .permission: "Needs approval"
-        case .question: "Needs answer"
-        case .ended: "Session ended"
+        case .done: "Chat done"
+        case .permission: SessionPresentation.needsApproval
+        case .question: SessionPresentation.needsAnswer
+        case .ended: "Chat ended"
         case .unknown: unknownStateText
         }
     }
@@ -78,5 +77,6 @@ extension AppModel {
     /// Clears the error the alert showed.
     public func dismissError() {
         lastError = nil
+        lastErrorFailure = nil
     }
 }

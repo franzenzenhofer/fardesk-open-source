@@ -1,7 +1,6 @@
 import { sign } from "node:crypto";
+import { MS_PER_MINUTE, MS_PER_SECOND } from "../core/time.js";
 
-const MS_PER_MINUTE = 60_000;
-const MS_PER_SECOND = 1_000;
 const REFRESH_MINUTES = 50;
 
 export const TOKEN_REFRESH_MS = REFRESH_MINUTES * MS_PER_MINUTE;

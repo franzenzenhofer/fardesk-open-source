@@ -1,59 +1,72 @@
 import FardeskModels
+import FardeskSearch
 import FardeskStore
 import SwiftUI
 
-/// Mockup 05: pick machine, folder, model and prompt, then start.
+/// New chat (#216): choices only, one "Create chat" button at the bottom. The chat opens at once and its first message
+/// is typed there. It opens with the last choices made on the computer, so New, then Create chat is enough.
 struct NewSessionView: View {
-    private static let maxFolders = 6
-
     @Environment(AppModel.self) private var model
     @Environment(SessionCoordinator.self) private var coordinator
     @Environment(\.dismiss) private var dismiss
     @State private var draft: NewSessionDraft
+    /// The folders of `draft.folderMachineID`; shown only while that is the chosen machine.
     @State private var folders: [RecentFolder] = []
-    @State private var isStarting = false
-    /// Opened by "Start fresh here": everything is filled in, only the first message is left.
-    private let startsFresh: Bool
+    /// "Find a folder" of the chosen computer (#214): a new one, with an empty field, for each computer; nil while the
+    /// computer cannot list its folders.
+    @State private var finder: FolderFinder?
+    @State private var isCreating = false
+    /// "Also open on the computer" (owner, 2026-11-24): on by default and remembered for the next new chat.
+    @AppStorage("newSession.openOnComputer") private var openOnComputer = true
+    /// The last choices per computer (`NewChatMemory`).
+    @AppStorage("newSession.lastChoices") private var memoryData = Data()
+    /// The chat whose start failed and that this one replaces ("Change something"): its messages come along.
+    private let replaces: SessionRef?
 
-    init(preset: NewSessionDraft? = nil) {
+    init(preset: NewSessionDraft? = nil, replacing: SessionRef? = nil) {
         _draft = State(initialValue: preset ?? NewSessionDraft())
-        startsFresh = preset != nil
+        replaces = replacing
     }
 
     /// Read from the one small list the model keeps, never from the whole state: activity rows must not rebuild this sheet.
     private var onlineMachines: [OnlineMachine] { model.onlineMachines }
     private var selected: OnlineMachine? { onlineMachines.first { $0.id == draft.machineID } }
-    /// The Claude homes to ask about: none while the machine has just one (the daemon then uses it).
-    private var homeChoices: [String] { HomeTag.newSessionChoices(for: selected) }
-    private var canAsk: Bool {
-        selected != nil && !isStarting && CoordinatorPresentation.newSessionPrompt(describing: draft.description) != nil
-    }
+    /// The agents a chat on the selected machine can run under; the sheet asks when there are several.
+    private var agents: NewChatAgentChoice { draft.machineID.map(model.newChatAgents) ?? .unasked }
+    /// The homes to ask about: those of the chosen agent; none while it has just one (the daemon then uses it).
+    private var homeChoices: [String] { agents.homeChoices(draft.agentID, machineHomes: HomeTag.newSessionChoices(for: selected)) }
+    /// The selected machine can start the chat in a visible terminal window (a Mac with Ghostty), and the agent takes it.
+    private var canOpenOnComputer: Bool { (draft.machineID.map(model.canOpenOnComputer) ?? false) && agents.takes(draft.agentID).terminal }
+    private var memory: NewChatMemory { NewChatMemory(data: memoryData) }
 
     var body: some View {
         let _ = Breadcrumbs.mark("view NewSessionView")
         NavigationStack {
             NewSessionForm(
                 draft: $draft,
-                machines: NewSessionPresentation.choices(onlineMachines.map { ($0.id, $0.name) }),
-                folders: folders.prefix(Self.maxFolders).map(\.path),
+                rows: NewChatSheetRows(
+                    machines: onlineMachines.count, agents: agents, pick: draft.agentID, homes: homeChoices,
+                    models: selected?.models ?? [], canOpenOnComputer: canOpenOnComputer),
+                machines: onlineMachines,
+                folders: draft.folderFitsMachine ? folders : [],
+                finder: finder,
                 homes: homeChoices,
+                agents: agents,
                 models: selected?.models ?? [],
                 permissionModes: NewSessionPresentation.permissionModes(for: selected),
-                coordinatorEnabled: selected?.coordinatorEnabled ?? true,
-                canAsk: canAsk,
-                notice: NewSessionPresentation.noMachineNotice(onlineCount: onlineMachines.count, hubStatus: model.hubStatus),
-                askCoordinator: askCoordinator
+                openOnComputer: $openOnComputer
             )
-            .navigationTitle(startsFresh ? "Start fresh" : "New Session")
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                CreateChatBar(
+                    notice: NewSessionPresentation.noMachineNotice(onlineCount: onlineMachines.count, hubStatus: model.hubStatus),
+                    isBusy: isCreating, isEnabled: draft.canCreate && !isCreating, action: create)
+            }
+            .navigationTitle(replaces == nil ? "New chat" : "Change the new chat")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Start", role: .confirm, action: start).disabled(!draft.canStart || isStarting)
-                        .accessibilityIdentifier("start-session-button")
-                }
             }
             .onAppear { TapClock.finish("newsession.open", model: model) }
             .task { selectMachine() }
@@ -61,153 +74,87 @@ struct NewSessionView: View {
             .task(id: draft.machineID) { await loadFolders() }
         }
         #if os(macOS)
-        .frame(minWidth: 520, idealWidth: 560, minHeight: 760, idealHeight: 860)
+        .frame(minWidth: 480, idealWidth: 540, minHeight: 520, idealHeight: 640)
         #endif
     }
 
     /// The machine is chosen again whenever the online machines change: the sheet may open while the hub still connects.
     private func selectMachine() {
-        draft.machineID = NewSessionPresentation.defaultMachine(current: draft.machineID, online: onlineMachines.map(\.id))
+        let current = draft.machineID ?? memory.lastMachine
+        draft.machineID = NewSessionPresentation.defaultMachine(current: current, online: onlineMachines.map(\.id))
         draft.keepModeAllowed(on: selected)
     }
 
+    /// The last choices of the machine come back at once, its last folder list too; the fresh list replaces that one.
+    /// Another machine brings its own choices, and an answer of the machine chosen before arrives too late to count (#238).
     private func loadFolders() async {
         guard let machineID = draft.machineID else { return }
-        folders = await model.recentFolders(on: machineID)?.folders ?? []
-        draft.resetForMachine(firstFolder: folders.first?.path ?? "")
+        finder = makeFinder(on: machineID)
+        draft.follow(remembered: memory.choices(for: machineID))
         draft.keepModeAllowed(on: selected)
+        show(model.cachedRecentFolders(on: machineID)?.folders ?? [], of: machineID)
+        guard let fresh = await model.recentFolders(on: machineID) else { return }
+        show(fresh.folders, of: machineID)
     }
 
-    private func askCoordinator() {
-        guard let machineID = draft.machineID,
-              let text = CoordinatorPresentation.newSessionPrompt(describing: draft.description) else { return }
-        isStarting = true
-        Task {
-            if let ref = await model.askCoordinator(text, on: machineID) {
-                coordinator.selection = ref
-                dismiss()
-            }
-            isStarting = false
-        }
+    private func makeFinder(on machineID: UUID) -> FolderFinder? {
+        guard model.browsesFolders(on: machineID) else { return nil }
+        let model = self.model
+        return FolderFinder { query, limit in await model.searchFolders(query, limit: limit, on: machineID) }
     }
 
-    private func start() {
+    private func show(_ list: [RecentFolder], of machineID: UUID) {
+        guard draft.adopt(folders: list.map(\.path), of: machineID) else { return }
+        folders = list
+    }
+
+    /// The chat opens at once; an agent or machine without an empty start creates it with the first message typed there.
+    private func create() {
         guard let machineID = draft.machineID else { return }
-        isStarting = true
-        coordinator.selection = model.startNewSession(draft.request(homeChoices: homeChoices), on: machineID)
-        isStarting = false
-        dismiss()
+        isCreating = true
+        Task {
+            guard await BiometricGate.confirm(.newSession) else {
+                isCreating = false
+                return
+            }
+            let request = draft.request(homeChoices: homeChoices, inTerminal: canOpenOnComputer && openOnComputer, agents: agents)
+            var kept = memory
+            kept.remember(draft, home: request.home)
+            memoryData = kept.data
+            coordinator.selection = model.createChat(request, on: machineID, draft: draft, replacing: replaces)
+            isCreating = false
+            dismiss()
+        }
     }
 }
 
-/// The sections of the sheet, driven only by the draft and the choices it is given.
-struct NewSessionForm: View {
-    @Environment(AppModel.self) private var model
-    @Binding var draft: NewSessionDraft
-    let machines: [MachineChoice]
-    let folders: [String]
-    let homes: [String]
-    let models: [String]
-    let permissionModes: [PermissionMode]
-    let coordinatorEnabled: Bool
-    let canAsk: Bool
+/// "Create chat": one full-width button at the bottom of the sheet, in thumb reach, at least 56 pt high, with its busy
+/// state inside. While no computer is online it is off and one line says why.
+struct CreateChatBar: View {
+    static let height: CGFloat = 56
+
     let notice: String?
-    let askCoordinator: () -> Void
+    let isBusy: Bool
+    let isEnabled: Bool
+    let action: () -> Void
 
     var body: some View {
-        Form {
-            if model.isDemo { Section { DemoNoticeLine() } }
+        VStack(alignment: .leading, spacing: 8) {
             if let notice {
-                Section { Label(notice, systemImage: "hourglass").font(.body) }
+                Label(notice, systemImage: "hourglass").font(.subheadline).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("new-chat-notice")
             }
-            if coordinatorEnabled {
-                Section(CoordinatorPresentation.describeTitle) {
-                    TextField(CoordinatorPresentation.describePlaceholder, text: $draft.description, axis: .vertical)
-                        .lineLimit(2...6)
-                    Button(CoordinatorPresentation.describeButton, systemImage: CoordinatorPresentation.symbol, action: askCoordinator)
-                        .disabled(!canAsk)
-                }
+            Button(action: action) {
+                SpinnerBeside(isBusy: isBusy, size: .regular, spacing: 10) { Text("Create chat") }
+                    .frame(maxWidth: .infinity)
             }
-            machineSection
-            if !homes.isEmpty { homeSection }
-            folderSection
-            Section {
-                Toggle("New worktree", isOn: $draft.usesWorktree)
-                Picker("Permissions", selection: $draft.permissionMode) {
-                    ForEach(permissionModes, id: \.self) { Text($0.label).tag($0) }
-                }
-            }
-            Section {
-                Picker("Model", selection: $draft.modelName) {
-                    Text("Default").tag(String?.none)
-                    ForEach(models, id: \.self) { Text($0).tag(Optional($0)) }
-                }
-                #if os(iOS)
-                .pickerStyle(.navigationLink)
-                #endif
-            }
-            Section {
-                TextEditor(text: $draft.prompt).frame(minHeight: 96)
-            } header: {
-                Text("Prompt")
-            } footer: {
-                if let footer = NewSessionPresentation.footer(machineName: selectedMachine?.fullName) { Text(footer) }
-            }
+            .buttonStyle(FardeskButtonStyle(role: .primary, minHeight: Self.height))
+            .disabled(!isEnabled)
+            .opacity(isEnabled || isBusy ? 1 : 0.4)
+            .accessibilityIdentifier("start-session-button")
         }
-        .formStyle(.grouped)
-    }
-
-    private var selectedMachine: MachineChoice? { machines.first { $0.id == draft.machineID } }
-
-    private var machineSection: some View {
-        Section("Machine") {
-            Picker("Machine", selection: $draft.machineID) {
-                ForEach(machines) { Text($0.shortName).tag(Optional($0.id)) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            if let selectedMachine {
-                Text(selectedMachine.fullName).font(.footnote).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    /// Which Claude home (account) the session starts in; shown only when the machine has several.
-    private var homeSection: some View {
-        Section("Home") {
-            Picker("Home", selection: Binding(get: { draft.home(among: homes) }, set: { draft.homeName = $0 })) {
-                ForEach(homes, id: \.self) { Text($0).tag(Optional($0)).accessibilityIdentifier("new-session-home-\($0)") }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .accessibilityIdentifier("new-session-home-picker")
-        }
-    }
-
-    private var folderSection: some View {
-        Section("Folder") {
-            ForEach(folders, id: \.self) { path in
-                Button { draft.pick(folder: path) } label: {
-                    HStack {
-                        Text(FolderLabel.shortened(path)).foregroundStyle(.primary)
-                        Spacer()
-                        if !draft.showsOtherFolder && draft.folder == path {
-                            Image(systemName: "checkmark").foregroundStyle(.tint)
-                        }
-                    }
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-            }
-            Button("Other...") { draft.showsOtherFolder = true }
-                .accessibilityIdentifier("other-folder-button")
-            if draft.showsOtherFolder {
-                TextField("/path/to/folder", text: $draft.customFolder)
-                    .autocorrectionDisabled()
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    #endif
-            }
-        }
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+        .background(.bar)
     }
 }

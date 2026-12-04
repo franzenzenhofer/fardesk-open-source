@@ -5,7 +5,7 @@ import { expectStopSendsEscape } from "../../test/support/apiAssert.js";
 import { startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { waitUntil } from "../../test/support/env.js";
-import { writePlainWrapper } from "../../test/support/terminals.js";
+import { endTmuxServer, tmuxSocketPath, writePlainWrapper } from "../../test/support/terminals.js";
 
 let daemon: TestDaemon | undefined;
 let server: string | undefined;
@@ -14,11 +14,7 @@ afterEach(async () => {
   await daemon?.close();
   daemon = undefined;
   if (server !== undefined) {
-    try {
-      execFileSync("tmux", ["-L", server, "kill-server"], { stdio: "ignore" });
-    } catch {
-      // the server already exited
-    }
+    endTmuxServer(tmuxSocketPath(server));
     server = undefined;
   }
 });
@@ -31,9 +27,11 @@ describe("stop of a session in a tmux pane on a non-default server", () => {
     const target = join(daemon.config.stateDir, "escape.bin");
     const command = `sh -c 'stty raw -echo; head -c1 > ${target}; true'`;
     const panePid = Number(execFileSync("tmux", ["-L", name, "new-session", "-d", "-P", "-F", "#{pane_pid}", command], { encoding: "utf8" }).trim());
+    // The pane's sh runs stty first: wait for `head` itself, or a busy machine registers the short-lived stty
+    // pid, the session looks dead by the time of the stop, and the stop answers 501.
     let headPid = 0;
     await waitUntil(() => {
-      headPid = childOf(panePid);
+      headPid = childNamed(panePid, "head");
       return headPid > 0;
     });
     const paneId = execFileSync("tmux", ["-L", name, "list-panes", "-a", "-F", "#{pane_id}"], { encoding: "utf8" }).trim();
@@ -49,9 +47,9 @@ async function waitUntilListed(live: TestDaemon, sessionId: string): Promise<{ i
   return { id: sessionId };
 }
 
-function childOf(parent: number): number {
+function childNamed(parent: number, name: string): number {
   try {
-    return Number(execFileSync("pgrep", ["-P", String(parent)], { encoding: "utf8" }).split("\n")[0] ?? "0");
+    return Number(execFileSync("pgrep", ["-P", String(parent), "-x", name], { encoding: "utf8" }).split("\n")[0] ?? "0");
   } catch {
     return 0;
   }

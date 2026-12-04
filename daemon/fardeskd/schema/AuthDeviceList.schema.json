@@ -49,6 +49,10 @@
           },
           "current": {
             "type": "boolean"
+          },
+          "pairedBy": {
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [

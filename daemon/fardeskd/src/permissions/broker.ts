@@ -1,30 +1,56 @@
 import { isDeepStrictEqual } from "node:util";
-import type { Activity, PermissionDecision, PermissionState } from "../contract/schema.js";
-import type { FinishedToolCall } from "../transcript/index.js";
+import type { HeldOutcome } from "../contract/heldOutcome.js";
+import type { Activity, PermissionDecision, PermissionState, PlanChoice } from "../contract/schema.js";
+import type { FinishedToolCall } from "../feed/toolCall.js";
 import type { Bus } from "../core/bus.js";
 import { FardeskError } from "../core/errors.js";
+import type { QuestionPart } from "./describe.js";
 import { describeRequest } from "./describe.js";
 import { checkPlanDecision, isPlanChoice, planChoicesFor } from "./plan.js";
 import type { PlanAnswer } from "./plan.js";
 import { canType, terminalShapeOf } from "./terminalKeys.js";
 import type { TerminalReach, TerminalShape } from "./terminalKeys.js";
+import type { RequestStore, StoredRequest } from "./requestStore.js";
 
 export const HISTORY_LIMIT = 50;
 const PENDING = "pending";
 const TERMINAL = "terminal";
+/** What a question activity says it was answered with when the user chose to talk first. */
+export const CHAT_ANSWER = "Chat about this";
+const ANSWER_JOINER = " | ";
+
+/** Beyond the single `option`: `answers` (one per question) and `notes` (one per question, null = none). */
+export type AnswerDetails = { answers?: string[] | undefined; notes?: (string | null)[] | undefined };
 
 export type BrokerAnswer =
   | { state: "allowed"; always: boolean }
   | { state: "denied" }
   | ({ state: "planned" } & PlanAnswer)
-  | { state: "answered"; option: string }
+  | { state: "answered"; option: string; answers?: string[]; notes?: (string | null)[] }
+  | { state: "chat"; message?: string }
   | { state: "expired"; timedOut?: true };
 
-export type AskInput = { sessionId: string; toolName: string; toolInput: unknown; cwd: string };
+/** fallback: what shows the request when the phone does not answer in time. "terminal" (default): Claude Code opens its own dialog at the computer. "none": nothing does (a session this daemon owns), so the request just ends. */
+export type AskInput = {
+  sessionId: string;
+  toolName: string;
+  toolInput: unknown;
+  cwd: string;
+  fallback?: "terminal" | "none";
+  /** The most the asker can wait (a hook's own limit): the request hands off at the shorter of this and the broker's timeout. */
+  maxWaitMs?: number;
+  /** An agent whose tools are not Claude's says itself what a permission card shows (PLAN-AGENT-ADAPTERS): the whole command, the files and their diff. */
+  view?: { title: string; summary: string };
+  /** The tool call Claude Code asked with, when it says (a chat the daemon runs): the request row names it (ticket 249). */
+  toolUseId?: string;
+};
 export type AskHandle = { requestId: string; kind: PendingKind; activity: BrokerActivity; answer: Promise<BrokerAnswer> };
 export type PendingKind = "permission" | "question" | "dialog";
-/** A Claude Code dialog (`request_user_dialog`): kind and payload as Claude Code sent them, `choices` the valid answers. */
-export type DialogInput = { sessionId: string; dialogKind: string; payload: Record<string, unknown>; choices: string[] };
+/**
+ * A Claude Code dialog (`request_user_dialog`): kind and payload as Claude Code sent them, `choices` the valid answers.
+ * `messages`: only on a question the daemon asks itself, the app's messages it holds back (#239).
+ */
+export type DialogInput = { sessionId: string; dialogKind: string; payload: Record<string, unknown>; choices: string[]; messages?: HeldOutcome[] };
 
 /** A request that timed out: its dialog now waits at the computer, and may still be answered by typing into it. */
 export type HandedOff = { activity: BrokerActivity; shape: TerminalShape | null; typable: boolean };
@@ -36,6 +62,8 @@ export type BrokerOptions = {
   newId: () => string;
   /** `owned.allowBypass`: a plan request offers "approve and switch to bypass permissions" only where this is on. */
   allowBypass: boolean;
+  /** Where the open requests are kept across a restart (#240); none: they live only as long as the daemon. */
+  store?: RequestStore;
 };
 
 export type Broker = {
@@ -43,20 +71,50 @@ export type Broker = {
   /** Holds a Claude Code dialog until the phone answers it or the session withdraws it. It never times out: Claude Code owns the deadline. */
   askDialog(input: DialogInput): AskHandle;
   answerDialog(sessionId: string, requestId: string, answer: string): void;
+  /** Replaces the held messages of a dialog, in any state, and sends the row again; no-op for a request it no longer keeps. */
+  setDialogMessages(sessionId: string, requestId: string, messages: HeldOutcome[]): void;
   /** `message` is what Claude should change in a plan: required for `revise`. The plan decisions only fit a plan request. */
   decide(sessionId: string, requestId: string, decision: PermissionDecision, message?: string): void;
-  answer(sessionId: string, requestId: string, option: string): void;
+  /** `option` answers the first question and may be the user's own text. `details.answers`: one per question, in order; `details.notes`: one per question (null = none). */
+  answer(sessionId: string, requestId: string, option: string, details?: AnswerDetails): void;
+  /** The user does not answer but wants to talk first: Claude is told so and the question ends as answered. A question that waits at the terminal answers 409. */
+  chat(sessionId: string, requestId: string, message?: string): void;
+  /**
+   * The handed-off question was escaped in the terminal dialog (Escape sent there) so the user can talk first: it ends
+   * as answered with "Chat about this". No-op when it is no longer open at the computer (#143).
+   */
+  chatAtTerminal(sessionId: string, requestId: string, message?: string): void;
   cancelSession(sessionId: string): void;
   /** The request is moot (the hook connection closed because the dialog was answered in the terminal): no-op when already resolved. */
   cancelRequest(sessionId: string, requestId: string): void;
   /** The transcript holds this tool call's result: its open permission or question request cannot be answered any more. */
   toolFinished(sessionId: string, call: FinishedToolCall): void;
+  /**
+   * The registry still says the session waits, a while after a plan was answered here, and the transcript holds no
+   * result for it (#204): Claude Code did not take the answer and its dialog still waits at the computer. The plan comes
+   * back as waiting there, with its text and choices. Returns what came back.
+   */
+  reopenUnconfirmed(sessionId: string): BrokerActivity[];
   activities(sessionId: string): Activity[];
   pendingKind(sessionId: string): PendingKind | null;
+  /** True while a request of this session was handed off to the terminal and is still open there. */
+  waitsAtTerminal(sessionId: string): boolean;
   /** The request when it was handed off to the terminal and is still open there, else null. */
   handedOff(sessionId: string, requestId: string): HandedOff | null;
-  /** Records whether the terminal of a handed-off request can be typed into (`typable` of its activity). */
-  markReach(sessionId: string, requestId: string, reach: TerminalReach): void;
+  /**
+   * Records whether the terminal of a handed-off request can be typed into (`typable` of its activity). `planOffered`:
+   * for a plan, the choices its dialog at the computer shows (read on the screen); they become its `planChoices` (#204).
+   */
+  markReach(sessionId: string, requestId: string, reach: TerminalReach, planOffered?: PlanChoice[]): void;
+  /**
+   * Once after a start, when the sessions are known (#240): the requests kept from before the restart whose session
+   * still waits come back as waiting at the computer, with everything their card showed; the others are dropped. From
+   * then on every change of the open requests is kept.
+   */
+  restore(stillWaits: (sessionId: string) => boolean): void;
+  /** The daemon stops: from now on nothing changes what is kept, so hook connections closing now do not drop a request. */
+  stopKeeping(): void;
+  /** Ends every open request. What is kept for a restart stays as it was. */
   close(): void;
 };
 
@@ -74,9 +132,15 @@ type Entry = {
   settle: (answer: BrokerAnswer) => void;
   /** Null for a dialog: Claude Code decides how long it stays open. */
   timer: NodeJS.Timeout | null;
+  /** A time-out hands the request to a dialog at the computer (false: no such dialog exists, the request ends). */
+  handsOff: boolean;
+  /** A plan answered from the phone whose dialog at the computer has not been seen to close yet (#204). */
+  confirming: boolean;
 };
 
 type Ledger = {
+  /** From now on (true) every change of the open requests is written to the store, or no longer (false). */
+  keep(on: boolean): void;
   entriesOf(sessionId: string): Entry[];
   add(entry: Entry): void;
   finish(entry: Entry, answer: BrokerAnswer): void;
@@ -105,11 +169,17 @@ function permissionState(answer: BrokerAnswer): PermissionState {
   return answer.state === "denied" ? "denied" : "expired";
 }
 
-function resolvedActivity(activity: BrokerActivity, answer: BrokerAnswer): BrokerActivity {
+function resolvedActivity({ activity, handsOff }: Pick<Entry, "activity" | "handsOff">, answer: BrokerAnswer): BrokerActivity {
   // No answer in time: Claude Code shows its own dialog at the computer, so the request stays visible as "terminal".
-  if (activity.kind !== "dialog" && answer.state === "expired" && answer.timedOut === true) return { ...activity, state: TERMINAL };
+  if (handsOff && activity.kind !== "dialog" && answer.state === "expired" && answer.timedOut === true) return { ...activity, state: TERMINAL };
   if (activity.kind === "permission") return { ...activity, state: permissionState(answer) };
-  return { ...activity, state: answer.state === "answered" ? "answered" : "expired" };
+  const answered = answer.state === "answered" || answer.state === "chat";
+  if (!answered) return { ...activity, state: "expired" };
+  return activity.kind === "question" ? { ...activity, state: "answered", answer: answerText(answer) } : { ...activity, state: "answered" };
+}
+
+function answerText(answer: Extract<BrokerAnswer, { state: "answered" | "chat" }>): string {
+  return answer.state === "chat" ? CHAT_ANSWER : (answer.answers ?? [answer.option]).join(ANSWER_JOINER);
 }
 
 /** Broker rows are told apart from transcript rows of the same tool call by this id prefix. */
@@ -117,11 +187,13 @@ export const BROKER_ID_PREFIX = "req-";
 
 function buildActivity(input: AskInput, requestId: string, ts: string, allowBypass: boolean): BrokerActivity {
   const description = describeRequest(input.toolName, input.toolInput);
-  const base = { id: `${BROKER_ID_PREFIX}${requestId}`, ts, requestId, state: PENDING } as const;
+  const link = input.toolUseId === undefined || input.toolUseId === "" ? {} : { toolUseId: input.toolUseId };
+  const base = { id: `${BROKER_ID_PREFIX}${requestId}`, ts, requestId, state: PENDING, ...link } as const;
   if (description.kind === "question") {
-    return { ...base, kind: "question", text: description.text, options: description.options };
+    return { ...base, kind: "question", text: description.text, options: description.options, questions: description.questions };
   }
-  const { title, summary, destructive, plan } = description;
+  const { destructive, plan } = description;
+  const { title, summary } = input.view ?? description;
   const permission = { ...base, kind: "permission", tool: input.toolName, title, summary, cwd: input.cwd, destructive } as const;
   return plan === undefined ? permission : { ...permission, plan, planChoices: planChoicesFor(allowBypass) };
 }
@@ -152,19 +224,42 @@ function trimHistory(entries: Entry[]): void {
   }
 }
 
-function createLedger(bus: Bus): Ledger {
+/** Kept across a restart: an open permission or question whose dialog waits at the computer once the phone is not asked. */
+const isKept = (entry: Entry): boolean => isOpen(entry) && entry.handsOff && entry.activity.kind !== "dialog";
+
+const storedOf = (entry: Entry): StoredRequest =>
+  ({ sessionId: entry.sessionId, toolName: entry.toolName, toolInput: entry.toolInput, activity: entry.activity as StoredRequest["activity"] });
+
+/** Writes the open requests to the store after each change while `keep` is on. */
+function createKeeper(store: RequestStore | undefined, sessions: Map<string, Entry[]>): Pick<Ledger, "keep"> & { changed(): void } {
+  let on = false;
+  const save = (): void => { if (on) store?.save([...sessions.values()].flat().filter(isKept).map(storedOf)); };
+  return {
+    keep(value): void {
+      on = value;
+      save();
+    },
+    changed: save,
+  };
+}
+
+function createLedger(bus: Bus, store: RequestStore | undefined): Ledger {
   const sessions = new Map<string, Entry[]>();
+  const keeper = createKeeper(store, sessions);
   const entriesOf = (sessionId: string): Entry[] => sessions.get(sessionId) ?? [];
-  const publish = (entry: Entry): void => {    bus.publish({ type: "activity", sessionId: entry.sessionId, activity: entry.activity });
+  const publish = (entry: Entry): void => {
+    bus.publish({ type: "activity", sessionId: entry.sessionId, activity: entry.activity });
+    keeper.changed();
   };
   const finish = (entry: Entry, answer: BrokerAnswer): void => {
     if (entry.timer !== null) clearTimeout(entry.timer);
-    entry.activity = resolvedActivity(entry.activity, answer);
+    entry.activity = resolvedActivity(entry, answer);
     publish(entry);
     trimHistory(entriesOf(entry.sessionId));
     entry.settle(answer);
   };
   return {
+    keep: keeper.keep,
     entriesOf,
     add(entry): void {
       sessions.set(entry.sessionId, [...entriesOf(entry.sessionId), entry]);
@@ -172,9 +267,7 @@ function createLedger(bus: Bus): Ledger {
     },
     finish,
     findPending: (sessionId, requestId): Entry => findPendingEntry(entriesOf(sessionId), sessionId, requestId),
-    expire(entries): void {
-      for (const entry of entries.filter(isOpen)) finish(entry, EXPIRED);
-    },
+    expire: (entries): void => { for (const entry of entries.filter(isOpen)) finish(entry, EXPIRED); },
     republish: publish,
     all: (): Entry[][] => [...sessions.values()],
   };
@@ -194,12 +287,37 @@ function checkOption(labels: string[], option: string): void {
   }
 }
 
-function buildDialogActivity(input: DialogInput, requestId: string, ts: string): BrokerActivity {
-  const { dialogKind, payload, choices } = input;
-  return { id: `${BROKER_ID_PREFIX}${requestId}`, ts, requestId, state: PENDING, kind: "dialog", dialogKind, payload, choices };
+/** The user may answer in their own words, so an answer is any text with something in it; only the count is fixed. */
+function checkAnswers(questionCount: number, answers: string[]): void {
+  if (answers.length !== questionCount) {
+    throw new FardeskError("invalid_request", `the request has ${questionCount} questions, got ${answers.length} answers`);
+  }
+  if (answers.some((answer) => answer.trim() === "")) throw new FardeskError("invalid_request", "an answer must not be empty");
 }
 
-type Opening = Pick<Entry, "sessionId" | "toolName" | "toolInput" | "shape"> & { build(requestId: string): BrokerActivity; timed: boolean };
+function checkNotes(questionCount: number, notes: (string | null)[]): void {
+  if (notes.length !== questionCount) {
+    throw new FardeskError("invalid_request", `the request has ${questionCount} questions, got ${notes.length} notes`);
+  }
+}
+
+/** Validates an answer from the phone against the question request it answers. */
+function checkQuestionAnswer(questions: QuestionPart[], option: string, details: AnswerDetails): void {
+  const questionCount = Math.max(questions.length, 1);
+  // Without `answers` the single `option` answers the first question and the others stay open (an app before 4.5.0).
+  if (details.answers === undefined) checkAnswers(1, [option]);
+  else checkAnswers(questionCount, details.answers);
+  if (details.notes !== undefined) checkNotes(questionCount, details.notes);
+}
+
+function buildDialogActivity(input: DialogInput, requestId: string, ts: string): BrokerActivity {
+  const { dialogKind, payload, choices, messages } = input;
+  const activity = { id: `${BROKER_ID_PREFIX}${requestId}`, ts, requestId, state: PENDING, kind: "dialog", dialogKind, payload, choices } as const;
+  return messages === undefined ? activity : { ...activity, messages };
+}
+
+/** `waitMs`: how long until the request times out; null for a request that never does (a dialog). */
+type Opening = Pick<Entry, "sessionId" | "toolName" | "toolInput" | "shape" | "handsOff"> & { build(requestId: string): BrokerActivity; waitMs: number | null };
 
 function startRequest(ledger: Ledger, options: BrokerOptions, opening: Opening): AskHandle {
   const requestId = options.newId();
@@ -208,12 +326,12 @@ function startRequest(ledger: Ledger, options: BrokerOptions, opening: Opening):
   const answer = new Promise<BrokerAnswer>((resolve) => {
     settle = resolve;
   });
-  const { sessionId, toolName, toolInput, shape } = opening;
-  const entry: Entry = { sessionId, requestId, activity, shape, toolName, toolInput, settle, timer: null };
-  if (opening.timed) {
+  const { sessionId, toolName, toolInput, shape, handsOff } = opening;
+  const entry: Entry = { sessionId, requestId, activity, shape, toolName, toolInput, settle, timer: null, handsOff, confirming: false };
+  if (opening.waitMs !== null) {
     entry.timer = setTimeout(() => {
       ledger.finish(entry, TIMED_OUT);
-    }, options.timeoutMs);
+    }, opening.waitMs);
     entry.timer.unref();
   }
   ledger.add(entry);
@@ -223,12 +341,13 @@ function startRequest(ledger: Ledger, options: BrokerOptions, opening: Opening):
 function askOpening(options: BrokerOptions, input: AskInput): Opening {
   const { sessionId, toolName, toolInput } = input;
   const build = (requestId: string): BrokerActivity => buildActivity(input, requestId, options.now().toISOString(), options.allowBypass);
-  return { sessionId, toolName, toolInput, shape: terminalShapeOf(toolName, toolInput), build, timed: true };
+  const waitMs = Math.min(options.timeoutMs, input.maxWaitMs ?? options.timeoutMs);
+  return { sessionId, toolName, toolInput, shape: terminalShapeOf(toolName, toolInput), build, waitMs, handsOff: input.fallback !== "none" };
 }
 
 function dialogOpening(options: BrokerOptions, input: DialogInput): Opening {
   const build = (requestId: string): BrokerActivity => buildDialogActivity(input, requestId, options.now().toISOString());
-  return { sessionId: input.sessionId, toolName: "", toolInput: null, shape: null, build, timed: false };
+  return { sessionId: input.sessionId, toolName: "", toolInput: null, shape: null, build, waitMs: null, handsOff: false };
 }
 
 function expireWhere(ledger: Ledger, sessionId: string, matches: (entry: Entry) => boolean, open: (entry: Entry) => boolean): void {
@@ -243,12 +362,16 @@ function handedOffView(entry: Entry | null): HandedOff | null {
   return entry === null ? null : { activity: entry.activity, shape: entry.shape, typable: entry.activity.kind !== "dialog" && entry.activity.typable === true };
 }
 
-function markReach(ledger: Ledger, sessionId: string, requestId: string, reach: TerminalReach): void {
+type Reach = { sessionId: string; requestId: string; reach: TerminalReach; planOffered: PlanChoice[] | undefined };
+
+function markReach(ledger: Ledger, { sessionId, requestId, reach, planOffered }: Reach): void {
   const entry = handedOffEntry(ledger, sessionId, requestId);
   if (entry === null || entry.activity.kind === "dialog") return;
-  const typable = canType(entry.shape, reach);
-  if (entry.activity.typable === typable) return;
-  entry.activity = { ...entry.activity, typable };
+  const typable = canType(entry.shape, reach, planOffered);
+  const choices = entry.shape?.kind === "plan" && typable ? { planChoices: planOffered } : {};
+  const next = { ...entry.activity, typable, ...choices };
+  if (isDeepStrictEqual(next, entry.activity)) return;
+  entry.activity = next;
   ledger.republish(entry);
 }
 
@@ -258,7 +381,61 @@ function isCallOf(entry: Entry, call: FinishedToolCall): boolean {
   return Math.abs(Date.parse(entry.activity.ts) - Date.parse(call.startedAt)) <= TOOL_START_SLACK_MS && isDeepStrictEqual(entry.toolInput, call.input);
 }
 
-function dialogMethods(ledger: Ledger, options: BrokerOptions): Pick<Broker, "askDialog" | "answerDialog"> {
+/**
+ * The request row learns the tool call it was asked for (ticket 249), unless it knows one already: the app keeps one row
+ * per request, the transcript row of that call. True when the row changed.
+ */
+function nameToolCall(entry: Entry, toolUseId: string): boolean {
+  const { activity } = entry;
+  if (activity.kind === "dialog" || activity.toolUseId !== undefined) return false;
+  entry.activity = { ...activity, toolUseId };
+  return true;
+}
+
+/** A plan answered here is confirmed (its dialog closed) by its tool result or by the session leaving its wait. */
+function confirm(ledger: Ledger, sessionId: string, matches: (entry: Entry) => boolean): void {
+  for (const entry of ledger.entriesOf(sessionId)) if (entry.confirming && matches(entry)) entry.confirming = false;
+}
+
+function reopenUnconfirmed(ledger: Ledger, sessionId: string): BrokerActivity[] {
+  const reopened = ledger.entriesOf(sessionId).filter((entry) => entry.confirming);
+  for (const entry of reopened) {
+    entry.confirming = false;
+    entry.activity = atComputer(entry.activity as StoredRequest["activity"]);
+    ledger.republish(entry);
+  }
+  return reopened.map((entry) => entry.activity);
+}
+
+function endMethods(ledger: Ledger): Pick<Broker, "cancelSession" | "cancelRequest" | "toolFinished" | "reopenUnconfirmed"> {
+  return {
+    cancelSession: (sessionId): void => {
+      confirm(ledger, sessionId, () => true);
+      ledger.expire(ledger.entriesOf(sessionId));
+    },
+    // The hook connection also closes after a time-out hand-off, so only a pending request is moot here.
+    cancelRequest: (sessionId, requestId): void => { expireWhere(ledger, sessionId, (entry) => entry.requestId === requestId, isPending); },
+    toolFinished: (sessionId, call): void => {
+      confirm(ledger, sessionId, (entry) => isCallOf(entry, call));
+      for (const entry of ledger.entriesOf(sessionId).filter((e) => isCallOf(e, call))) {
+        const named = nameToolCall(entry, call.id);
+        // An open request ends (its row says so, with the call named, in one event); a settled one is sent again named.
+        if (isOpen(entry)) ledger.finish(entry, EXPIRED);
+        else if (named) ledger.republish(entry);
+      }
+    },
+    reopenUnconfirmed: (sessionId): BrokerActivity[] => reopenUnconfirmed(ledger, sessionId),
+  };
+}
+
+function setDialogMessages(ledger: Ledger, sessionId: string, requestId: string, messages: HeldOutcome[]): void {
+  const entry = ledger.entriesOf(sessionId).find((e) => e.requestId === requestId);
+  if (entry?.activity.kind !== "dialog" || isDeepStrictEqual(entry.activity.messages, messages)) return;
+  entry.activity = { ...entry.activity, messages };
+  ledger.republish(entry);
+}
+
+function dialogMethods(ledger: Ledger, options: BrokerOptions): Pick<Broker, "askDialog" | "answerDialog" | "setDialogMessages"> {
   return {
     askDialog: (input): AskHandle => startRequest(ledger, options, dialogOpening(options, input)),
     answerDialog: (sessionId, requestId, answer): void => {
@@ -266,35 +443,84 @@ function dialogMethods(ledger: Ledger, options: BrokerOptions): Pick<Broker, "as
       checkOption(requireKind(entry, "dialog").choices, answer);
       ledger.finish(entry, { state: "answered", option: answer });
     },
+    setDialogMessages: (sessionId, requestId, messages): void => { setDialogMessages(ledger, sessionId, requestId, messages); },
   };
 }
 
+function chatOn(ledger: Ledger, sessionId: string, requestId: string, message: string | undefined): void {
+  if (handedOffEntry(ledger, sessionId, requestId) !== null) {
+    throw new FardeskError("conflict", `the question of session ${sessionId} waits at the computer: chatting about it cannot be typed into the terminal dialog, answer it there`);
+  }
+  const entry = ledger.findPending(sessionId, requestId);
+  requireKind(entry, "question");
+  ledger.finish(entry, { state: "chat", ...(message === undefined ? {} : { message }) });
+}
+
+function answerMethods(ledger: Ledger): Pick<Broker, "decide" | "answer" | "chat" | "chatAtTerminal"> {
+  return {
+    decide: (sessionId, requestId, decision, message): void => {
+      const entry = ledger.findPending(sessionId, requestId);
+      const answer = answerFor(entry, decision, message);
+      // A plan's dialog shows at the computer while the phone is asked: it is confirmed closed later (#204).
+      entry.confirming = entry.handsOff && requireKind(entry, "permission").plan !== undefined;
+      ledger.finish(entry, answer);
+    },
+    answer: (sessionId, requestId, option, details = {}): void => {
+      const entry = ledger.findPending(sessionId, requestId);
+      checkQuestionAnswer(requireKind(entry, "question").questions ?? [], option, details);
+      const { answers, notes } = details;
+      ledger.finish(entry, { state: "answered", option, ...(answers === undefined ? {} : { answers }), ...(notes === undefined ? {} : { notes }) });
+    },
+    chat: (sessionId, requestId, message): void => {
+      chatOn(ledger, sessionId, requestId, message);
+    },
+    chatAtTerminal: (sessionId, requestId, message): void => {
+      const entry = handedOffEntry(ledger, sessionId, requestId);
+      if (entry === null) return;
+      requireKind(entry, "question");
+      ledger.finish(entry, { state: "chat", ...(message === undefined ? {} : { message }) });
+    },
+  };
+}
+
+/** A kept request as it comes back: waiting at the computer, its terminal not looked at yet (`typable` follows). */
+function atComputer(activity: StoredRequest["activity"]): BrokerActivity {
+  const shown: StoredRequest["activity"] = { ...activity, state: TERMINAL };
+  delete shown.typable;
+  return shown;
+}
+
+const noAnswerExpected = (): void => undefined;
+
+function restoreKept(ledger: Ledger, store: RequestStore | undefined, stillWaits: (sessionId: string) => boolean): void {
+  for (const { sessionId, toolName, toolInput, activity } of store?.load() ?? []) {
+    const known = ledger.entriesOf(sessionId).some((entry) => entry.requestId === activity.requestId);
+    if (known || !stillWaits(sessionId)) continue;
+    // No hook waits for it any more: an answer from the phone is typed into the dialog at the computer.
+    const shape = terminalShapeOf(toolName, toolInput);
+    ledger.add({ sessionId, requestId: activity.requestId, activity: atComputer(activity), shape, toolName, toolInput, settle: noAnswerExpected, timer: null, handsOff: true, confirming: false });
+  }
+  ledger.keep(true);
+}
+
 export function createBroker(options: BrokerOptions): Broker {
-  const ledger = createLedger(options.bus);
+  const ledger = createLedger(options.bus, options.store);
   return {
     ask: (input): AskHandle => startRequest(ledger, options, askOpening(options, input)),
     ...dialogMethods(ledger, options),
-    decide: (sessionId, requestId, decision, message): void => {
-      const entry = ledger.findPending(sessionId, requestId);
-      requireKind(entry, "permission");
-      ledger.finish(entry, answerFor(entry, decision, message));
-    },
-    answer: (sessionId, requestId, option): void => {
-      const entry = ledger.findPending(sessionId, requestId);
-      checkOption(requireKind(entry, "question").options, option);
-      ledger.finish(entry, { state: "answered", option });
-    },
-    cancelSession: (sessionId): void => { ledger.expire(ledger.entriesOf(sessionId)); },
-    // The hook connection also closes after a time-out hand-off, so only a pending request is moot here.
-    cancelRequest: (sessionId, requestId): void => { expireWhere(ledger, sessionId, (entry) => entry.requestId === requestId, isPending); },
-    toolFinished: (sessionId, call): void => { expireWhere(ledger, sessionId, (entry) => isCallOf(entry, call), isOpen); },
+    ...answerMethods(ledger),
+    ...endMethods(ledger),
     activities: (sessionId): Activity[] => ledger.entriesOf(sessionId).map((entry) => entry.activity),
     pendingKind: (sessionId): PendingKind | null => ledger.entriesOf(sessionId).find(isPending)?.activity.kind ?? null,
+    waitsAtTerminal: (sessionId): boolean => ledger.entriesOf(sessionId).some(isHandedOff),
     handedOff: (sessionId, requestId): HandedOff | null => handedOffView(handedOffEntry(ledger, sessionId, requestId)),
-    markReach: (sessionId, requestId, reach): void => {
-      markReach(ledger, sessionId, requestId, reach);
+    markReach: (sessionId, requestId, reach, planOffered): void => {
+      markReach(ledger, { sessionId, requestId, reach, planOffered });
     },
+    restore: (stillWaits): void => { restoreKept(ledger, options.store, stillWaits); },
+    stopKeeping: (): void => { ledger.keep(false); },
     close(): void {
+      ledger.keep(false);
       for (const entries of ledger.all()) ledger.expire(entries);
     },
   };

@@ -15,6 +15,7 @@ struct SendReconcileTests {
         let old = try Fixtures.userRow("Reply only: ok", id: "first-prompt", at: sentAt.addingTimeInterval(-5))
         var outbox = Outbox()
         let id = outbox.add(OutgoingMessage(text: "Reply only: ok"), to: ref, kind: .reply, at: sentAt, knownRows: ["first-prompt"])
+        outbox.set(id, .sent)
         outbox.reconcile(ref, rows: [old])
         #expect(outbox.message(id) != nil && !outbox.isDelivered(rowID: "first-prompt"), "the first prompt has the same words but was there before")
         let arrived = try Fixtures.userRow("Reply only: ok", id: "second", at: sentAt.addingTimeInterval(1))
@@ -38,6 +39,8 @@ struct SendReconcileTests {
                 #expect(model.outbox.pending(for: ref).count == 1)
                 try await Task.sleep(for: .milliseconds(300))
                 #expect(model.outbox.pending(for: ref).count == 1, "the old row with the same words does not settle it")
+                // The machine refuses the seeded session, so the send ended failed; the row below stands for a send it took.
+                model.outbox.set(try #require(model.outbox.pending(for: ref).first?.id), .sent)
                 try rig.peer.appendUserPrompt(text, toSession: SeedSession.hookSessionID)
                 let settled = try await waitUntil { await MainActor.run { model.outbox.pending(for: ref).isEmpty } }
                 #expect(settled && !model.outbox.isDelivered(rowID: oldID))

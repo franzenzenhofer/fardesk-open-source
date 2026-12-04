@@ -1,0 +1,33 @@
+{
+  "devices": [
+    {
+      "id": "dev_01",
+      "name": "iPhone",
+      "createdAt": "2026-11-14T08:00:00.000Z",
+      "lastSeenAt": null,
+      "lastIp": null,
+      "revoked": false,
+      "current": true,
+      "pairedBy": "master"
+    },
+    {
+      "id": "dev_02",
+      "name": "Studio CLI",
+      "createdAt": "2026-11-13T08:00:00.000Z",
+      "lastSeenAt": null,
+      "lastIp": null,
+      "revoked": false,
+      "current": false
+    },
+    {
+      "id": "dev_03",
+      "name": "iPad",
+      "createdAt": "2026-12-01T08:00:00.000Z",
+      "lastSeenAt": null,
+      "lastIp": null,
+      "revoked": true,
+      "current": false,
+      "pairedBy": "dev_01"
+    }
+  ]
+}

@@ -4,7 +4,7 @@ import Testing
 
 /// Tailscale only (#95): one rule, `MachineAddress`, and the entry points that use it in FardeskModels.
 enum TailnetAddresses {
-    static let ok = ["http://100.64.0.10:4780", "http://100.127.255.254", "http://100.100.1.2:7878/"]
+    static let ok = ["http://100.64.0.10:4780", "http://100.127.255.254", "http://100.127.255.2:7878/"]
     /// LAN, public, host name, https, other schemes, tricks.
     static let refused = [
         "https://192.168.1.20:4780",

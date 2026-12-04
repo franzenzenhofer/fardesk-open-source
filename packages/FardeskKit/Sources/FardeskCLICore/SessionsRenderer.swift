@@ -61,18 +61,18 @@ public enum SessionsRenderer {
         case .loggedOut: return "\(name)  Logged out"
         case .offline(let lastSeen):
             guard let lastSeen else { return "\(name)  Offline" }
-            let ago = RelativeTimeFormat.short(from: lastSeen, to: options.now)
-            let seen = ago == "Now" ? "just now" : "\(ago) ago"
+            let seen = RelativeTimeFormat.sentence(from: lastSeen, to: options.now)
             return "\(name)  Offline - last seen \(seen)"
         }
     }
 }
 
 extension SessionSummary {
-    /// ASCII status marker for the CLI (the app uses SF Symbols): a finished turn with background jobs still works.
+    /// ASCII status marker for the CLI (the app uses SF Symbols): a finished turn with background jobs still works; a wait at
+    /// the computer the owner dismissed (#260) needs nobody and is quiet.
     var marker: String {
         switch status {
-        case .waiting: "!"
+        case .waiting: attentionDismissed ? "-" : "!"
         case .working: "~"
         case .idle: background > 0 ? "~" : "-"
         case .ended: "x"

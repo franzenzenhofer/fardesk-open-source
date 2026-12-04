@@ -77,6 +77,23 @@ struct HubClientTests {
         }
     }
 
+    @Test(.enabled(if: DaemonCapabilities.isCurrentBuild, DaemonCapabilities.newerThanPreviousReleaseReason))
+    func aMachineIsRenamedThroughTheHubAndNoTwoMachinesShareAName() async throws {
+        try await HubRig.with { rig in
+            let peer = peerAPI(rig)
+            let renamed = try await peer.renameMachine(name: "  Office Mac ")
+            #expect(renamed.name == HubRig.peerName && renamed.displayName == "Office Mac")
+            #expect(renamed.supports(.machineDisplayName))
+            #expect(try await peer.machine().name == HubRig.peerName, "the configured name keeps routing")
+            for clash in ["office mac", HubRig.deadName.uppercased(), HubRig.peerName.lowercased()] {
+                let error = try await #require(throws: FardeskAPIError.self) { _ = try await rig.hubAPI.renameMachine(name: clash) }
+                #expect(error.code == .conflict)
+            }
+            #expect(try await peer.renameMachine(name: nil).displayName == nil)
+            #expect(try await rig.hubAPI.renameMachine(name: "Office Mac").displayName == "Office Mac")
+        }
+    }
+
     @Test func pausingNotificationsIsPerMachineAndResumes() async throws {
         try await TestDaemon.with { daemon in
             let api = apiFor(daemon)

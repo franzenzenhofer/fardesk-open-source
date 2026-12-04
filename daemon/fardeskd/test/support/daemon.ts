@@ -12,12 +12,13 @@ import { createStreamRouter } from "../../src/hub/relay.js";
 import { createApp } from "../../src/server/app.js";
 import { startServer } from "../../src/server/listen.js";
 import type { ListenOptions, RunningServer } from "../../src/server/listen.js";
-import { createRealOwned } from "../../src/service/ownedFactory.js";
+import { createRealOwned } from "../../src/agents/claude/service/ownedFactory.js";
 import { createServices } from "../../src/service/services.js";
 import type { ServiceOptions, Services } from "../../src/service/types.js";
+import { programsAsNamed } from "./agentHost.js";
 import { createClaudeHome } from "./claudeHome.js";
 import type { ClaudeHome } from "./claudeHome.js";
-import { freePort, makeTempDir } from "./env.js";
+import { freePort, makeTempDir, waitUntil } from "./env.js";
 import { createFakeOsascript } from "./fakeOsascript.js";
 import { writeWrapper } from "./terminals.js";
 
@@ -35,6 +36,9 @@ export type TestDaemon = {
   connectStream(path: string, headers: Record<string, string>): WebSocket;
   call(method: string, path: string, body?: unknown, token?: string | null): Promise<{ status: number; json: unknown }>;
   openStream(token?: string): Promise<TestStream>;
+  /** Stops the daemon and keeps its Claude home (see `restartTestDaemon`). */
+  stop(): Promise<void>;
+  /** Stops the daemon and removes its Claude home. */
   close(): Promise<void>;
 };
 
@@ -42,23 +46,34 @@ export type TestStream = { ws: WebSocket; events: StreamEvent[]; close(): void }
 
 type ConfigOverrides = Record<string, unknown>;
 
+// Tests add transcript files by hand and expect them at the next poll: every project folder is scanned each time,
+// also for a test that sets its own poll intervals.
+const TEST_INTERVALS = { registryPollMs: 100, transcriptPollMs: 50, pingMs: 60_000, transcriptScanMs: 0 };
+
 export function testConfig(home: ClaudeHome, port: number, overrides: ConfigOverrides = {}): Config {
+  const withoutIntervals = Object.fromEntries(Object.entries(overrides).filter(([key]) => key !== "intervals"));
   return configSchema.parse({
     name: "test-mac",
     token: TEST_TOKEN,
     bind: { address: "127.0.0.1", port },
     claudeHomes: [home.dir],
     stateDir: makeTempDir("fds-"),
-    intervals: { registryPollMs: 100, transcriptPollMs: 50, pingMs: 60_000 },
+    intervals: { ...TEST_INTERVALS, ...overrides["intervals"] as Record<string, number> | undefined },
     permissionTimeoutSeconds: 60,
     // Fixture sessions name invented folders: show their ended sessions anyway.
-    sessions: { tidyList: false },
+    sessions: { tidyList: false, autoImages: false },
+    // Fixture transcripts are days old and claim big contexts: a test daemon sends messages at once unless a test asks for the cold question.
+    coldResume: { ask: false },
     // Hermetic: never the real tmux servers or the real osascript of the person running the tests (see src/core/sandbox.ts).
     tmuxBinary: writeWrapper().binary,
     osascriptBinary: createFakeOsascript().binary,
     delivery: { timeoutMs: 2000, pollMs: 50 },
-    kill: { timeoutMs: 3000, pollMs: 50 },
-    ...overrides,
+    // Generous: a killed process stays a zombie until its shell reaps it, and under the load of a full gate run that
+    // took longer than 3 s three times on 2026-12-01 (terminal.test.ts answered 409 "did not exit").
+    kill: { timeoutMs: 15_000, pollMs: 50 },
+    // Hermetic: a test daemon never runs the Codex CLI of the person running the tests; a test that wants Codex chats passes its own section.
+    codex: { start: false },
+    ...withoutIntervals,
   });
 }
 
@@ -84,7 +99,9 @@ export async function openTestStream(url: string, token: string): Promise<TestSt
 type ApiCall = { url: string; method: string; path: string; body: unknown; token: string | null };
 
 async function callApi({ url, method, path, body, token }: ApiCall): Promise<{ status: number; json: unknown }> {
-  const headers: Record<string, string> = token === null ? {} : { authorization: `Bearer ${token}` };
+  // A JSON body goes out marked as JSON, as the app and the CLI send it; a string body is sent as it is.
+  const json = body !== undefined && typeof body !== "string";
+  const headers: Record<string, string> = { ...(token === null ? {} : { authorization: `Bearer ${token}` }), ...(json ? { "content-type": "application/json" } : {}) };
   const init: RequestInit = { method, headers, ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }) };
   const response = await fetch(`${url}${path}`, init);
   return { status: response.status, json: await response.json() };
@@ -105,7 +122,14 @@ function trackStreams(url: string): { open(token?: string): Promise<TestStream>;
 }
 
 function testServiceDefaults(config: Config): ServiceOptions {
-  return { createOwned: createRealOwned, configPath: writeConfigFile(config), log: createLogger(() => undefined, () => new Date()) };
+  // A test daemon never opens a terminal window on the machine running the tests; a test that needs it passes its own.
+  // Test homes register plain node children under the start times of their fixtures: the registry check that compares
+  // a live process with its file (sessions/processFit.ts, tested there against the real ps) would call them all stale.
+  // What the machine says about the agents' programs does not hang on what the person running the tests installed: every
+  // configured name counts as found (agents/program.ts has tests of its own); a test that wants a missing one passes its own.
+  // A test daemon trusts exactly the update.trustedKeys of its config (keys made at test time), never the real publisher
+  // key of the source: a test that wants the source list passes `publisherKeys` itself.
+  return { createOwned: createRealOwned, configPath: writeConfigFile(config), log: createLogger(() => undefined, () => new Date()), terminal: { available: () => false }, isGenuineProcess: () => true, programs: programsAsNamed, publisherKeys: [] };
 }
 
 // The client side of a test daemon: call, fetch, connectStream and openStream.
@@ -135,24 +159,48 @@ export async function startTestDaemon(
   options: Partial<ServiceOptions> = {},
   listenOverrides: Partial<ListenOptions> = {},
 ): Promise<TestDaemon> {
-  const home = createClaudeHome();
+  return startOn(createClaudeHome(), overrides, options, listenOverrides);
+}
+
+/** A daemon restart: stops `daemon` but keeps its Claude home and state folder, then starts a new daemon on both. `listenOverrides` (e.g. the old port) as for `startTestDaemon`. */
+export async function restartTestDaemon(daemon: TestDaemon, overrides: ConfigOverrides = {}, options: Partial<ServiceOptions> = {}, listenOverrides: Partial<ListenOptions> = {}): Promise<TestDaemon> {
+  await daemon.stop();
+  return startOn(daemon.home, { ...overrides, stateDir: daemon.config.stateDir }, options, listenOverrides);
+}
+
+async function startOn(home: ClaudeHome, overrides: ConfigOverrides, options: Partial<ServiceOptions>, listenOverrides: Partial<ListenOptions>): Promise<TestDaemon> {
   const port = await freePort();
   const config = testConfig(home, port, overrides);
   const services = await createServices(config, { ...testServiceDefaults(config), ...options });
   const hub = startHub(config, services);
   const streamRouter = hub === null ? {} : { streamRouter: createStreamRouter(hub) };
   const listen = { address: "127.0.0.1", port, pingMs: 60_000, ...streamRouter, ...listenOverrides };
-  const server = await startServer(createApp(services, undefined, hub === null ? null : { hub, config }), listen, services.bus, services);
+  // A test that passes its own logger reads what the app wrote too; otherwise the app logs to stderr, as in production.
+  const app = createApp(services, options.log, hub === null ? null : { hub, config });
+  const server = await startServer(app, listen, services.bus, services);
   const url = `http://127.0.0.1:${port}`;
   const client = testClient(url);
-  const close = async (): Promise<void> => {
+  let stopped = false;
+  const stop = async (): Promise<void> => {
+    if (stopped) return;
+    stopped = true;
     client.closeStreams();
     hub?.close();
     await server.close();
     await services.close();
+  };
+  const close = async (): Promise<void> => {
+    await stop();
     home.dispose();
   };
-  return { home, config, services, server, url, ...client.api, close };
+  return { home, config, services, server, url, ...client.api, stop, close };
 }
 
 export const hookSocket = (daemon: TestDaemon): string => join(daemon.config.stateDir, "hook.sock");
+
+/** One stopped chat (a transcript without a live process) on a test daemon, once the daemon lists it. */
+export async function addEndedSession(daemon: TestDaemon): Promise<string> {
+  const { sessionId } = daemon.home.addTranscript({ fixture: "01b-minimal-session" });
+  await waitUntil(() => daemon.services.sessions().some((session) => session.id === sessionId));
+  return sessionId;
+}

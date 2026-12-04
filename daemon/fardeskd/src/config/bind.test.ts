@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { FardeskError } from "../core/errors.js";
-import { COMMAND_TIMEOUT_MS, createRunCommand, resolveBindAddress, runCommand } from "./bind.js";
+import { COMMAND_TIMEOUT_MS, ERROR_TAIL_CHARS, createRunCommand, resolveBindAddress, runCommand, spawnOwned } from "./bind.js";
 import { CONFIG_DEFAULTS, type Config } from "./config.js";
 
 const TOKEN = "t".repeat(32);
@@ -34,6 +34,11 @@ function tailscaleWorks(): boolean {
 describe("runCommand", () => {
   it("returns stdout of a real process", async () => {
     expect(await runNodePrinting("hello")).toBe("hello");
+  });
+
+  it("returns output larger than execFile's default 1 MB buffer (a big tailnet's status)", async () => {
+    const bytes = 3 * 1024 * 1024;
+    expect((await runCommand(process.execPath, ["-e", `process.stdout.write("x".repeat(${bytes}))`])).length).toBe(bytes);
   });
 
   it("rejects with the stderr text on non-zero exit", async () => {
@@ -70,6 +75,23 @@ function scripted(status: string | Error, ip: string): (command: string, args: s
     return runNodePrinting(answer);
   };
 }
+
+describe("an owned process's error output (#217)", () => {
+  const SCRIPT = "process.stderr.write('a'.repeat(3000) + '\\nlast words\\n', () => process.exit(3))";
+  const owned = (mergeStderr: boolean, lines: string[]): ReturnType<typeof spawnOwned> =>
+    spawnOwned({ command: process.execPath, args: ["-e", SCRIPT], env: process.env, cwd: process.cwd(), onLine: (line) => lines.push(line), mergeStderr });
+
+  it("keeps the last part of stderr, bounded, also when its lines go to onLine too", async () => {
+    for (const merge of [false, true]) {
+      const lines: string[] = [];
+      const child = owned(merge, lines);
+      expect(await child.exited).toBe(3);
+      expect(child.errorOutput()).toHaveLength(ERROR_TAIL_CHARS);
+      expect(child.errorOutput().endsWith("a\nlast words\n")).toBe(true);
+      expect(lines.at(-1)).toBe(merge ? "last words" : undefined);
+    }
+  });
+});
 
 describe("resolveBindAddress", () => {
   it("returns a configured literal address without running anything", async () => {

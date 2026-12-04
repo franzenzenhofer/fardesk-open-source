@@ -4,7 +4,7 @@ import type { TailscaleState } from "./tailscale.js";
 
 export type TailnetTiming = { initialMs: number; capMs: number; recheckMs: number };
 
-export const DEFAULT_TAILNET_TIMING: TailnetTiming = { initialMs: 2000, capMs: 60_000, recheckMs: 30_000 };
+export const DEFAULT_TAILNET_TIMING: TailnetTiming = { initialMs: 2000, capMs: 5000, recheckMs: 30_000 };
 const BACKOFF_FACTOR = 2;
 
 export type AddressWatch = {

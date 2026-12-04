@@ -1,13 +1,19 @@
 // One upstream WebSocket to a peer's /v1/stream, reconnecting with backoff (1 s doubling to 15 s).
 import { WebSocket } from "ws";
+import { MAX_ANSWER_BYTES } from "../core/boundedRead.js";
+import { startHeartbeat } from "../core/heartbeat.js";
 
 export const RECONNECT_FIRST_MS = 1000;
 export const RECONNECT_MAX_MS = 15_000;
+/** The peer's own ping period: a peer that stays silent for two of them is gone, and the socket is dropped and reopened. */
+export const UPSTREAM_PING_MS = 20_000;
 const STREAM_PATH = "/v1/stream";
 
 export type UpstreamOptions = {
   baseUrl: string;
   token: string;
+  /** Heartbeat period; a test sets a short one. */
+  pingMs?: number;
   /** Raw text of every message the peer sends. */
   onMessage(raw: string): void;
   /** True once the socket is open, false when it closed. */
@@ -21,6 +27,7 @@ const streamUrl = (baseUrl: string): string => `${baseUrl.replace(/\/+$/, "").re
 function wire(ws: WebSocket, options: UpstreamOptions, onOpen: () => void, onClose: () => void): void {
   ws.on("open", () => {
     onOpen();
+    startHeartbeat(ws, options.pingMs ?? UPSTREAM_PING_MS);
     options.onLive(true);
   });
   ws.on("message", (data: Buffer) => { options.onMessage(data.toString("utf8")); });
@@ -42,7 +49,8 @@ export function openUpstream(options: UpstreamOptions): Upstream {
   let closed = false;
 
   function connect(): void {
-    socket = new WebSocket(streamUrl(options.baseUrl), { headers: { authorization: `Bearer ${options.token}` } });
+    // One stream message is at most as large as any other answer of a member (L-4); a larger one closes the socket.
+    socket = new WebSocket(streamUrl(options.baseUrl), { headers: { authorization: `Bearer ${options.token}` }, maxPayload: MAX_ANSWER_BYTES });
     wire(socket, options, () => { delay = RECONNECT_FIRST_MS; }, () => {
       if (closed) return;
       timer = setTimeout(connect, delay);

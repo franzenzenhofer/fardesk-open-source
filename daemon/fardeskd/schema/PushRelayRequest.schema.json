@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fardesk.local/schema/PushRelayRequest.schema.json",
+  "type": "object",
+  "properties": {
+    "relayUrl": {
+      "type": "string",
+      "format": "uri"
+    },
+    "relayId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{22}$"
+    },
+    "sendSecret": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    },
+    "key": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    },
+    "notifications": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "done",
+          "permission",
+          "question",
+          "ended"
+        ]
+      }
+    }
+  },
+  "required": [
+    "relayUrl",
+    "relayId",
+    "sendSecret",
+    "key",
+    "notifications"
+  ],
+  "additionalProperties": false
+}

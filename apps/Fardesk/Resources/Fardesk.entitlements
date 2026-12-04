@@ -8,5 +8,9 @@
     <array>
         <string>group.$(FARDESK_BUNDLE_PREFIX).fardesk</string>
     </array>
+    <key>keychain-access-groups</key>
+    <array>
+        <string>$(AppIdentifierPrefix)$(FARDESK_BUNDLE_PREFIX).fardesk.shared</string>
+    </array>
 </dict>
 </plist>

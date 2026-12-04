@@ -81,20 +81,16 @@ struct AttachmentFile: Sendable {
     }
 }
 
-struct StopCommand: AsyncParsableCommand {
+struct StopCommand: SessionActionCommand {
     static let configuration = CommandConfiguration(commandName: "stop", abstract: "Interrupt what a session is doing.")
     @OptionGroup var common: SessionCommandOptions
 
-    func run(context: CLIContext) async throws {
-        try await common.perform(context) { workspace, found in
-            try await workspace.confirmed(.stopped, on: found) { try await $0.stop(sessionID: $1) }
-        }
+    func act(on found: ResolvedSession, in workspace: Workspace) async throws {
+        try await workspace.confirmed(.stopped, on: found) { try await $0.stop(sessionID: $1) }
     }
-
-    mutating func run() async throws { try await run(context: .current) }
 }
 
-struct KillCommand: AsyncParsableCommand {
+struct KillCommand: SessionActionCommand {
     static let configuration = CommandConfiguration(commandName: "kill", abstract: "End a session's process (asks first).")
     @OptionGroup var common: SessionCommandOptions
     @Flag(name: .long, help: "Do not ask for confirmation.")
@@ -102,61 +98,45 @@ struct KillCommand: AsyncParsableCommand {
     @Flag(name: .customLong("close-tab"), help: "Also close the session's terminal pane or tab.")
     var closeTab = false
 
-    func run(context: CLIContext) async throws {
-        try await common.perform(context) { workspace, found in
-            if SessionAction.kill.requiresConfirmation, !yes,
-               !context.confirm("Kill session \"\(found.session.title)\" on \(found.endpoint.name)?") {
-                throw CLIError.failed("Cancelled")
-            }
-            let result = try await workspace.call(found.endpoint) {
-                try await $0.kill(sessionID: found.session.id, closeTab: closeTab)
-            }
-            try workspace.print(.killed(closed: result.closed))
+    func act(on found: ResolvedSession, in workspace: Workspace) async throws {
+        if SessionAction.kill.requiresConfirmation, !yes,
+           !workspace.context.confirm("Kill session \"\(found.session.title)\" on \(found.endpoint.name)?") {
+            throw CLIError.failed("Cancelled")
         }
+        let result = try await workspace.call(found.endpoint) {
+            try await $0.kill(sessionID: found.session.id, closeTab: closeTab)
+        }
+        try workspace.print(.killed(closed: result.closed))
     }
-
-    mutating func run() async throws { try await run(context: .current) }
 }
 
-struct ResumeCommand: AsyncParsableCommand {
+struct ResumeCommand: SessionActionCommand {
     static let configuration = CommandConfiguration(commandName: "resume", abstract: "Continue an ended session on its machine.")
     @OptionGroup var common: SessionCommandOptions
 
-    func run(context: CLIContext) async throws {
-        try await common.perform(context) { workspace, found in
-            try await workspace.started(on: found) { try await $0.resume(sessionID: $1) }
-        }
+    func act(on found: ResolvedSession, in workspace: Workspace) async throws {
+        try await workspace.started(on: found) { try await $0.resume(sessionID: $1) }
     }
-
-    mutating func run() async throws { try await run(context: .current) }
 }
 
-struct TakeoverCommand: AsyncParsableCommand {
+struct TakeoverCommand: SessionActionCommand {
     static let configuration = CommandConfiguration(
         commandName: "takeover", abstract: "End the terminal process of a session and continue it from here."
     )
     @OptionGroup var common: SessionCommandOptions
 
-    func run(context: CLIContext) async throws {
-        try await common.perform(context) { workspace, found in
-            try await workspace.started(on: found) { try await $0.takeover(sessionID: $1) }
-        }
+    func act(on found: ResolvedSession, in workspace: Workspace) async throws {
+        try await workspace.started(on: found) { try await $0.takeover(sessionID: $1) }
     }
-
-    mutating func run() async throws { try await run(context: .current) }
 }
 
-struct ForkCommand: AsyncParsableCommand {
+struct ForkCommand: SessionActionCommand {
     static let configuration = CommandConfiguration(commandName: "fork", abstract: "Start a new session from a copy of this one.")
     @OptionGroup var common: SessionCommandOptions
 
-    func run(context: CLIContext) async throws {
-        try await common.perform(context) { workspace, found in
-            try await workspace.started(on: found) { try await $0.fork(sessionID: $1) }
-        }
+    func act(on found: ResolvedSession, in workspace: Workspace) async throws {
+        try await workspace.started(on: found) { try await $0.fork(sessionID: $1) }
     }
-
-    mutating func run() async throws { try await run(context: .current) }
 }
 
 struct NewCommand: AsyncParsableCommand {

@@ -12,7 +12,7 @@ public enum HubStatus: Equatable, Sendable {
         switch self {
         case .connecting: "Connecting to the hub (\(hubName))..."
         case .reachable: nil
-        case .unreachable(let reason): "Can't reach the hub (\(hubName), \(address)): \(reason). Retrying..."
+        case .unreachable(let reason): "Could not reach the hub (\(hubName), \(address)): \(reason). Retrying..."
         }
     }
 
@@ -32,11 +32,17 @@ public struct ActionFeedback: Equatable, Sendable, Identifiable {
     public let id: UUID
     public let text: String
     public let state: State
+    /// A chat the notice leads to (the helper of a "Fix it"); such a notice stays until it is dismissed.
+    public let opens: SessionRef?
+    /// The failure of a computer behind a failed notice: its Try again and Report (`FailureWays`).
+    public let failure: FailureContext?
 
-    public init(id: UUID = UUID(), text: String, state: State) {
+    public init(id: UUID = UUID(), text: String, state: State, opens: SessionRef? = nil, failure: FailureContext? = nil) {
         self.id = id
         self.text = text
         self.state = state
+        self.opens = opens
+        self.failure = failure
     }
 
     private static func sentence(_ action: String, machine: String) -> String {
@@ -51,7 +57,7 @@ public struct ActionFeedback: Equatable, Sendable, Identifiable {
         ActionFeedback(text: sentence(action, machine: machine) + ": done", state: .succeeded)
     }
 
-    public static func failed(_ action: String, machine: String, reason: String) -> ActionFeedback {
-        ActionFeedback(text: "Could not \(action) on \(machine): \(reason)", state: .failed)
+    public static func failed(_ action: String, machine: String, reason: String, failure: FailureContext? = nil) -> ActionFeedback {
+        ActionFeedback(text: "Could not \(action) on \(machine): \(reason)", state: .failed, failure: failure)
     }
 }

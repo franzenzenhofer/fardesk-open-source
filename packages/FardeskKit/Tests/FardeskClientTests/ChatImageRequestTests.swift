@@ -29,6 +29,22 @@ struct ChatImageRequestTests {
         }
     }
 
+    @Test func generateNamePostsToTheNameRouteAndReadsTheName() async throws {
+        try await withServer(reply: #"{"ok":true,"name":"fardesk: question card"}"#) { api, server in
+            let result = try await api.generateName(sessionID: "s1")
+            #expect(result == NameResult(ok: true, name: "fardesk: question card"))
+            #expect(text(server).hasPrefix("POST /v1/sessions/s1/name HTTP/1.1"))
+        }
+    }
+
+    @Test func openInTerminalPostsToTheTerminalRouteAndReadsTheSession() async throws {
+        try await withServer(reply: #"{"sessionId":"s1"}"#) { api, server in
+            let result = try await api.openInTerminal(sessionID: "s1")
+            #expect(result.sessionId == "s1")
+            #expect(text(server).hasPrefix("POST /v1/sessions/s1/terminal HTTP/1.1"))
+        }
+    }
+
     @Test func clearImagePostsToTheClearRoute() async throws {
         try await withServer(reply: #"{"ok":true}"#) { api, server in
             try await api.clearImage(sessionID: "s1")

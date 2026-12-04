@@ -1,10 +1,18 @@
 // What the coordinator can do on one machine, and the rows it reports.
+import type { BugReportDesk } from "../bugReport/flow.js";
+import type { KnownAgent } from "../service/machineNames.js";
 import type { RequestAnswers } from "../service/types.js";
-import type { ActivityPage, ClosedTarget, FolderSearch, Machine, NewSessionRequest, PermissionDecision, SessionStatus, SessionSummary, UpdateAllResult } from "../contract/schema.js";
+import type { ActivityPage, ClosedTarget, QuestionPart, FolderSearch, LabelRequest, LabelWriter, Machine, NewSessionRequest, PermissionDecision, SessionStatus, SessionSummary, UpdateAllResult } from "../contract/schema.js";
+
+/** What the coordinator reads of a machine's facts: the rest of `Machine` may differ between versions and is not needed here. */
+export type MachineFacts = Pick<Machine, "name" | "version"> & {
+  displayName?: string | undefined;
+  agents?: readonly { id: string; displayName: string; capabilities: readonly string[] }[] | undefined;
+};
 
 /** One machine as the coordinator sees it: this daemon (Services) or a peer daemon over HTTP. */
 /** The calls that update a machine; the rest of the endpoint is about its sessions. */
-export type UpdateKeys = "machine" | "updatePackage" | "startUpdate";
+export type UpdateKeys = "machine" | "renameMachine" | "updatePackage" | "updateSignature" | "startUpdate";
 
 export type MachineEndpoint = RequestAnswers & {
   sessions(): Promise<SessionSummary[]>;
@@ -20,23 +28,45 @@ export type MachineEndpoint = RequestAnswers & {
   compact(sessionId: string): Promise<string>;
   kill(sessionId: string): Promise<ClosedTarget>;
   /** Sets the chat image of a session (JPEG or PNG, checked by the machine); resolves with its hash. */
-  setImage(sessionId: string, image: ChatImage): Promise<string>;
-  clearImage(sessionId: string): Promise<void>;
+  setImage(sessionId: string, picture: WrittenImage): Promise<string>;
+  clearImage(sessionId: string, by: LabelWriter): Promise<void>;
+  /** Name, colour and pin of a session; `by` in the request is who writes the name. */
+  label(sessionId: string, request: LabelRequest): Promise<void>;
+  /** Removes a stopped session from the phone list. */
+  hide(sessionId: string): Promise<void>;
   /** This machine's facts, for its version. */
-  machine(): Promise<Machine>;
+  machine(): Promise<MachineFacts>;
+  /** Sets the machine's display name (null = back to its configured name); resolves with the machine's facts. */
+  renameMachine(name: string | null): Promise<MachineFacts>;
   /** The machine's own release package (the tarball it was installed from). */
   updatePackage(): Promise<Uint8Array>;
-  /** Hands the machine a release package to install in the background; resolves once it accepted it. */
-  startUpdate(bytes: Uint8Array, sha256: string): Promise<void>;
+  /** The signature document of that package (feature `signed-update`); null when the machine has none or is older than the feature. */
+  updateSignature(): Promise<string | null>;
+  /** Hands the machine a release package (and its signature document, when there is one) to install in the background; resolves once it accepted it. */
+  startUpdate(bytes: Uint8Array, sha256: string, signature?: string | null): Promise<void>;
+  /** One failure record the machine keeps (feature "failure-records"); `not_found` for an id it does not keep. */
+  failure(failureId: string): Promise<FailureReading>;
+  /** Notes on that record the issue it was reported in (feature "bug-reports"); `unsupported` for a machine older than that. */
+  noteFailureIssue(failureId: string, issue: string): Promise<void>;
 };
+
+/** A failure record as read from its machine (failures/record.ts); a newer machine may send more fields, which are kept. */
+export type FailureReading = { id: string } & Record<string, unknown>;
 
 /** A checked chat image: the type that its magic bytes prove, and the bytes. */
 export type ChatImage = { mediaType: "image/jpeg" | "image/png"; bytes: Uint8Array };
+/** A chat image with who writes it: an automatic write never replaces a picture the user chose. */
+export type WrittenImage = { image: ChatImage; by: LabelWriter };
 
-export type SessionRow = Pick<SessionSummary, "id" | "title" | "status" | "waitingFor" | "summary" | "updatedAt"> & { machine: string };
+/** `agent` is the coding agent of the session and `can` what it allows now (its capabilities: message, interrupt, resume, ...). */
+/** `family`, `name` and `emoji` ("main + companion") only when the chat has one: chats with one family belong to one project. */
+export type SessionRow = Pick<SessionSummary, "id" | "title" | "status" | "waitingFor" | "summary" | "updatedAt"> & { machine: string; agent: string; can: string[]; dismissed?: true; family?: string; name?: string; emoji?: string };
+
+/** A coding agent of a machine and everything it can do there. */
+export type AgentReport = KnownAgent;
 
 /** count = all sessions the machine reported, before any filter. */
-export type MachineReport = { machine: string; state: "ok" | "not linked" | "unreachable"; count: number; detail: string | null };
+export type MachineReport = { machine: string; state: "ok" | "not linked" | "unreachable"; count: number; detail: string | null; agents: AgentReport[] };
 
 export type ListQuery = { machine: string | null; status: SessionStatus | null; limit: number };
 
@@ -59,12 +89,15 @@ export type PendingRequest = {
   options: string[];
   /** Only a plan request ("Ready to code?"): the whole plan; `options` then are the plan decisions, `revise` needs a message. */
   plan?: string;
+  /** Only a question: every question of the request with the description and preview of each option (what the terminal shows). */
+  questions?: QuestionPart[];
 };
 /** A permission answer: for a plan request `revise` carries the message telling Claude what to change. */
 export type PermissionAnswer = { decision: PermissionDecision; message?: string };
 export type PendingQuery = { machine: string | null; sessionId: string | null };
 
-export type SpawnRequest = { cwd: string; prompt: string; model: string | null; worktree: boolean };
+/** `agent`: the coding agent that runs it (one of the machine's agents); absent: the machine's main agent. */
+export type SpawnRequest = { cwd: string; prompt: string; model: string | null; worktree: boolean; agent?: string };
 
 export type CoordinatorBackend = {
   listSessions(query: ListQuery): Promise<SessionListing>;
@@ -85,10 +118,20 @@ export type CoordinatorBackend = {
   compactSession(machine: string, sessionId: string): Promise<string>;
   endSession(machine: string, sessionId: string): Promise<string>;
   /** Sets the chat image shown in the phone list for a session of any machine; resolves with the image hash. */
-  setSessionImage(machine: string, sessionId: string, image: ChatImage): Promise<string>;
-  clearSessionImage(machine: string, sessionId: string): Promise<void>;
+  setSessionImage(machine: string, sessionId: string, picture: WrittenImage): Promise<string>;
+  clearSessionImage(machine: string, sessionId: string, by: LabelWriter): Promise<void>;
+  labelSession(machine: string, sessionId: string, request: LabelRequest): Promise<void>;
+  hideSession(machine: string, sessionId: string): Promise<void>;
+  /** Gives a machine (named by its configured or its display name) a display name, or null to clear it; resolves with the machine's configured name. `conflict` when another machine has that name. */
+  renameMachine(machine: string, name: string | null): Promise<string>;
   /** Pushes to every device registered on this daemon; resolves to how many accepted it. */
   notifyPhone(title: string, body: string): Promise<number>;
   /** Brings every machine of the fleet to the newest version in it (the hub's update-all). */
   updateMachines(): Promise<UpdateAllResult>;
+  /** One failure record, read from the machine that holds it (this one, or a peer over HTTP). */
+  readFailure(machine: string, failureId: string): Promise<FailureReading>;
+  /** Notes the issue a record was reported in, on the machine that keeps it: the named one, or this one when the record was found here (`foundOn`). */
+  noteFailureIssue(machine: string, failureId: string, issue: string, onOwnMachine: boolean): Promise<void>;
+  /** What report_bug needs of this daemon (feature "bug-reports"): the repository, what the scrubber knows, the question gate, the poster. */
+  bugReports: BugReportDesk;
 };

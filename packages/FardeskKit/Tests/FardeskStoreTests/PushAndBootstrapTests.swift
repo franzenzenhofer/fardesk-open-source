@@ -10,8 +10,8 @@ struct PushActionTests {
     private let target = PushTarget(machine: "Mac", sessionID: "s1", requestID: nil)
     private let request = PushTarget(machine: "Mac", sessionID: "s1", requestID: "r1")
 
-    private func parse(_ identifier: String, _ info: [String: String], text: String? = nil) -> PushAction? {
-        PushAction.parse(actionIdentifier: identifier, userInfo: info, text: text)
+    private func parse(_ identifier: String, _ info: [String: String], text: String? = nil, wipeAllowed: Bool = false) -> PushAction? {
+        PushAction.parse(actionIdentifier: identifier, userInfo: info, text: text, wipeAllowed: wipeAllowed)
     }
 
     @Test func tapOpensTheSession() {
@@ -35,9 +35,13 @@ struct PushActionTests {
         #expect(parse(PushAction.replyIdentifier, base) == nil)
     }
 
-    @Test func wipeCommandBeatsEverythingElse() {
-        #expect(parse("", ["command": "wipe"]) == .wipe)
-        #expect(parse(PushAction.openIdentifier, base.merging(["command": "wipe"]) { $1 }) == .wipe)
+    @Test func aWipeCommandWipesOnlyWhenTheWipeGateAllowedIt() {
+        #expect(parse("", ["command": "wipe"], wipeAllowed: true) == .wipe)
+        #expect(parse(PushAction.openIdentifier, base.merging(["command": "wipe"]) { $1 }, wipeAllowed: true) == .wipe)
+        // The key alone is anybody's to write (SEC-08).
+        #expect(parse("", ["command": "wipe"]) == nil)
+        #expect(parse(PushAction.openIdentifier, base.merging(["command": "wipe"]) { $1 }) == .open(target))
+        #expect(parse("", [:], wipeAllowed: true) == nil)
     }
 
     @Test func unknownOrIncompletePayloadsAreIgnored() {
@@ -100,7 +104,8 @@ struct PushHandlingTests {
                 model.removeMachine(id: endpoint.id)
                 #expect(model.machines.endpoints.isEmpty)
                 #expect(try sandbox.keychainTokens.load(endpoint.id) == nil)
-                #expect(try sandbox.machinesFile.load().endpoints.isEmpty)
+                model.cacheWriter.flush()
+                #expect(try sandbox.machinesFile.load().endpoints.isEmpty, "the list is written once the writer has run")
                 model.stop()
             }
         }

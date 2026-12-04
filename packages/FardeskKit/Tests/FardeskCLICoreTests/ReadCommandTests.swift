@@ -202,9 +202,15 @@ struct FollowTests {
         try await CLIHarness.withPairedDaemon { cli, daemon in
             let follower = try cli.sibling()
             let running = Task { await follower.run(["activity", shortID(SeedSession.hookSessionID), "--follow", "--limit", "1"]) }
-            try await Task.sleep(for: .seconds(1))
-            try daemon.appendUserPrompt("a row written while following", toSession: SeedSession.hookSessionID)
-            let seen = try await waitUntil { follower.output.out.contains { $0.contains("a row written while following") } }
+            // The follower subscribes some time after it started (longer on a loaded machine) and a row written
+            // before that is never shown. So write a new row until the follower shows one: the row is real, only
+            // the moment it becomes visible is awaited.
+            let marker = "a row written while following"
+            var seen = false
+            for attempt in 0..<60 where !seen {
+                try daemon.appendUserPrompt("\(marker) \(attempt)", toSession: SeedSession.hookSessionID)
+                seen = try await waitUntil(timeout: .seconds(1)) { follower.output.out.contains { $0.contains(marker) } }
+            }
             running.cancel()
             let finished = await running.value
             #expect(seen)

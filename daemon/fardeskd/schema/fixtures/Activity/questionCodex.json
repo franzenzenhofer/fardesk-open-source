@@ -1,0 +1,33 @@
+{
+  "id": "req-req_c3",
+  "ts": "2026-11-14T09:13:00.000Z",
+  "kind": "question",
+  "requestId": "req_c3",
+  "text": "Which colour should the probe use?",
+  "options": [
+    "Red",
+    "Blue"
+  ],
+  "questions": [
+    {
+      "text": "Which colour should the probe use?",
+      "options": [
+        "Red",
+        "Blue"
+      ],
+      "multiSelect": false,
+      "header": "Colour",
+      "optionDetails": [
+        {
+          "label": "Red",
+          "description": "Use red for the probe."
+        },
+        {
+          "label": "Blue",
+          "description": "Use blue for the probe."
+        }
+      ]
+    }
+  ],
+  "state": "pending"
+}

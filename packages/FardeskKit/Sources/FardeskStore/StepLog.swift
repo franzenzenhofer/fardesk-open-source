@@ -12,6 +12,15 @@ public struct StepLog: Equatable, Sendable {
         public let id: Int
         public let text: String
         public let state: State
+        /// The failure of a computer behind a failed step: its Try again and Report (`FailureWays`).
+        public let failure: FailureContext?
+
+        init(id: Int, text: String, state: State, failure: FailureContext? = nil) {
+            self.id = id
+            self.text = text
+            self.state = state
+            self.failure = failure
+        }
 
         /// "checkmark.circle.fill", "xmark.circle.fill" or nil while running (the view shows a spinner).
         public var symbolName: String? {
@@ -47,17 +56,22 @@ public struct StepLog: Equatable, Sendable {
         return id
     }
 
-    /// Ends a step as done, optionally with new text ("Session started (abc123)").
+    /// Ends a step as done, optionally with new text ("Chat started (abc123)").
     public mutating func finish(_ id: Int, as text: String? = nil) {
         replace(id) { Step(id: $0.id, text: text ?? $0.text, state: .done) }
     }
 
-    public mutating func fail(_ id: Int, reason: String) {
-        replace(id) { Step(id: $0.id, text: $0.text, state: .failed(reason)) }
+    public mutating func fail(_ id: Int, reason: String, failure: FailureContext? = nil) {
+        replace(id) { Step(id: $0.id, text: $0.text, state: .failed(reason), failure: failure) }
     }
 
     public mutating func remove(_ id: Int) {
         steps.removeAll { $0.id == id }
+    }
+
+    /// Takes out the failed step of this failure: Try again adds the new attempt as its own step.
+    public mutating func removeFailure(_ failureID: UUID) {
+        steps.removeAll { $0.failure?.id == failureID }
     }
 
     /// Drops failed steps whose text starts with `prefix`: a later attempt of the same thing worked, so the old

@@ -68,15 +68,25 @@ struct ConnectivityBannerTests {
     @Test func noMachineAnswersAndNoTailscaleOffersToTurnItOn() {
         let banner = decide([.offline(lastSeen: nil), .offline(lastSeen: nil)], tailscale: false)
         #expect(banner == .notOnTailscale)
-        #expect(banner?.text == "Not on Tailscale. Turn on Tailscale to reach your machines.")
-        #expect(banner?.opensTailscale == true)
+        #expect(banner?.text == "Tailscale is off on this phone.")
     }
 
     @Test func noMachineAnswersWithTailscaleOnSaysSo() {
         let banner = decide([.offline(lastSeen: nil)], tailscale: true)
         #expect(banner == .tailscaleOnButSilent)
-        #expect(banner?.text == "Tailscale is on, but no machine answers.")
-        #expect(banner?.opensTailscale == false)
+        #expect(banner?.text == "No machine answers. In the Tailscale app, switch Tailscale off and on.")
+    }
+
+    @Test func anOutageIsReportedWhenItStartsAndWhenItEnds() {
+        #expect(ConnectivityBanner.report(from: nil, to: .tailscaleOnButSilent)
+            == "no machine answers: Tailscale on, no handshake (switch Tailscale off and on)")
+        #expect(ConnectivityBanner.report(from: .tailscaleOnButSilent, to: nil)
+            == "machines answer again after: Tailscale on, no handshake (switch Tailscale off and on)")
+        #expect(ConnectivityBanner.report(from: .tailscaleOnButSilent, to: .notOnTailscale) == "no machine answers: Tailscale off")
+        #expect(ConnectivityBanner.report(from: .notOnTailscale, to: nil, restarted: true)
+            == "connecting again, banner hidden after: Tailscale off", "a restart is no answer")
+        #expect(ConnectivityBanner.report(from: nil, to: nil) == nil)
+        #expect(ConnectivityBanner.report(from: .notOnTailscale, to: .notOnTailscale) == nil)
     }
 
     @Test func oneMachineAnsweringMeansNoBanner() {
@@ -208,9 +218,9 @@ struct SingleMachineModeTests {
                 await model.openSession(unknown)
                 #expect(model.stepLogs[unknown]?.hasFailure == true, "the open says in the session why nothing shows")
                 _ = await model.stop(unknown)
-                #expect(model.notices[.session(unknown)]?.text.hasPrefix("Could not stop the session on box: ") == true)
+                #expect(model.notices[.session(unknown)]?.text.hasPrefix("Could not stop the chat on box: ") == true)
                 _ = await model.kill(unknown)
-                #expect(model.notices[.session(unknown)]?.text.hasPrefix("Could not end the session on box: ") == true, "one line, the latest")
+                #expect(model.notices[.session(unknown)]?.text.hasPrefix("Could not end the chat on box: ") == true, "one line, the latest")
                 #expect(model.lastError == nil)
                 model.leaveSession(unknown)
                 #expect(model.notices[.session(unknown)] == nil && model.stepLogs[unknown] == nil)
@@ -219,19 +229,169 @@ struct SingleMachineModeTests {
         }
     }
 
-    @Test func bannerShowsWhenEveryMachineIsDead() async throws {
+    /// #235: the cached machine is restored as offline before any connection was tried. That stale state must not show
+    /// the banner, nor write "no machine answers".
+    @Test func aStartFromCachedOfflineStatesShowsNoBannerAndWritesNoEvent() async throws {
         try await StoreSandbox.with { sandbox in
-            let dead = try addDead("Dead A", to: sandbox)
+            let dead = try addDead("Studio", to: sandbox)
+            try sandbox.cache.save(MachineSnapshot(machineID: dead.id, machine: nil, sessions: [], lastSeen: Date(timeIntervalSince1970: 1_000_000)))
             let configuration = AppModelConfiguration(
                 machinesFile: sandbox.machinesFile, tokens: sandbox.keychainTokens, cache: sandbox.cache,
-                deviceName: "t", requestTimeout: 2, backoff: BackoffPolicy(initial: 0.05, maximum: 0.2, jitter: 0),
-                tailscaleIsOn: { false }
+                deviceName: "t", tailscaleIsOn: { true }, telemetryFile: sandbox.telemetryFile
             )
             let model = AppModel(configuration: configuration)
             await model.start()
-            try await settled(model, [dead.id])
-            #expect(model.connectivityBanner == .notOnTailscale)
+            #expect(model.connectivityBanner == nil, "a state from before the start is no answer")
+            #expect(!model.configuration.telemetry.pending.contains { $0.message.hasPrefix("no machine answers") })
             model.stop()
         }
+    }
+
+    /// The banner after its quiet time (shortened to 0.3 s here), with one event; back in the foreground the banner from
+    /// before goes at once and waits its quiet time again.
+    @Test func bannerShowsWhenEveryMachineIsDeadAfterTheQuietTimeAndWaitsAgainAfterAResume() async throws {
+        try await StoreSandbox.with { sandbox in
+            let dead = try addDead("Dead A", to: sandbox)
+            let timing = SpinnerTiming(delay: 0.3, minimum: 0.3)
+            let model = AppModel(configuration: sandbox.configuration(tailscaleIsOn: { false }, connectivityBannerTiming: timing))
+            @MainActor func events() -> Int { model.configuration.telemetry.pending.filter { $0.message.hasPrefix("no machine answers") }.count }
+            func shows() async throws -> Bool { try await waitUntil { await MainActor.run { model.connectivityBanner == .notOnTailscale } } }
+            let started = ProcessInfo.processInfo.systemUptime
+            await model.start()
+            try await settled(model, [dead.id])
+            #expect(try await shows())
+            #expect(ProcessInfo.processInfo.systemUptime - started >= timing.delay, "not before the quiet time")
+            #expect(events() == 1, "the event is written when the banner shows")
+            model.dismissConnectivityBanner()
+            #expect(model.connectivityBanner == .notOnTailscale, "a tap does not hide a true warning")
+            try await Task.sleep(for: .milliseconds(400))
+            model.stop()
+            await model.start()
+            #expect(model.connectivityBanner == nil, "the state from before the background is no answer")
+            #expect(model.configuration.telemetry.pending.contains { $0.message.hasPrefix("connecting again, banner hidden") })
+            #expect(!model.configuration.telemetry.pending.contains { $0.message.hasPrefix("machines answer again") })
+            #expect(try await shows())
+            model.stop()
+        }
+    }
+}
+
+/// #235: when the connectivity banner shows, with the times passed in (no real waiting).
+struct ConnectivityBannerClockTests {
+    private let silent = ConnectivityBanner.tailscaleOnButSilent
+
+    private func offline(_ name: String) -> MachineState {
+        var machine = MachineState(endpoint: Fixtures.endpoint(name))
+        machine.markOffline(now: Date(timeIntervalSince1970: 1_000_000))
+        return machine
+    }
+
+    /// What the app does on every change: the connections as the clock counts them, decided, noted.
+    private func note(_ clock: inout ConnectivityBannerClock, _ machines: [MachineState], at now: TimeInterval) {
+        clock.note(ConnectivityBanner.decide(connections: clock.connections(of: machines), tailscaleIsOn: { true }), at: now)
+    }
+
+    /// Every tenth of a second from `start` to `end`.
+    private func moments(_ start: TimeInterval, _ end: TimeInterval) -> [TimeInterval] {
+        stride(from: start, through: end, by: 0.1).map { $0 }
+    }
+
+    /// A clock whose banner showed at 104: restarted at 100, the one machine failed at 101 and nothing answered since.
+    private func shownAt104() -> (ConnectivityBannerClock, MachineState) {
+        var clock = ConnectivityBannerClock()
+        let studio = offline("Studio")
+        clock.restart(machines: [studio.id], at: 100)
+        let heardStudio = clock.heard(from: studio.id)
+        #expect(heardStudio)
+        note(&clock, [studio], at: 101)
+        return (clock, studio)
+    }
+
+    @Test func theStandardRuleIsThreeSecondsQuietAndThreeSecondsShown() {
+        #expect(ConnectivityBannerClock.standard == SpinnerTiming(delay: 3, minimum: 3))
+    }
+
+    @Test func aResumeWithStaleOfflineStatesAndTheHubAnsweringWithinASecondShowsNothing() throws {
+        var clock = ConnectivityBannerClock()
+        var hub = offline("Studio")
+        let laptop = offline("Laptop")
+        clock.restart(machines: [hub.id, laptop.id], at: 100)
+        #expect(clock.connections(of: [hub, laptop]) == [.connecting, .connecting], "states from before count as connecting")
+        note(&clock, [hub, laptop], at: 100)
+        hub.apply(.hello(machine: try Fixtures.machine(), sessions: []))
+        let heardHub = clock.heard(from: hub.id)
+        #expect(heardHub)
+        note(&clock, [hub, laptop], at: 100.4)
+        let heardLaptop = clock.heard(from: laptop.id)
+        #expect(heardLaptop)
+        let heardAgain = clock.heard(from: laptop.id)
+        #expect(!heardAgain, "heard once is enough")
+        note(&clock, [hub, laptop], at: 100.5)
+        #expect(moments(100, 110).allSatisfy { clock.banner(at: $0) == nil })
+        #expect(clock.nextChange(at: 100.5) == nil)
+    }
+
+    @Test func aQuickPassThroughNothingAnsweringShowsNothing() {
+        var clock = ConnectivityBannerClock()
+        clock.note(silent, at: 100)
+        #expect(clock.banner(at: 100) == nil)
+        clock.note(nil, at: 100.5)
+        #expect(moments(100, 110).allSatisfy { clock.banner(at: $0) == nil })
+    }
+
+    @Test func nothingAnsweringForThreeSecondsShowsTheBanner() {
+        let (clock, _) = shownAt104()
+        #expect(clock.nextChange(at: 101) == 104)
+        #expect(moments(100, 103.9).allSatisfy { clock.banner(at: $0) == nil })
+        #expect(clock.banner(at: 104) == silent)
+        #expect(clock.banner(at: 200) == silent, "it stays while nothing answers")
+    }
+
+    @Test func theBannerStaysItsMinimumWhenTheMachinesAnswerHalfASecondLater() throws {
+        var (clock, studio) = shownAt104()
+        studio.apply(.hello(machine: try Fixtures.machine(), sessions: []))
+        note(&clock, [studio], at: 104.5)
+        #expect(moments(104.5, 106.9).allSatisfy { clock.banner(at: $0) == silent })
+        #expect(clock.nextChange(at: 104.5) == 107)
+        #expect(clock.banner(at: 107) == nil)
+    }
+
+    @Test func aTapEndsTheMinimumButNotATrueWarning() {
+        var (clock, _) = shownAt104()
+        clock.dismiss(at: 104.5)
+        #expect(clock.banner(at: 104.5) == silent, "nothing answers: the warning is true and stays")
+        clock.note(nil, at: 105)
+        clock.dismiss(at: 105.5)
+        #expect(clock.banner(at: 105.5) == nil)
+        #expect(clock.nextChange(at: 105.5) == nil)
+        clock.note(silent, at: 106)
+        #expect(clock.banner(at: 108.5) == nil, "a new outage waits again")
+        #expect(clock.banner(at: 109) == silent, "and the old tap does not hide it")
+    }
+
+    @Test func aRestartHidesABannerFromBeforeAndWaitsAgain() {
+        var (clock, studio) = shownAt104()
+        clock.restart(machines: [studio.id], at: 110)
+        note(&clock, [studio], at: 110)
+        #expect(clock.banner(at: 110) == nil)
+        let heardStudio = clock.heard(from: studio.id)
+        #expect(heardStudio)
+        note(&clock, [studio], at: 110.5)
+        #expect(clock.banner(at: 113) == nil)
+        #expect(clock.banner(at: 113.5) == silent)
+    }
+
+    @Test func aShownBannerTakesTheNewReasonAtOnce() {
+        var (clock, _) = shownAt104()
+        clock.note(.notOnTailscale, at: 105)
+        #expect(clock.banner(at: 105) == .notOnTailscale)
+    }
+
+    @Test func theImmediateRuleFollowsTheConnections() {
+        var clock = ConnectivityBannerClock(timing: ConnectivityBannerClock.immediate)
+        clock.note(silent, at: 100)
+        #expect(clock.banner(at: 100) == silent)
+        clock.note(nil, at: 100)
+        #expect(clock.banner(at: 100) == nil)
     }
 }

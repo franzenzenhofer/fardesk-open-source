@@ -10,6 +10,8 @@ struct DictationButton: View {
             .labelStyle(.iconOnly)
             .font(.title2)
             .foregroundStyle(.secondary)
+            // The system keyboard has a key with the same label; tests find this one by its identifier.
+            .accessibilityIdentifier("dictation-button")
     }
 }
 #endif

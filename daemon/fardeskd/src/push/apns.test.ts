@@ -121,6 +121,32 @@ describe("apns client", () => {
     expect(sandbox.requests).toHaveLength(4);
   });
 
+  it("retries once on a fresh session when the server drops the connection without an answer", async () => {
+    const { sandbox, client } = await setup();
+    sandbox.script.push({ status: 200, body: "", dropSession: true });
+    await client.send(DEVICE, "sandbox", NOTIFICATION);
+    expect(sandbox.requests).toHaveLength(2);
+    expect(sandbox.sessions).toBe(2);
+  });
+
+  it("gives up on a request that gets no answer after the timeout and retries on a fresh session", async () => {
+    const sandbox = await startServer();
+    servers.push(sandbox);
+    const client = createApnsClient({ tokenSource, topic: "t", hosts: { sandbox: sandbox.host, production: sandbox.host }, ca: CERT, requestTimeoutMs: 200 });
+    clients.push(client);
+    sandbox.script.push({ status: 200, body: "", hang: true });
+    await client.send(DEVICE, "sandbox", NOTIFICATION);
+    expect(sandbox.requests).toHaveLength(2);
+    expect(sandbox.sessions).toBe(2);
+  });
+
+  it("does not retry an answer from APNs", async () => {
+    const { sandbox, client } = await setup();
+    sandbox.script.push({ status: 400, body: JSON.stringify({ reason: "BadDeviceToken" }) });
+    await expect(client.send(DEVICE, "sandbox", NOTIFICATION)).rejects.toBeInstanceOf(ApnsError);
+    expect(sandbox.requests).toHaveLength(1);
+  });
+
   it("maps non-200 answers to ApnsError", async () => {
     const { sandbox, client } = await setup();
     sandbox.script.push(

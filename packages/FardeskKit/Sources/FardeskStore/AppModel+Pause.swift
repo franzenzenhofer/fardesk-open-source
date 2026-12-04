@@ -5,6 +5,13 @@ import Foundation
 /// The next `hour`:00 after `now`, as minutes from now (at least 1), for "Pause until 8:00".
 public enum PausePresentation {
     public static let oneHour = 60
+    /// The hour "Pause until" ends at.
+    public static let morningHour = 8
+
+    /// The one wording of the three pause actions, for Settings and every menu that offers them.
+    public static let oneHourTitle = "Pause for 1 hour"
+    public static let resumeTitle = "Resume notifications"
+    public static var morningTitle: String { "Pause until \(morningHour):00" }
 
     public static func minutes(untilHour hour: Int, now: Date, calendar: Calendar = .current) -> Int {
         let target = calendar.nextDate(

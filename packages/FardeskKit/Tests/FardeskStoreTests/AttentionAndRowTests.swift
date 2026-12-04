@@ -19,7 +19,7 @@ struct AttentionAndRowTests {
         let noReason = try Fixtures.session("waitingPermission", overriding: ["waitingFor": NSNull()])
         #expect(AttentionCard.resolve(session: noReason, feedShowsRequest: false) != nil)
         let permission = try Fixtures.session("waitingPermission")
-        #expect(AttentionCard.resolve(session: permission, feedShowsRequest: false) == .loadingRequest("Loading the approval it waits for..."))
+        #expect(AttentionCard.resolve(session: permission, feedShowsRequest: false) == .loadingRequest("Loading the approval..."))
         let question = try Fixtures.session("waitingQuestion")
         #expect(AttentionCard.resolve(session: question, feedShowsRequest: false) == .loadingRequest("Loading the question it waits for..."))
     }
@@ -48,7 +48,7 @@ struct AttentionAndRowTests {
         let session = try Fixtures.session("idleBackground")
         #expect(session.status == .idle && session.background == 2)
         let presentation = SessionPresentation(session: session, now: now)
-        #expect(presentation.statusLabel == "In background")
+        #expect(presentation.statusLabel == "Your turn · 2 jobs running")
         let glyph = SessionRowGlyph(session: session)
         #expect(glyph.symbolName == "ellipsis.circle" && glyph.tint == .ok)
         let done = try Fixtures.session("idleResume")
@@ -59,10 +59,40 @@ struct AttentionAndRowTests {
 
     private let noLabel: [String: any Sendable] = ["label": ["name": NSNull(), "color": NSNull(), "pinned": false] as [String: any Sendable]]
 
+    @Test func aRunningOrFinishedTurnLeadsWithItsHighlightedWordsAndOtherStatesDoNot() throws {
+        let now = Date()
+        let mine = SessionRowModel(session: try Fixtures.session("idleResume", overriding: ["summary": "I also told the assistant session"]), now: now)
+        #expect(mine.lead == .yourTurn)
+        #expect(mine.preview == "Your turn · I also told the assistant session")
+        #expect(mine.previewAfterLead == " · I also told the assistant session")
+        let bare = SessionRowModel(session: try Fixtures.session("idleResume", overriding: ["summary": ""]), now: now)
+        #expect(bare.lead == .yourTurn && bare.previewAfterLead.isEmpty)
+        let jobs = SessionRowModel(session: try Fixtures.session("idleBackground"), now: now)
+        #expect(jobs.lead == .jobsRunning(2))
+        #expect(jobs.preview.hasPrefix("Your turn · 2 jobs running"))
+        #expect(jobs.previewAfterLead == String(jobs.preview.dropFirst("Your turn · 2 jobs running".count)))
+        let one = SessionRowModel(session: try Fixtures.session("idleBackground", overriding: ["background": 1]), now: now)
+        #expect(one.lead == .jobsRunning(1) && one.preview.hasPrefix("Your turn · 1 job running"))
+        let running = SessionRowModel(session: try Fixtures.session("working"), now: now)
+        #expect(running.lead == .working && running.preview.hasPrefix("Working"))
+        #expect(running.previewAfterLead == String(running.preview.dropFirst("Working".count)))
+        for name in ["waitingQuestion", "endedTakeover"] {
+            let row = SessionRowModel(session: try Fixtures.session(name), now: now)
+            #expect(row.lead == nil, "\(name)")
+            #expect(row.previewAfterLead == row.preview, "\(name)")
+        }
+        #expect(SessionRowModel(session: try Fixtures.session("idleResume"), now: now, pending: .ending).lead == nil)
+    }
+
     @Test func eachStateHasItsOwnBadge() throws {
         let badges = try ["working", "idleBackground", "waitingPermission", "waitingTerminal", "idleResume", "endedTakeover"]
             .map { SessionBadge(session: try Fixtures.session($0)) }
         #expect(badges == [.working, .background, .needsYou, .needsYou, .yourTurn, .stopped])
+    }
+
+    @Test func thePictureIsGreyOnlyWhileTheChatIsStopped() {
+        let grey = SessionBadge.allCases.filter { !$0.showsPictureInColour }
+        #expect(grey == [.stopped])
     }
 
     @Test func thePreviewIsTheStateWordThenTheNewestLineOnOneLine() throws {
@@ -96,11 +126,22 @@ struct AttentionAndRowTests {
 
     // MARK: Stopped chat footer
 
-    @Test func aStoppedChatOffersItsThreeWaysOn() throws {
-        #expect(StoppedFooter.Choice.allCases.map(\.title) == ["Resume", "Resume from summary", "Start fresh here"])
+    @Test func aStoppedChatSaysHowLongItStopped() throws {
         let session = try Fixtures.session("endedTakeover", overriding: ["updatedAt": "2027-01-15T06:00:00Z", "contextTokens": NSNull()])
         let line = StoppedFooter.statusLine(session, now: try #require(ISO8601DateFormatter().date(from: "2027-01-15T08:00:00Z")))
-        #expect(line == "Stopped 2 h ago. You can continue it.")
+        #expect(line == "Stopped 2 h ago. Send a message to continue.")
+    }
+
+    @Test func aChatStoppedInTheMiddleSaysWhat() throws {
+        let now = try #require(ISO8601DateFormatter().date(from: "2027-01-15T08:00:00Z"))
+        let base: [String: any Sendable] = ["updatedAt": "2027-01-15T06:00:00Z", "contextTokens": NSNull()]
+        let working = try Fixtures.session("endedTakeover", overriding: base.merging(["endedWhile": "working"]) { $1 })
+        let waiting = try Fixtures.session("endedTakeover", overriding: base.merging(["endedWhile": "waiting"]) { $1 })
+        #expect(SessionRowModel(session: working, now: now).preview == "Stopped while working")
+        #expect(SessionRowModel(session: waiting, now: now).preview == "Stopped while waiting for you")
+        #expect(SessionRowModel(session: working, now: now).badge == .stopped)
+        #expect(StoppedFooter.statusLine(working, now: now) == "Stopped while working, 2 h ago. Send a message to continue.")
+        #expect(StoppedFooter.statusLine(waiting, now: now) == "Stopped while waiting for you, 2 h ago. Send a message to continue.")
     }
 
     // MARK: Fix it
@@ -123,17 +164,48 @@ struct AttentionAndRowTests {
         #expect(prompt.contains("set_session_image") && prompt.contains("no text") && prompt.contains("Do not change anything else"))
     }
 
-    /// "Start fresh here" opens New Session with everything of the stopped chat filled in; only the message is left.
-    @Test func startFreshFillsTheNewSessionScreenFromTheStoppedChat() throws {
+    /// A chat of a family (#242) asks for the family look: its colour and motif, one detail varied, the other names listed.
+    @Test func theImageRequestOfAFamilyChatKeepsTheFamilyLook() throws {
+        let family = "5e1f0c9a3b7d2e48"
+        let session = try Fixtures.session("idleResume", overriding: ["family": family])
+        let sibling = try Fixtures.session("working", overriding: ["family": family])
+        let stranger = try Fixtures.session("waitingQuestion")
+        let prompt = ChatImageRequest.prompt(for: session, machineName: "Studio", kin: [session, sibling, stranger])
+        let look = EmojiPicture.familyLook(family)
+        #expect(prompt.contains("Keep the family motif and colour and vary one detail"))
+        #expect(prompt.contains(String(format: "#%06X", look.backgroundHex)) && prompt.contains(look.emoji))
+        #expect(prompt.contains("\"\(sibling.displayTitle)\"") && !prompt.contains(stranger.displayTitle))
+        #expect(!prompt.contains("differs from the other chats"))
+        let alone = ChatImageRequest.prompt(for: stranger, machineName: "Studio", kin: [session, sibling, stranger])
+        #expect(alone.contains("differs from the other chats") && !alone.contains("family"))
+    }
+
+    @Test func replacingTheUsersOwnPictureSaysSoToTheCoordinator() throws {
+        func prompt(_ label: [String: any Sendable]) throws -> String {
+            ChatImageRequest.prompt(for: try Fixtures.session("idleResume", overriding: ["label": label]), machineName: "Studio")
+        }
+        let none: [String: any Sendable] = ["name": NSNull(), "color": NSNull(), "pinned": false]
+        let own = try prompt(none.merging(["image": "0123456789abcdef", "imageSource": "user"]) { $1 })
+        let ownUnmarked = try prompt(none.merging(["image": "0123456789abcdef"]) { $1 })
+        let generated = try prompt(none.merging(["image": "0123456789abcdef", "imageSource": "auto"]) { $1 })
+        let nothing = try prompt(none)
+        #expect(own.contains("replaceUserChoice true") && own.contains("asks to replace"))
+        #expect(ownUnmarked.contains("replaceUserChoice true"))
+        // A picture asked for with a tap is the user's: without the word the computer stores it as automatic and the
+        // list keeps its own default picture (owner's report, 2026-12-02: the spinner ended and nothing changed).
+        #expect(generated.contains("replaceUserChoice true") && nothing.contains("replaceUserChoice true"))
+        #expect(!generated.contains("asks to replace") && !nothing.contains("asks to replace"))
+    }
+
+    /// "Start fresh" takes everything of the stopped chat; the first message is typed in the new chat.
+    @Test func startFreshFillsTheNewChatFromTheStoppedChat() throws {
         let stopped = try Fixtures.session("endedTakeover")
         let machine = UUID()
         let draft = NewSessionDraft.startingFresh(from: stopped, on: machine)
         #expect(draft.machineID == machine && draft.cwd == stopped.cwd && draft.homeName == stopped.home)
         #expect(draft.permissionMode == (stopped.permissionMode ?? .default) && draft.modelName == stopped.model)
-        #expect(!draft.canStart, "nothing starts before the first message is written")
-        var written = draft
-        written.prompt = "Go on with the tests"
-        #expect(written.canStart)
+        #expect(draft.canCreate, "no first message is needed to create it")
+        #expect(draft.request(homeChoices: []).prompt == nil)
     }
 
     /// The fixing chat is named after the chat it fixes, so it is found again in the list.
@@ -152,5 +224,40 @@ struct AttentionAndRowTests {
         #expect(local.contains("Do not change any project files."))
         #expect(local.contains("It runs on this computer."))
         #expect(FixItPlan.prompt(for: session, machineName: "Studio", remote: true).contains("\"Studio\""))
+    }
+
+    /// Owner, 2026-12-02: "Fix it must be more proactive in the prompt it generates." The helper's job is to get the chat
+    /// going again: it allows a waiting permission unless it is one of a short list of risks, never chooses a question or
+    /// a plan for the user, keeps the security rules, and looks again until the chat runs. The same for the Coordinator.
+    @Test func theFixItPromptGetsTheChatGoingAgain() throws {
+        let session = try Fixtures.session("waitingTerminal")
+        let request = try #require(FixItPlan.request(try Fixtures.activity("permissionAtComputerTypable")))
+        #expect(request.contains("Bash") && request.contains("swift test --parallel"), "the tool and the start of its command")
+        for remote in [false, true] {
+            let prompt = FixItPlan.prompt(for: session, machineName: "Studio", remote: remote, request: request)
+            #expect(prompt.contains("The user tapped Fix it because they want this chat to go on now."))
+            #expect(prompt.contains("do the work, do not only describe it"))
+            #expect(prompt.contains(request), "the request the app shows, to compare with the screen")
+            #expect(prompt.contains("then allow it"))
+            for risk in ["delete or overwrite data outside", "push or publish", "send a message or mail", "spend money", "system or account settings"] {
+                #expect(prompt.contains(risk), "the exception \(risk)")
+            }
+            #expect(prompt.contains("A question or a plan waits: do not choose for the user"))
+            #expect(prompt.contains("interrupt a hung tool call"))
+            #expect(prompt.contains("which setting or rule would stop it"))
+            #expect(prompt.contains(FixItPlan.neverBlind) && prompt.contains("Do not change any project files."))
+            #expect(prompt.contains("look again and make sure the chat runs"))
+            #expect(prompt.contains("what the user still has to do (or \"nothing\")"))
+        }
+        #expect(!FixItPlan.prompt(for: session, machineName: "Studio", remote: false).contains("The request the app shows"))
+    }
+
+    @Test func theFixItPromptNamesEveryKindOfWaitingRequest() throws {
+        #expect(FixItPlan.request(try Fixtures.activity("planAtComputer")) == "a plan to approve (Ready to code?)")
+        #expect(FixItPlan.request(try Fixtures.activity("questionAtComputerTypable")) == "a question: Which export format should I use?")
+        #expect(FixItPlan.request(try Fixtures.activity("dialogColdResumePending")) == "a dialog of Claude Code (cold_resume_quota)")
+        #expect(FixItPlan.request(try Fixtures.activity("user")) == nil)
+        let long = try Fixtures.decode(Activity.self, "Activity", "permissionPending", overriding: ["summary": String(repeating: "y", count: 900)])
+        #expect(try #require(FixItPlan.request(long)).count < 300, "only the start of a long command")
     }
 }

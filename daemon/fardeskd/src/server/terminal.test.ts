@@ -6,7 +6,7 @@ import { sleep, waitUntil } from "../../test/support/env.js";
 import { appendUserLine, useRig } from "../../test/support/terminalRig.js";
 import type { Seeded } from "../../test/support/terminalRig.js";
 import { killResultSchema } from "../contract/schema.js";
-import { isProcessAlive } from "../sessions/processes.js";
+import { isProcessAlive } from "../core/processes.js";
 
 const rig = useRig();
 

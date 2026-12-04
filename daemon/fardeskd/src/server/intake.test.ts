@@ -5,12 +5,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { expectApiError } from "../../test/support/apiAssert.js";
 import { startTestDaemon, TEST_TOKEN } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
-import { makeTempDir } from "../../test/support/env.js";
+import { makeTempDir, waitUntil, waitUntilAsync } from "../../test/support/env.js";
+import { pngOf } from "../../test/support/pictures.js";
 import { seedSession as seed } from "../../test/support/terminalRig.js";
 import { startInbox } from "../../test/support/inboxServer.js";
 import type { InboxServer } from "../../test/support/inboxServer.js";
-import { attachmentResultSchema, notificationStateSchema, telemetryListSchema, telemetryResultSchema } from "../contract/schema.js";
-import type { TelemetryReport } from "../contract/schema.js";
+import { activityPageSchema, attachmentResultSchema, machineSchema, notificationStateSchema, telemetryListSchema, telemetryResultSchema } from "../contract/schema.js";
+import type { Activity, TelemetryReport } from "../contract/schema.js";
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 let daemon: TestDaemon;
@@ -206,5 +207,28 @@ describe("attachments", () => {
     const { attachmentId, path } = attachmentResultSchema.parse((await upload(`/v1/sessions/${id}/attachments`, PNG, { "content-type": "image/png" })).json);
     const index = JSON.parse(readFileSync(join(daemon.config.stateDir, "attachments-index.json"), "utf8")) as { attachments: Record<string, { sessionId: string; path: string }> };
     expect(index.attachments[attachmentId]).toMatchObject({ sessionId: id, path });
+  });
+});
+
+// Feature "picture-preview": an uploaded picture's size and blur reach the user row that names it, on the page and the stream.
+describe("picture previews", () => {
+  const isRow = (activity: Activity): activity is Extract<Activity, { kind: "user" }> => activity.kind === "user" && activity.text.startsWith("see this");
+  const userRow = async (sessionId: string): Promise<Activity | undefined> =>
+    activityPageSchema.parse((await daemon.call("GET", `/v1/sessions/${sessionId}/activity`)).json).items.find(isRow);
+
+  it("names the feature and adds size and blur of each uploaded picture to the row, and nothing for other files", async () => {
+    expect(machineSchema.parse((await daemon.call("GET", "/v1/machine")).json).features).toContain("picture-preview");
+    const { id } = await seedSession(makeTempDir("fdcwd-"));
+    const stream = await daemon.openStream();
+    const path = `/v1/sessions/${id}/attachments`;
+    const picture = attachmentResultSchema.parse((await upload(path, pngOf(120, 80, [240, 120, 20, 255]), { "content-type": "image/png" })).json);
+    const file = attachmentResultSchema.parse((await upload(path, PNG, { "content-type": "application/pdf" })).json);
+    await daemon.call("POST", `/v1/sessions/${id}/message`, { text: "see this", attachments: [picture.attachmentId, file.attachmentId] });
+    await waitUntilAsync(async () => (await userRow(id)) !== undefined);
+    const row = await userRow(id);
+    expect(row?.kind === "user" ? row.pictures : undefined).toEqual([{ path: picture.path, width: 120, height: 80, blur: expect.any(String) as string }]);
+    await waitUntil(() => stream.events.some((event) => event.type === "activity" && isRow(event.activity)));
+    const streamed = stream.events.find((event) => event.type === "activity" && isRow(event.activity));
+    expect(streamed?.type === "activity" ? streamed.activity : undefined).toEqual(row);
   });
 });

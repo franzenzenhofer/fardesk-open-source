@@ -12,6 +12,10 @@ extension AppModel {
         }
     }
 
+    /// One number that moves whenever the rows of the session list change place, appear or go (never when a row only
+    /// shows other words). The list animates on it instead of mapping every row id on every body.
+    public var listedRowChanges: Int { state.listedRowChanges }
+
     /// The user dragged machines in the settings list: the new order is shown at once and kept on this device.
     /// `destination` counts positions in the list before the move (the SwiftUI `onMove` convention).
     public func moveMachines(from source: IndexSet, to destination: Int) {

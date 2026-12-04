@@ -1,0 +1,10 @@
+{
+  "shown": true,
+  "dialog": {
+    "id": "7c1e4a907c1e4a907c1e4a907c1e4a907c1e4a907c1e4a907c1e4a907c1e4a90",
+    "text": "Accessing workspace:\n\n/Users/dev/projects/kettle\n\n❯ No, exit\n  Yes, I trust this folder\n\nEnter to confirm · Esc to cancel",
+    "choices": [],
+    "cut": false,
+    "readAt": "2026-12-02T09:41:00.000Z"
+  }
+}

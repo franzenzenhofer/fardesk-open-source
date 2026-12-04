@@ -1,20 +1,21 @@
 // A request that timed out stays visible with its question, and from the phone it can be answered by typing into the terminal dialog.
 // Real daemon, real broker (1 s window), real hook command, real private tmux server, real local APNs server.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { sleep, waitUntil } from "../../test/support/env.js";
-import { HOOK_SESSION_ID, hookFixtureText } from "../../test/support/hookSession.js";
+import { HOOK_SESSION_ID, hookFixtureText, seedHookTranscript } from "../../test/support/hookSession.js";
 import { hookSocket, startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { createTestApnsClient, startApnsServer } from "../../test/support/apnsServer.js";
 import type { ApnsTestServer } from "../../test/support/apnsServer.js";
 import { runHook } from "../../test/support/hookRun.js";
+import { BASH_DIALOG } from "../../test/support/ghosttyHandOff.js";
 import { createTmuxSandbox } from "../../test/support/terminals.js";
 import type { TmuxSandbox } from "../../test/support/terminals.js";
-import type { Activity } from "../contract/schema.js";
+import type { Activity, StreamEvent } from "../contract/schema.js";
 import { createLogger } from "../core/log.js";
-import { buildHookCommand } from "../hooks/command.js";
+import { buildHookCommand } from "../agents/claude/hooks/command.js";
 import { HAND_OFF_LEAD } from "../push/notifier.js";
 
 const DEVICE = { apnsToken: "ef".repeat(32), environment: "sandbox", name: "iPhone", notifications: ["done", "permission", "question"] };
@@ -35,10 +36,11 @@ beforeEach(async () => {
   );
   await daemon.call("POST", "/v1/devices", DEVICE);
   typed = join(daemon.config.stateDir, "typed.txt");
-  panePid = sandbox.start(`sh -c 'while IFS= read -r line; do printf "%s\\n" "$line" >> ${typed}; done; true'`).panePid;
-  daemon.home.addTranscript({ fixture: "01b-minimal-session", sessionId: HOOK_SESSION_ID });
-  setRegistry("waiting");
-  await waitUntil(() => daemon.services.sessions().some((session) => session.id === HOOK_SESSION_ID));
+  // The pane shows the permission dialog of the Bash fixture, as Claude Code draws it, then records what is typed.
+  const dialog = join(daemon.config.stateDir, "dialog.txt");
+  writeFileSync(dialog, `${BASH_DIALOG}\n`);
+  panePid = sandbox.start(`sh -c 'cat ${dialog}; while IFS= read -r line; do printf "%s\\n" "$line" >> ${typed}; done; true'`).panePid;
+  await seedHookTranscript(daemon, () => { setRegistry("waiting"); });
 });
 
 afterEach(async () => {
@@ -51,13 +53,29 @@ function setRegistry(status: string): void {
   daemon.home.addRegistry({ fixture: "busy", sessionId: HOOK_SESSION_ID, pid: panePid, overrides: { status } });
 }
 
-const summary = (): { waitingFor: string | null; status: string } | undefined => daemon.services.sessions().find((session) => session.id === HOOK_SESSION_ID);
+const summary = (): { waitingFor: string | null; status: string; pid: number | null } | undefined => daemon.services.sessions().find((session) => session.id === HOOK_SESSION_ID);
 
 type Request = Extract<Activity, { kind: "question" | "permission" }>;
 const openRequest = (): Request | undefined =>
   daemon.services.activity(HOOK_SESSION_ID, {}).items.find((item): item is Request => (item.kind === "question" || item.kind === "permission") && item.state !== "expired");
 
 const typedText = (): string => readFileSync(typed, { encoding: "utf8", flag: "a+" });
+
+/** The answer was refused because the screen does not show the request's own dialog, and nothing reached the pane. */
+async function refusedOffScreen(response: { status: number; json: unknown }): Promise<void> {
+  expect(response.status).toBe(409);
+  expect(JSON.stringify(response.json)).toContain("not on the screen");
+  await sleep(100);
+  expect(typedText()).toBe("");
+}
+/** Allow from the phone on a typable permission types "1" and Enter into the pane; the route answers once the session moves on. */
+async function allowedByKey(request: Request): Promise<void> {
+  expect(request).toMatchObject({ kind: "permission", state: "terminal", typable: true });
+  const decision = daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/permission/${request.requestId}`, { decision: "allow" });
+  await waitUntil(() => typedText() === "1\n");
+  setRegistry("busy");
+  expect((await decision).status).toBe(200);
+}
 const alerts = (): { body: string; category: string }[] =>
   apns.requests.map((request) => {
     const { aps } = JSON.parse(request.body) as { aps: { alert: { body: string }; category: string } };
@@ -84,15 +102,11 @@ describe("a question that timed out", () => {
     expect(summary()).toMatchObject({ status: "waiting", waitingFor: "terminal" });
   });
 
-  it("types the option number into the dialog on a tap, and the wait clears with the registry", async () => {
+  // L-2: the pane shows a permission dialog, not the question's own: "2" there could answer the permission. The answer
+  // into the question's own dialog is in handOffQuestion.test.ts.
+  it("reads the screen first and types nothing when it shows another dialog than the question's own", async () => {
     const request = await handOff("PermissionRequest-askuserquestion.json");
-    const answer = daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/answer/${request.requestId}`, { option: "Coffee" });
-    await waitUntil(() => typedText() === "2\n");
-    setRegistry("busy");
-    expect((await answer).status).toBe(200);
-    await waitUntil(() => summary()?.waitingFor === null);
-    await waitUntil(() => openRequest() === undefined);
-    expect(typedText()).toBe("2\n");
+    await refusedOffScreen(await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/answer/${request.requestId}`, { option: "Coffee" }));
   });
 
   it("refuses an option that is not in the dialog without typing anything", async () => {
@@ -117,17 +131,62 @@ describe("a question that timed out", () => {
   });
 });
 
+describe("Chat about this on a question that waits at the computer (#143)", () => {
+  const twoQuestions = (input: Record<string, unknown>): void => {
+    const [first] = input["questions"] as Record<string, unknown>[];
+    input["questions"] = [first, { ...first, question: "And a snack?", multiSelect: true }];
+  };
+  // An answered request leaves the feed (the transcript goes on from there): the phone learns it from the stream.
+  const streamed = (events: StreamEvent[], requestId: string): Activity | undefined =>
+    events.flatMap((event) => (event.type === "activity" && "requestId" in event.activity && event.activity.requestId === requestId ? [event.activity] : [])).at(-1);
+
+  // L-2: Escape into the permission dialog the pane shows would deny that permission, and the message after it could
+  // answer whatever opened next. Escape into the question's own dialog is in handOffQuestion.test.ts.
+  it("presses no Escape and types no message when the screen shows another dialog than the question's own", async () => {
+    const stream = await daemon.openStream();
+    const request = await handOff("PermissionRequest-askuserquestion.json", twoQuestions);
+    expect(request).toMatchObject({ kind: "question", state: "terminal", typable: false });
+    await refusedOffScreen(await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/questions/${request.requestId}/chat`, { message: "1 Neither, let us talk about it" }));
+    expect(JSON.stringify(streamed(stream.events, request.requestId) ?? {})).not.toContain("Chat about this");
+  });
+
+  it("refuses a permission on the chat route and types nothing", async () => {
+    const request = await handOff("PermissionRequest-bash.json");
+    const response = await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/questions/${request.requestId}/chat`, {});
+    expect(response.status).toBe(400);
+    await sleep(100);
+    expect(typedText()).toBe("");
+  });
+});
+
 describe("a permission that timed out", () => {
   it("names the tool in the hand-off push and types the allow key on Allow", async () => {
     const request = await handOff("PermissionRequest-bash.json");
     await waitUntil(() => alerts().length === 2);
     expect(alerts()[1]).toEqual({ category: "TERMINAL", body: `${HAND_OFF_LEAD}: Bash: touch a1.txt` });
-    expect(request).toMatchObject({ kind: "permission", state: "terminal", typable: true });
-    const decision = daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/permission/${request.requestId}`, { decision: "allow" });
-    await waitUntil(() => typedText() === "1\n");
-    setRegistry("busy");
-    expect((await decision).status).toBe(200);
+    await allowedByKey(request);
     await waitUntil(() => openRequest() === undefined);
+  });
+
+  it("reads the screen first and types nothing when it shows the dialog of another command (#240)", async () => {
+    const request = await handOff("PermissionRequest-bash.json", (input) => { input["command"] = "npm test"; });
+    expect(request).toMatchObject({ kind: "permission", summary: "npm test", state: "terminal", typable: true });
+    await refusedOffScreen(await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/permission/${request.requestId}`, { decision: "allow" }));
+  });
+
+  it("types nothing while the session has two open requests: the terminal shows one dialog, and it may be the other one", async () => {
+    const first = await handOff("PermissionRequest-bash.json");
+    // A second request of the same session (parallel tool calls) is handed off too.
+    const second = JSON.parse(hookFixtureText("PermissionRequest-bash.json")) as { tool_input: Record<string, unknown> };
+    second.tool_input["command"] = "touch second.txt";
+    expect(await runHook(buildHookCommand(hookSocket(daemon), 20), JSON.stringify(second))).toMatchObject({ code: 0, stdout: "" });
+    const open = (): number => daemon.services.activity(HOOK_SESSION_ID, {}).items.filter((item) => item.kind === "permission" && item.state === "terminal").length;
+    await waitUntil(() => open() === 2);
+    const response = await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/permission/${first.requestId}`, { decision: "allow" });
+    expect(response.status).toBe(409);
+    expect(JSON.stringify(response.json)).toContain("has 2 open requests, so nothing was typed");
+    await sleep(100);
+    expect(typedText()).toBe("");
   });
 
   it("does not type Always allow: its key depends on the dialog", async () => {
@@ -143,5 +202,106 @@ describe("a permission that timed out", () => {
     setRegistry("busy");
     await waitUntil(() => openRequest() === undefined);
     await waitUntil(() => summary()?.waitingFor === null);
+  });
+});
+
+/** A pane of 100 x 30 that prints `text` (no echo of typed keys, as in Claude Code's raw mode) and records what is typed. */
+function showInSmallPane(text: string, status = "waiting"): void {
+  const dialog = join(daemon.config.stateDir, "pane-dialog.txt");
+  writeFileSync(dialog, text);
+  // The session moves to the new pane: its registry entry names the new pane's process instead of the first one's.
+  daemon.home.removeRegistry(panePid);
+  panePid = sandbox.start(`sh -c 'stty -echo; cat ${dialog}; while IFS= read -r line; do printf "%s\\n" "$line" >> ${typed}; done; true'`, { width: 100, height: 30 }).panePid;
+  daemon.home.addRegistry({ fixture: "busy", sessionId: HOOK_SESSION_ID, pid: panePid, overrides: { status, waitingFor: "dialog open" } });
+}
+
+const screenFixture = (name: string): string => readFileSync(new URL(`../../test/fixtures/screens/${name}`, import.meta.url), "utf8");
+
+// #255: a chat waits at a dialog that no request describes (Claude Code's model picker, captured from 2.1.334): the phone
+// gets its words and numbered choices, and a choice is typed only into the very same dialog.
+describe("a dialog no request describes (feature screen-dialogs, #255)", () => {
+  type Shown = { shown?: boolean; dialog?: { id: string; text: string; choices: { digit: string; label: string }[] }; reason?: string };
+  const screenDialog = async (): Promise<Shown> => (await daemon.call("GET", `/v1/sessions/${HOOK_SESSION_ID}/screen-dialog`)).json as Shown;
+  // The list must name the new pane's process first: until then the session still points at the first pane.
+  const waitingAtDialog = async (): Promise<void> => { await waitUntil(() => summary()?.pid === panePid && summary()?.waitingFor === "terminal"); };
+
+  it("shows the dialog's own words and choices, and types the chosen number only into that same dialog", async () => {
+    expect(await daemon.call("GET", "/v1/machine")).toMatchObject({ json: { features: expect.arrayContaining(["screen-dialogs"]) as unknown } });
+    showInSmallPane(screenFixture("dialog-model-picker.txt").replace(/\n+$/u, ""));
+    await waitingAtDialog();
+    const shown = await screenDialog();
+    expect(shown).toMatchObject({ shown: true });
+    const { dialog } = shown;
+    expect(dialog?.text.split("\n")[0]).toBe("Select model");
+    expect(dialog?.choices.map((choice) => choice.digit)).toEqual(["1", "2", "3", "4", "5"]);
+    const answer = await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/screen-dialog`, { id: dialog?.id, digit: "2" });
+    expect(answer.status).toBe(200);
+    await waitUntil(() => typedText() === "2\n");
+  });
+
+  it("types nothing when the screen no longer shows the words the phone was shown", async () => {
+    showInSmallPane(screenFixture("dialog-model-picker.txt").replace(/\n+$/u, ""));
+    await waitingAtDialog();
+    const response = await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/screen-dialog`, { id: "0".repeat(64), digit: "2" });
+    expect(response.status).toBe(409);
+    expect(JSON.stringify(response.json)).toContain("does not show the dialog the phone showed");
+    await sleep(200);
+    expect(typedText()).toBe("");
+  });
+
+  it("offers words without choices for a dialog whose options have no numbers, and refuses a number for it", async () => {
+    showInSmallPane(screenFixture("dialog-trust-folder.txt"));
+    await waitingAtDialog();
+    const { dialog } = await screenDialog();
+    expect(dialog?.choices).toEqual([]);
+    expect(dialog?.text).toContain("Yes, I trust this folder");
+    expect((await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/screen-dialog`, { id: dialog?.id, digit: "1" })).status).toBe(409);
+    expect(typedText()).toBe("");
+  });
+
+  it("has nothing to show while the chat does not wait, and refuses an answer then", async () => {
+    showInSmallPane(screenFixture("dialog-model-picker.txt"), "busy");
+    await waitUntil(() => summary()?.pid === panePid && summary()?.waitingFor === null);
+    expect(await screenDialog()).toEqual({ shown: false, reason: "the chat does not wait at a dialog at the computer" });
+    expect((await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/screen-dialog`, { id: "a".repeat(64), digit: "1" })).status).toBe(409);
+  });
+
+  it("leaves a dialog that a request describes to that request's card", async () => {
+    showInSmallPane(screenFixture("question-answered-permission-open.txt"));
+    await handOff("PermissionRequest-bash.json");
+    expect(await screenDialog()).toEqual({ shown: false, reason: "the chat waits for a request: answer it on its card" });
+  });
+});
+
+// #254: the dialog of a Bash command of 106 lines, as Claude Code 2.1.334 drew it in a pane of 100 x 30
+// (test/fixtures/screens/permission-tall-bash-*.txt): the top frame and the command's first line are above the screen.
+describe("a permission whose dialog is taller than the terminal (#254)", () => {
+  const TALL_COMMAND = ["python3 - <<'PY'", ...Array.from({ length: 104 }, (_, index) => `print("tea report line ${String(index + 1).padStart(3, "0")}: the kettle is warm and the cups are ready")`), "PY"].join("\n");
+  const fixtureLines = (name: string): string[] => screenFixture(name).replace(/\n$/u, "").split("\n");
+
+  it("is answered from the phone: the screen is read with the lines above it that the dialog reaches into", async () => {
+    // The classic renderer: the dialog's top went into the pane's history (from the tool-call line down to the footer).
+    const lines = fixtureLines("permission-tall-bash-history.txt");
+    const from = lines.findIndex((line) => line.startsWith("⏺ Bash("));
+    const footer = lines.findLastIndex((line) => line.includes("Esc to cancel"));
+    showInSmallPane(`${lines.slice(from, footer + 1).join("\n")}\n`);
+    await allowedByKey(await handOff("PermissionRequest-bash.json", (input) => { input["command"] = TALL_COMMAND; }));
+  });
+
+  it("is answered from the phone when the terminal keeps no lines above the screen (fullscreen): by the command's end (#255)", async () => {
+    showInSmallPane(fixtureLines("permission-tall-bash-fullscreen.txt").join("\n"));
+    await allowedByKey(await handOff("PermissionRequest-bash.json", (input) => { input["command"] = TALL_COMMAND; }));
+  });
+
+  it("types nothing when the top cannot be read and the end on the screen is another command's, and says why", async () => {
+    showInSmallPane(fixtureLines("permission-tall-bash-fullscreen.txt").join("\n"));
+    const other = TALL_COMMAND.replace("line 104: the kettle", "line 104: the teapot");
+    const request = await handOff("PermissionRequest-bash.json", (input) => { input["command"] = other; });
+    const response = await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/permission/${request.requestId}`, { decision: "allow" });
+    expect(response.status).toBe(409);
+    expect(JSON.stringify(response.json)).toContain("taller than the terminal");
+    expect(JSON.stringify(response.json)).toContain("answer it at the computer");
+    await sleep(100);
+    expect(typedText()).toBe("");
   });
 });

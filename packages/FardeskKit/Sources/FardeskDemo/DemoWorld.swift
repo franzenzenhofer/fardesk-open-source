@@ -21,7 +21,14 @@ public struct DemoEvent: Sendable {
 struct DemoState {
     var sessions: [String: DemoFixture.SessionRecord]
     var pausedUntil: Date?
+    var displayNames: [String: String] = [:]
     var counter = 0
+    /// The client message ids the demo refused once (`DemoTrouble.refuseFirstSend`).
+    var refusedSends: Set<String> = []
+    /// The first start was refused once (`DemoTrouble.failFirstStart`).
+    var startRefused = false
+    /// How many starts answered as a computer that is not there (`DemoTrouble.offlineStarts`).
+    var offlineStartsDone = 0
 }
 
 /// Three pretend machines with their sessions, all in memory: the app's demo mode. It answers exactly what the real client's
@@ -35,16 +42,30 @@ public final class DemoWorld: Sendable {
     let continuation: AsyncStream<DemoEvent>.Continuation
     let state: Mutex<DemoState>
     let fixture: DemoFixture
+    /// The folders the finder of the New chat sheet finds on each computer.
+    let folderTree: DemoFolders
     let replyDelay: Duration
     let clock: @Sendable () -> Date
+    let trouble: DemoTrouble
 
     public init(
-        replyDelay: Duration = DemoWorld.defaultReplyDelay, clock: @escaping @Sendable () -> Date = { Date() }
+        replyDelay: Duration = DemoWorld.defaultReplyDelay, longChatRows: Int = 0, olderChats: Int = 0,
+        trouble: DemoTrouble = DemoTrouble(), oneComputer: Bool = false, computers: [String] = [],
+        clock: @escaping @Sendable () -> Date = { Date() }
     ) throws {
-        let fixture = try DemoFixture.load(now: clock())
+        // Extra rows for the scroll tests and extra stopped chats for Older chats (Debug launch arguments); 0 leaves the
+        // shipped demo as it is. `oneComputer`: only the Studio and its chats, no hub (a single computer runs its own
+        // Coordinator). `computers`: only the computers with these keys, in this order (empty: all of them).
+        let now = clock()
+        let loaded = try DemoFixture.load(now: now)
+        let chosen = try computers.isEmpty ? loaded : loaded.withOnly(machines: computers)
+        let fixture = try (oneComputer ? chosen.withOnly(machine: DemoFixture.coordinatorMachine) : chosen)
+            .withLongChat(rows: longChatRows).withOlderChats(count: olderChats, now: now)
         self.fixture = fixture
+        folderTree = try DemoFolders.load()
         self.replyDelay = replyDelay
         self.clock = clock
+        self.trouble = trouble
         machines = try fixture.machines.enumerated().map { index, record in
             guard let id = UUID(uuidString: String(format: "DE300000-0000-4000-8000-%012d", index + 1)),
                   let url = URL(string: "http://\(record.machine.hostname)") else {
@@ -74,15 +95,23 @@ public final class DemoWorld: Sendable {
         return .hello(machine: try machineInfo(machine.key), sessions: sessions(of: machine.key))
     }
 
+    /// What the hub says about a pretend machine that is not fully online (a slow one, one asleep, one that refuses this
+    /// device ...); nil for a machine that is online. The app applies it as the hub's answer.
+    public func hubInfo(for machineID: UUID) -> HubMachine? {
+        guard let key = machines.first(where: { $0.id == machineID })?.key else { return nil }
+        return fixture.machines.first { $0.key == key }?.hub
+    }
+
     func machineInfo(_ key: String) throws -> Machine {
         guard let record = fixture.machines.first(where: { $0.key == key }) else {
             throw DemoError.fixtureInvalid("unknown demo machine \(key)")
         }
-        return record.machine
+        let named = record.machine.withDisplayName(state.withLock { $0.displayNames[key] })
+        return try folderTree.announced(withAgents(named, key: key), key: key)
     }
 
     func folders(of key: String) -> [RecentFolder] {
-        fixture.machines.first { $0.key == key }?.folders ?? []
+        folderTree.start(fixture.machines.first { $0.key == key }?.folders ?? [], key: key, now: clock())
     }
 
     func sessions(of key: String) -> [SessionSummary] {

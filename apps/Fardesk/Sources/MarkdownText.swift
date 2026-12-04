@@ -1,59 +1,41 @@
 import FardeskStore
 import SwiftUI
 
-/// One assistant message, parsed once: prose as attributed text, tables as cells. Parsing markdown is not cheap,
-/// so it happens when a text is first drawn and the result is kept per text, never again in a view body.
-enum RenderedMarkdown {
-    case prose(AttributedString)
-    case heading(level: Int, text: AttributedString)
-    case table(header: [AttributedString], rows: [[AttributedString]])
-
-    private final class Box {
-        let blocks: [RenderedMarkdown]
-        init(_ blocks: [RenderedMarkdown]) { self.blocks = blocks }
-    }
-
-    nonisolated(unsafe) private static let cache: NSCache<NSString, Box> = {
-        let cache = NSCache<NSString, Box>()
-        cache.countLimit = 400
-        return cache
-    }()
-
-    static func blocks(for text: String) -> [RenderedMarkdown] {
-        if let known = cache.object(forKey: text as NSString) { return known.blocks }
-        let rendered = MarkdownBlocks.split(text).map { block -> RenderedMarkdown in
-            switch block {
-            case .prose(let prose): .prose(MarkdownText.inline(prose))
-            case .heading(let level, let text): .heading(level: level, text: MarkdownText.inline(text))
-            case .table(let header, let rows): .table(header: header.map(MarkdownText.inline), rows: rows.map { $0.map(MarkdownText.inline) })
-            }
-        }
-        cache.setObject(Box(rendered), forKey: text as NSString)
-        return rendered
-    }
-}
-
-/// Assistant markdown: inline markdown (bold, italics, code, links) with line breaks kept, and pipe
-/// tables as a grid; no third-party package.
+/// Assistant markdown, parsed before it gets here (`ParsedMarkdown`, off the main thread): prose with its inline markdown
+/// (bold, italics, code, links) and line breaks, headings, and pipe tables as a grid; no third-party package.
 struct MarkdownText: View {
-    let text: String
+    let parts: [ParsedMarkdown]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(RenderedMarkdown.blocks(for: text).enumerated()), id: \.offset) { _, block in
-                switch block {
+        VStack(alignment: .leading, spacing: FeedMetrics.answerPartSpacing) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                switch part {
                 case .prose(let prose): Text(prose)
-                case .heading(let level, let text): Text(text).font(level <= 1 ? .title3.bold() : .headline).padding(.top, 4)
+                case .heading(let level, let text):
+                    Text(text).feedFont(level <= 1 ? .title : .heading).padding(.top, FeedMetrics.headingTopPadding)
                 case .table(let header, let rows): MarkdownTable(header: header, rows: rows)
                 }
             }
         }
         .textSelection(.enabled)
     }
+}
 
-    nonisolated static func inline(_ text: String) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+/// Markdown of one text outside the feed (a plan), parsed off the main thread. A text the cache holds is drawn at once;
+/// otherwise nothing is drawn for the moment the parse takes, so the text never jumps from raw marks to formatted.
+struct LoadedMarkdownText: View {
+    let text: String
+    @State private var parsed: (text: String, parts: [ParsedMarkdown])?
+
+    var body: some View {
+        Group {
+            if let parts = parsed.flatMap({ $0.text == text ? $0.parts : nil }) ?? MarkdownCache.shared.cached(text) {
+                MarkdownText(parts: parts)
+            } else {
+                Color.clear.frame(height: 1)
+            }
+        }
+        .task(id: text) { parsed = (text, await MarkdownCache.shared.parsedOffMain(text)) }
     }
 }
 
@@ -63,14 +45,14 @@ private struct MarkdownTable: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
-                GridRow { cells(header).font(.subheadline.bold()) }
+            Grid(alignment: .leading, horizontalSpacing: FeedMetrics.tableColumnSpacing, verticalSpacing: FeedMetrics.tableRowSpacing) {
+                GridRow { cells(header).font(FeedFonts.font(.tableHeader)) }
                 Divider()
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    GridRow { cells(row).font(.subheadline) }
+                    GridRow { cells(row).font(FeedFonts.font(.tableCell)) }
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, FeedMetrics.tableVerticalPadding)
         }
     }
 

@@ -13,8 +13,13 @@ const RESTART_WAIT_MS = 4_000;
 const RESTART_RETRY_MS = 250;
 const NO_DAEMON = "no daemon answers";
 
-/** `answered`: the daemon's reply. `offline`: nothing to talk to (daemon not running, Tailscale down), with the reason. */
-export type DaemonAnswer<T> = { kind: "answered"; value: T } | { kind: "offline"; reason: string };
+/**
+ * `answered`: the daemon's reply. `offline`: nothing to talk to, with the reason. `notRunning` is true only when the daemon's
+ * address was known and refused the connection; when the address could not be found (Tailscale down) the daemon may well be running,
+ * so a caller must not edit files behind its back (L16).
+ */
+export type DaemonAnswer<T> = { kind: "answered"; value: T } | { kind: "offline"; reason: string; notRunning: boolean };
+type Unreachable = { reason: string; notRunning: boolean };
 
 export type DaemonRequest = { method: "GET" | "POST"; path: string; body?: unknown };
 
@@ -23,13 +28,13 @@ const sleep = async (ms: number): Promise<void> => new Promise((resolve) => setT
 const causeOf = (error: unknown): { code?: string; message?: string } =>
   ((error as { cause?: { code?: string; message?: string } }).cause ?? {});
 
-async function lookupUrl(context: CommandContext): Promise<{ url: string } | { reason: string }> {
+async function lookupUrl(context: CommandContext): Promise<{ url: string } | Unreachable> {
   const config = loadConfig(context.configPath);
   try {
     return { url: daemonUrl(config, await resolveBindAddress(config, context.run, context.tailscaleCommands)) };
   } catch (error) {
     if (error instanceof FardeskError && error.code === "invalid_request") throw error;
-    return { reason: `${NO_DAEMON}: the tailnet address of this computer could not be found, is Tailscale running? (${(error as Error).message})` };
+    return { reason: `${NO_DAEMON}: the tailnet address of this computer could not be found, is Tailscale running? (${(error as Error).message})`, notRunning: false };
   }
 }
 
@@ -44,7 +49,7 @@ async function send(context: CommandContext, url: string, request: DaemonRequest
 }
 
 /** A refused connection right after a restart is retried for a few seconds, and says so. */
-async function sendWaitingForRestart(context: CommandContext, url: string, request: DaemonRequest): Promise<Response | { reason: string }> {
+async function sendWaitingForRestart(context: CommandContext, url: string, request: DaemonRequest): Promise<Response | Unreachable> {
   const waitMs = context.deps.restartWaitMs ?? RESTART_WAIT_MS;
   const giveUpAt = Date.now() + waitMs;
   let announced = false;
@@ -58,7 +63,7 @@ async function sendWaitingForRestart(context: CommandContext, url: string, reque
       }
       const cause = causeOf(error);
       if (cause.code !== "ECONNREFUSED") throw new FardeskError("machine_offline", `could not reach the daemon at ${url}: ${cause.message ?? (error as Error).message}`);
-      if (Date.now() >= giveUpAt) return { reason: `${NO_DAEMON}: fardeskd is not running (connection refused at ${url}), start it with fardeskd` };
+      if (Date.now() >= giveUpAt) return { reason: `${NO_DAEMON}: fardeskd is not running (connection refused at ${url}), start it with fardeskd`, notRunning: true };
       if (!announced) context.io.stderr(`connection refused at ${url}: the daemon may be restarting, waiting up to ${waitMs / 1000} s`);
       announced = true;
       await sleep(RESTART_RETRY_MS);
@@ -76,8 +81,8 @@ async function parseAnswer<S extends z.ZodType>(response: Response, schema: S): 
 
 export async function callDaemon<S extends z.ZodType>(context: CommandContext, request: DaemonRequest, schema: S): Promise<DaemonAnswer<z.infer<S>>> {
   const target = await lookupUrl(context);
-  if ("reason" in target) return { kind: "offline", reason: target.reason };
+  if ("reason" in target) return { kind: "offline", ...target };
   const response = await sendWaitingForRestart(context, target.url, request);
-  if ("reason" in response) return { kind: "offline", reason: response.reason };
+  if ("reason" in response) return { kind: "offline", ...response };
   return { kind: "answered", value: await parseAnswer(response, schema) };
 }

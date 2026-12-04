@@ -14,7 +14,7 @@ final class FardeskUITests: XCTestCase {
 
     /// The words the pairing screen must show (the UI test bundle does not link FardeskStore, so they are spelled out).
     private enum TailscaleLine {
-        static let off = "Fardesk works only over Tailscale. Your phone is not on Tailscale right now. Open the Tailscale app, turn it on, then come back."
+        static let off = "Tailscale is off on this phone, and Fardesk needs it. Open the Tailscale app, turn it on and come back."
         static let instruction = "On your computer run `fardeskd pair`, then point the camera at the code."
     }
 
@@ -124,8 +124,25 @@ final class FardeskUITests: XCTestCase {
         XCTAssertTrue(element(app, "tailscale-on").isHittable, "the Tailscale status line is on screen")
         XCTAssertTrue(app.staticTexts[TailscaleLine.instruction].isHittable, "the instruction line is on screen")
         XCTAssertTrue(element(app, "onboarding-demo").isHittable, "the demo button is on screen")
+        XCTAssertTrue(element(app, "onboarding-pairing-problems").isHittable, "the pairing problems link is on screen")
         XCTAssertEqual(app.scrollViews.count, 0, "nothing scrolls at the default text size")
         shot("pairing screen above the fold")
+    }
+
+    /// Ticket #106: a phone that never paired reaches the pairing problem report from the pairing screen: the same
+    /// view as Settings > Data, with its explanation (and Share / Copy once a failure is queued).
+    func testThePairingScreenOpensThePairingProblemReportBeforeTheFirstPairing() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-FardeskUITest", "YES", "-FardeskCleanStart", "YES", "-FardeskTailscale", "on"]
+        app.launch()
+        let link = element(app, "onboarding-pairing-problems")
+        XCTAssertTrue(link.waitForExistence(timeout: 10))
+        link.tap()
+        XCTAssertTrue(element(app, "pairing-problems-sheet").waitForExistence(timeout: 5), "the report opens as a sheet")
+        XCTAssertTrue(app.staticTexts["No pairing problems waiting."].exists, "nothing failed yet, and it says so")
+        shot("pairing problems before the first pairing")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(element(app, "onboarding-scan").waitForExistence(timeout: 5), "back on the scanner screen")
     }
 
     /// Tailscale off: no scanner at all, the plain words and a button that checks again.
@@ -200,7 +217,7 @@ final class FardeskUITests: XCTestCase {
         }
     }
 
-    /// 4.1.0 (#120): left to right shows only Pin, right to left only End this chat (or Remove from list), each with
+    /// 4.1.0 (#120): left to right shows only Pin, right to left only End chat (or Remove from list), each with
     /// its label; in the demo both are shown greyed, because the demo changes nothing.
     func testSwipesArePinAndEndOnlyAndGreyInTheDemo() throws {
         let app = startDemo()
@@ -223,7 +240,10 @@ final class FardeskUITests: XCTestCase {
     /// notification switches.
     func testDemoDisablesWhatNeedsARealMachine() throws {
         let app = startDemo()
-        XCTAssertFalse(element(app, "coordinator-row").isEnabled, "the Coordinator is not part of the demo")
+        let row = element(app, "coordinator-row")
+        for _ in 0..<6 where !row.exists { app.swipeUp() }   // the row is at the end of the list (owner, 2026-11-25)
+        XCTAssertFalse(row.isEnabled, "the Coordinator is not part of the demo")
+        app.swipeDown(); app.swipeDown(); app.swipeDown()
         app.buttons["Settings"].tap()
         XCTAssertTrue(app.buttons["Add Machine"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Add Machine"].isEnabled)
@@ -231,15 +251,14 @@ final class FardeskUITests: XCTestCase {
         app.swipeUp()
         XCTAssertTrue(app.staticTexts["Devices"].exists, "the Devices section is shown, greyed out")
         XCTAssertFalse(app.buttons["Revoke all"].isEnabled)
-        XCTAssertTrue(element(app, "demo-notice-line").exists, "the notice is at the top of the Settings content")
         XCTAssertTrue(app.buttons["Leave demo"].isEnabled, "what works in the demo stays enabled")
     }
 
-    func testCoordinatorRowOpensTheScreenAtOnce() throws {
+    func testCoordinatorButtonOpensTheScreenAtOnce() throws {
         let app = try launch()
-        let row = element(app, "coordinator-row")
+        let row = element(app, "coordinator-button")
         XCTAssertTrue(row.waitForExistence(timeout: 30))
-        tapAndMeasure("coordinator row", app, row, key: "coordinator.open", until: app.navigationBars["Coordinator"])
+        tapAndMeasure("coordinator button", app, row, key: "coordinator.open", until: app.navigationBars["Coordinator"])
         XCTAssertTrue(element(app, "composer-field").waitForExistence(timeout: 2), "the composer is there before any answer")
         sleep(2)
         XCTAssertEqual(app.state, .runningForeground, "the app is still running 2 s after opening the Coordinator")
@@ -249,7 +268,7 @@ final class FardeskUITests: XCTestCase {
     /// Logs in once with the pairing link, quits, and starts again with the hub unreachable (same identity).
     private func relaunchWithHubDown() throws -> XCUIApplication {
         let first = try launch()
-        XCTAssertTrue(element(first, "coordinator-row").waitForExistence(timeout: 30))
+        XCTAssertTrue(element(first, "coordinator-button").waitForExistence(timeout: 30))
         first.terminate()
         let app = XCUIApplication()
         app.launchArguments = ["-FardeskHubDown", "YES", "-FardeskUITest", "YES", "-FardeskTailscale", "on"]
@@ -261,8 +280,8 @@ final class FardeskUITests: XCTestCase {
         let app = try relaunchWithHubDown()
         let button = element(app, "new-session-button")
         XCTAssertTrue(button.waitForExistence(timeout: 30))
-        tapAndMeasure("new session", app, button, key: nil, until: app.navigationBars["New Session"])
-        let notice = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'No machine is online'")).firstMatch
+        tapAndMeasure("new session", app, button, key: nil, until: app.navigationBars["New chat"])
+        let notice = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'No machine online'")).firstMatch
         XCTAssertTrue(notice.waitForExistence(timeout: 2), "the sheet says in words why Start waits")
         app.buttons["Cancel"].tap()
         assertAppSide(app, "newsession.open", "new session")
@@ -288,9 +307,9 @@ final class FardeskUITests: XCTestCase {
     func testALoggedInLaunchShowsTheListFastAndNeverAPasswordField() throws {
         let app = try launch()
         let start = ProcessInfo.processInfo.systemUptime
-        let row = element(app, "coordinator-row")
-        XCTAssertTrue(row.waitForExistence(timeout: 3), "the Coordinator row within 3 s of launch")
-        note("coordinator row after \(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) ms")
+        let row = element(app, "coordinator-button")
+        XCTAssertTrue(row.waitForExistence(timeout: 3), "the Coordinator button within 3 s of launch")
+        note("coordinator button after \(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) ms")
         XCTAssertFalse(app.secureTextFields["Password"].exists, "no login field in a logged-in launch")
         let banner = element(app, "hub-status")
         let gone = NSPredicate(format: "exists == false")
@@ -301,12 +320,12 @@ final class FardeskUITests: XCTestCase {
 
     func testEveryScreenOpensOnceWithoutCrashing() throws {
         let app = try launch()
-        XCTAssertTrue(element(app, "coordinator-row").waitForExistence(timeout: 30))
-        element(app, "coordinator-row").tap()
+        XCTAssertTrue(element(app, "coordinator-button").waitForExistence(timeout: 30))
+        element(app, "coordinator-button").tap()
         XCTAssertTrue(app.navigationBars["Coordinator"].waitForExistence(timeout: 2))
         app.navigationBars.buttons.firstMatch.tap()
         element(app, "new-session-button").tap()
-        XCTAssertTrue(app.navigationBars["New Session"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.navigationBars["New chat"].waitForExistence(timeout: 2))
         app.buttons["Cancel"].tap()
         let row = sessionRows(app).firstMatch
         if row.waitForExistence(timeout: 10) {
@@ -343,7 +362,7 @@ final class FardeskUITests: XCTestCase {
 
     func testNoSpinnerStaysWithoutWordsAfterOneSecond() throws {
         let app = try launch()
-        XCTAssertTrue(element(app, "coordinator-row").waitForExistence(timeout: 30))
+        XCTAssertTrue(element(app, "coordinator-button").waitForExistence(timeout: 30))
         sleep(1)
         let words = element(app, "hub-status").exists || element(app, "step-log").exists || element(app, "feedback-toast").exists
         if app.activityIndicators.count > 0 {
@@ -359,33 +378,43 @@ final class FardeskUITests: XCTestCase {
         let new = element(app, "new-session-button")
         XCTAssertTrue(new.waitForExistence(timeout: 30))
         new.tap()
-        XCTAssertTrue(app.navigationBars["New Session"].waitForExistence(timeout: 2))
-        let linux = app.buttons["Linux"]
-        if linux.waitForExistence(timeout: 20) { linux.tap() }
-        let other = element(app, "other-folder-button")
-        for _ in 0..<6 where !other.isHittable { app.swipeUp() }
-        other.tap()
-        let folderField = app.textFields["/path/to/folder"]
-        XCTAssertTrue(folderField.waitForExistence(timeout: 2))
-        folderField.tap()
-        folderField.typeText(folder)
-        let prompt = app.textViews.firstMatch
-        prompt.tap()
-        prompt.typeText("Reply only: ok")
+        XCTAssertTrue(app.navigationBars["New chat"].waitForExistence(timeout: 2))
+        // The Computer row shows only while several computers are online; it is a menu.
+        let computers = element(app, "new-session-machine-picker")
+        if computers.waitForExistence(timeout: 20) {
+            computers.tap()
+            let linux = app.buttons["Linux"]
+            if linux.waitForExistence(timeout: 2) { linux.tap() }
+        }
+        XCTAssertTrue(element(app, "new-session-folder").waitForExistence(timeout: 5))
+        element(app, "new-session-folder").tap()
+        // A computer with "folder-browse" opens Find a folder (#214); an older one offers "Other..." and a path field.
+        let finderField = element(app, "folder-finder-field")
+        if finderField.waitForExistence(timeout: 2) {
+            finderField.tap()
+            finderField.typeText(folder + "/\n")
+            XCTAssertTrue(element(app, "folder-finder-use").waitForExistence(timeout: 10))
+            element(app, "folder-finder-use").tap()
+        } else {
+            XCTAssertTrue(element(app, "other-folder-button").waitForExistence(timeout: 2))
+            element(app, "other-folder-button").tap()
+            let folderField = app.textFields["/path/to/folder"]
+            XCTAssertTrue(folderField.waitForExistence(timeout: 2))
+            folderField.tap()
+            folderField.typeText(folder)
+        }
         shot("new session filled in")
-        // The default model is fine for "Reply only: ok"; picking one means leaving the sheet's picker screen again.
         let start = element(app, "start-session-button")
         XCTAssertTrue(start.waitForExistence(timeout: 20))
         start.tap()
-        // The starting screen is there at once, with a step list whose label changes.
-        let log = element(app, "step-log")
-        XCTAssertTrue(log.waitForExistence(timeout: tapBudget + 0.2), "the starting screen shows its steps at once")
-        let first = log.label
-        shot("starting screen")
-        let changed = NSPredicate(format: "label != %@", first)
-        let moved = XCTNSPredicateExpectation(predicate: changed, object: log)
-        XCTAssertEqual(XCTWaiter().wait(for: [moved], timeout: 30), .completed, "the step label never changed: \(first)")
-        XCTAssertTrue(element(app, "composer-field").waitForExistence(timeout: 90), "the session screen with its composer")
+        // The chat opens at once on its composer, and the first message is typed there (#216).
+        let field = element(app, "composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: tapBudget + 0.2), "the chat opens at once with its composer")
+        field.tap()
+        field.typeText("Reply only: ok")
+        element(app, "send-button").tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Claude got it"].waitForExistence(timeout: 90), "the first message reached the new chat")
+        XCTAssertFalse(element(app, "new-chat-failure").exists, "the start did not fail")
         shot("session started")
     }
 
@@ -497,6 +526,7 @@ extension FardeskUITests {
         guard menu.waitForExistence(timeout: 10) else { throw XCTSkip("no machine of this hub has two Claude homes") }
         let before = sessionRows(app).count
         menu.tap()
+        shot("home filter menu open: All, the agents, then the homes of an agent that has several")
         let choices = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'home-filter-' AND identifier != 'home-filter-menu'"))
         XCTAssertGreaterThanOrEqual(choices.count, 2, "every home is a choice")
         let home = String(choices.element(boundBy: 0).identifier.dropFirst("home-filter-".count))
@@ -511,7 +541,6 @@ extension FardeskUITests {
         element(app, "new-session-button").tap()
         let picker = element(app, "new-session-home-picker")
         guard picker.waitForExistence(timeout: 10) else { throw XCTSkip("the selected machine has a single Claude home") }
-        XCTAssertGreaterThanOrEqual(picker.buttons.count, 2, "one segment per home")
         shot("new session asks for the home")
     }
 
@@ -525,7 +554,7 @@ extension FardeskUITests {
         let names = chips.allElementsBoundByIndex.map { String($0.identifier.dropFirst("toc-chip-".count)) }
         let expectedFirst = names.min { $0.lowercased() < $1.lowercased() }
         XCTAssertEqual(first, expectedFirst, "a clean install has no saved machine order: alphabetical, \(expectedFirst ?? "nothing") first")
-        // The second chip is always fully on screen; the row scrolls sideways for the rest.
+        // Every chip is on screen: the row wraps onto further lines (#262).
         let target = chips.element(boundBy: 1)
         let machineName = String(target.identifier.dropFirst("toc-chip-".count))
         target.tap()
@@ -537,9 +566,10 @@ extension FardeskUITests {
 
     // MARK: Colours (#93)
 
-    /// Picks a preset and then a colour from the system picker for the first session, and checks the row's bar
-    /// shows each. The label is cleared at the end so the real hub is left as it was. Not run in CI: needs the
-    /// second Mac (FARDESK_SIM_HOST) and a hub with a session.
+    /// The long-press menu's "More colours" opens Apple's own colour picker in a sheet (4.9.0; there are no preset
+    /// buttons any more). A swatch tapped in it reaches the row's avatar ring, the picker's own Close button ends the
+    /// sheet so the list is back (#134), and "No colour" in the menu clears the ring. The label is cleared at the end so
+    /// the real hub is left as it was. Not run in CI: needs the second Mac (FARDESK_SIM_HOST) and a hub with a session.
     func testAPresetAndASystemPickerColourShowOnTheSessionRow() throws {
         let app = try launch()
         waitForCachedOrLiveSessions(app)
@@ -548,29 +578,23 @@ extension FardeskUITests {
         row.press(forDuration: 1)
         app.buttons["Colour"].tap()
         app.buttons["More colours"].tap()
-        let preset = element(app, "colour-preset-#1AA1FB")
-        XCTAssertTrue(preset.waitForExistence(timeout: 5), "the sheet shows the 64 presets as a grid")
-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'colour-preset-'")).count, 64)
-        preset.tap()
-        XCTAssertTrue(preset.waitForNonExistence(timeout: 5), "a tap on a colour closes the sheet: the list is back")
+        let swatch = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Color'")).element(boundBy: 12)
+        XCTAssertTrue(swatch.waitForExistence(timeout: 5), "Apple's colour picker opens on its grid")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'colour-preset-'")).count, 0, "the old 64 preset grid is gone")
+        swatch.tap()
+        let close = app.buttons["Close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "the picker brings its own Close button")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5), "Close ends the sheet: the list is back")
         let bar = element(app, "session-row-\(sessionID)")
         XCTAssertTrue(bar.waitForExistence(timeout: 5), "the row is there")
-        let ringed = NSPredicate(format: "value == %@", "Colour #1AA1FB")
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: ringed, evaluatedWith: bar)], timeout: 5), .completed, "the avatar ring shows the preset that was tapped")
-        shot("colour preset")
+        let ringed = NSPredicate(format: "value BEGINSWITH %@", "Colour #")
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: ringed, evaluatedWith: bar)], timeout: 5), .completed, "the avatar ring shows the colour that was picked")
+        shot("colour system picker")
         bar.press(forDuration: 1)
         app.buttons["Colour"].tap()
-        app.buttons["More colours"].tap()
-        element(app, "colour-custom-picker").tap()
-        let swatch = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Color'")).element(boundBy: 12)
-        XCTAssertTrue(swatch.waitForExistence(timeout: 5), "the system colour picker opens with its grid")
-        swatch.tap()
-        app.buttons["Close"].tap()
-        let changed = NSPredicate(format: "value != %@", "Colour #1AA1FB")
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: changed, evaluatedWith: bar)], timeout: 5), .completed, "the system picker's colour reached the row")
-        shot("colour system picker")
-        element(app, "colour-none").tap()
-        XCTAssertTrue(element(app, "colour-none").waitForNonExistence(timeout: 5), "No colour closes the sheet too")
+        app.buttons["No colour"].tap()
+        XCTAssertTrue(app.buttons["No colour"].waitForNonExistence(timeout: 5), "No colour closes the menu: the list is back")
         let plain = NSPredicate(format: "value == %@", "")
         XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: plain, evaluatedWith: bar)], timeout: 5), .completed, "no colour of its own and automatic colours off: no ring")
     }

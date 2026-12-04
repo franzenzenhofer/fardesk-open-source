@@ -4,23 +4,26 @@ import type { AuditLog } from "../audit/store.js";
 import type { RunCommand } from "../config/bind.js";
 import type { Config } from "../config/config.js";
 import { WIPE_COMMAND } from "../contract/schema.js";
-import type { AuthDeviceList, DeviceRequest, LoginResult, logoutRequestSchema, Machine, PairCodeResult, PairRequest, RevokeRequest } from "../contract/schema.js";
+import type { AuthDeviceList, DeviceRequest, LoginResult, logoutRequestSchema, Machine, PairRequest, RevokeRequest, revokeResultSchema } from "../contract/schema.js";
 import { FardeskError } from "../core/errors.js";
 import type { Logger } from "../core/log.js";
 import type { ApnsClient } from "../push/apns.js";
 import type { DeviceStore } from "../push/deviceStore.js";
+import type { RelayPush } from "../push/relayPush.js";
 import { MASTER_DEVICE_ID } from "./deviceRegistry.js";
 import type { DeviceEntry, DeviceRegistry } from "./deviceRegistry.js";
 import { createMasterToken } from "./masterToken.js";
 import type { MasterToken } from "./masterToken.js";
 import { createPairOps } from "./pairOps.js";
-import type { PairOps } from "./pairOps.js";
+import type { IssueLogin, PairOps } from "./pairOps.js";
 import { createCallerNodes, DEVICE_MOVED_MESSAGE, sameNode } from "./nodeBinding.js";
-import type { CallerNodes, NodeBinding } from "./nodeBinding.js";
+import { createHubPin } from "./hubPin.js";
+import type { CallerNodes } from "./nodeBinding.js";
 import { createNodeIdentity, WHOIS_CACHE_MS } from "./nodeIdentity.js";
 import { createTailnetGate } from "./tailnetCaller.js";
 
 type LogoutRequest = z.infer<typeof logoutRequestSchema>;
+type RevokeResult = z.infer<typeof revokeResultSchema>;
 
 export type Caller = { state: "ok"; deviceId: string } | { state: "revoked" } | { state: "unknown" };
 
@@ -29,6 +32,8 @@ export type AuthDeps = {
   configPath: string;
   registry: DeviceRegistry;
   pushDevices: DeviceStore;
+  /** The relay registrations: a revoked or logged-out phone loses them. */
+  relay: Pick<RelayPush, "forgetDevice">;
   apns: Pick<ApnsClient, "sendBackground"> | null;
   machine: () => Machine;
   /** Runs the Tailscale CLI to find out who a pairing caller is. */
@@ -50,26 +55,39 @@ export type AuthService = {
   /** How often an open stream is checked again (the whois cache lifetime). */
   nodeCheckMs: number;
   /** Opens the pairing window (cancels the open one): a fresh single-use code, valid 2 minutes, for the pairing link. */
-  openPairWindow: (callerId: string) => PairCodeResult;
+  openPairWindow: PairOps["openPairWindow"];
   pairWindowStatus: PairOps["pairWindowStatus"];
   closePairWindow: PairOps["closePairWindow"];
   /** Exchanges a pairing code for a device token (no bearer needed). */
   pair: (request: PairRequest, ip: string) => Promise<LoginResult>;
   rotateToken: (callerId: string) => void;
-  /** Rate limit + tailnet gate of `pair` alone: the hub runs it before it forwards an anonymous pairing request to a peer. */
-  verifyPairingCaller: (ip: string) => Promise<void>;
   logout: (deviceId: string, request: LogoutRequest) => void;
   devices: (currentId: string) => AuthDeviceList;
-  revoke: (request: RevokeRequest) => Promise<{ revoked: number }>;
+  /**
+   * Revokes the named device (or all) and its pairing chain; the caller's own device goes only when it is named itself.
+   * Writes a `devices_revoked` audit line with the ids. `chained` counts the devices that went through the chain.
+   */
+  revoke: (request: RevokeRequest, caller: RevokeCaller) => Promise<RevokeResult>;
   attachPush: (deviceId: string, request: DeviceRequest) => void;
   onRevoked: (listener: (deviceIds: string[]) => void) => () => void;
+  /** Called with every device that was revoked or logged out here (id and APNs token): the hub tells its members, which forget what that device registered. */
+  onRetired: (listener: (devices: RetiredDevice[]) => void) => () => void;
 };
 
+export type RetiredDevice = { id: string; apnsToken: string | null };
+
+/** Who asks for a revoke (device id or `master`) and from which address, for the audit line. */
+export type RevokeCaller = { deviceId: string; ip: string };
+
+const REVOKE_ROUTE = "/v1/auth/revoke";
+const REVOKE_OK = 200;
+
 type Retirement = {
-  closeSockets: (entries: DeviceEntry[]) => void;
+  closeSockets: (entries: { id: string }[]) => void;
   unregisterPush: (entries: DeviceEntry[]) => void;
   retireWithWipe: (entries: DeviceEntry[]) => Promise<void>;
   onRevoked: AuthService["onRevoked"];
+  onRetired: AuthService["onRetired"];
 };
 
 async function wipePush({ apns, log }: AuthDeps, entry: DeviceEntry): Promise<void> {
@@ -81,39 +99,56 @@ async function wipePush({ apns, log }: AuthDeps, entry: DeviceEntry): Promise<vo
   }
 }
 
+function createListeners<T>(): { add: (listener: (value: T) => void) => () => void; emit: (value: T) => void } {
+  const listeners = new Set<(value: T) => void>();
+  return {
+    add(listener): () => void {
+      listeners.add(listener);
+      return (): void => {
+        listeners.delete(listener);
+      };
+    },
+    emit(value): void {
+      for (const listener of listeners) listener(value);
+    },
+  };
+}
+
 function createRetirement(deps: AuthDeps): Retirement {
-  const { pushDevices, log } = deps;
-  const listeners = new Set<(deviceIds: string[]) => void>();
-  const closeSockets = (entries: DeviceEntry[]): void => {
-    for (const listener of listeners) listener(entries.map((entry) => entry.id));
+  const { pushDevices, relay, log } = deps;
+  const revoked = createListeners<string[]>();
+  const retiredListeners = createListeners<RetiredDevice[]>();
+  const closeSockets = (entries: { id: string }[]): void => {
+    revoked.emit(entries.map((entry) => entry.id));
   };
   const unregisterPush = (entries: DeviceEntry[]): void => {
-    for (const entry of entries) if (entry.apnsToken !== null) pushDevices.remove(entry.apnsToken);
+    for (const entry of entries) {
+      if (entry.apnsToken !== null) pushDevices.remove(entry.apnsToken);
+      pushDevices.removeFor([entry.id]);
+      void relay.forgetDevice(entry.id);
+    }
+    retiredListeners.emit(entries.map((entry): RetiredDevice => ({ id: entry.id, apnsToken: entry.apnsToken })));
   };
   return {
     closeSockets,
     unregisterPush,
+    onRetired: retiredListeners.add,
     async retireWithWipe(entries): Promise<void> {
       closeSockets(entries);
       await Promise.all(entries.map(async (entry) => wipePush(deps, entry)));
       unregisterPush(entries);
       log.info("devices_revoked", { count: entries.length });
     },
-    onRevoked(listener): () => void {
-      listeners.add(listener);
-      return (): void => {
-        listeners.delete(listener);
-      };
-    },
+    onRevoked: revoked.add,
   };
 }
 
 type Parts = { deps: AuthDeps; retirement: Retirement; master: MasterToken; nodes: CallerNodes };
 
-function issueLoginFor(deps: AuthDeps): (deviceName: string, ip: string, node: NodeBinding) => LoginResult {
-  return (deviceName, ip, node) => {
-    const { token, device } = deps.registry.issue(deviceName, ip, node);
-    deps.log.info("device_logged_in", { deviceId: device.id });
+function issueLoginFor(deps: AuthDeps): IssueLogin {
+  return (deviceName, ip, node, pairedBy) => {
+    const { token, device } = deps.registry.issue(deviceName, ip, node, pairedBy);
+    deps.log.info("device_logged_in", { deviceId: device.id, pairedBy });
     return { token, deviceId: device.id, machine: deps.machine(), peers: deps.config.peers };
   };
 }
@@ -132,12 +167,11 @@ function createSessionOps({ deps, retirement, master, nodes }: Parts): Pick<Auth
       registry.seen(result.device.id, ip);
       return { state: "ok", deviceId: result.device.id };
     },
-    logout(deviceId, request): void {
+    logout(deviceId): void {
       if (deviceId === MASTER_DEVICE_ID) throw new FardeskError("invalid_request", "the pairing token cannot log out");
-      const revoked = registry.revoke(deviceId);
+      const revoked = registry.logout(deviceId);
       retirement.closeSockets(revoked);
       retirement.unregisterPush(revoked);
-      if (request.apnsToken !== null) deps.pushDevices.remove(request.apnsToken);
     },
     devices: (currentId): AuthDeviceList => ({ devices: registry.list(currentId) }),
     attachPush: (deviceId, request): void => {
@@ -146,15 +180,19 @@ function createSessionOps({ deps, retirement, master, nodes }: Parts): Pick<Auth
   };
 }
 
-function createRevocationOps({ deps, retirement }: Parts): Pick<AuthService, "revoke" | "onRevoked"> {
+function createRevocationOps({ deps, retirement }: Parts): Pick<AuthService, "revoke" | "onRevoked" | "onRetired"> {
   const { registry } = deps;
   return {
-    async revoke(request): Promise<{ revoked: number }> {
-      const revoked = registry.revoke(request.device);
+    async revoke(request, caller): Promise<RevokeResult> {
+      const { revoked, chained } = registry.revoke(request.device, caller.deviceId);
+      const ids = (entries: DeviceEntry[]): string[] => entries.map((entry) => entry.id);
+      deps.audit.record({ event: "devices_revoked", deviceId: caller.deviceId, method: "POST", route: REVOKE_ROUTE, sessionId: null, result: REVOKE_OK, ip: caller.ip, revokedIds: ids(revoked), chainedIds: ids(chained) });
+      if (chained.length > 0) deps.log.info("pairing_chain_revoked", { count: chained.length, deviceIds: ids(chained).join(",") });
       await retirement.retireWithWipe(revoked);
-      return { revoked: revoked.length };
+      return { revoked: revoked.length, chained: chained.length };
     },
     onRevoked: retirement.onRevoked,
+    onRetired: retirement.onRetired,
   };
 }
 
@@ -163,8 +201,12 @@ export function createAuthService(deps: AuthDeps): AuthService {
   const now = deps.now;
   const identity = createNodeIdentity({ run: deps.run, commands: deps.tailscaleCommands, now, cacheMs: deps.whoisCacheMs, log: (line) => { deps.log.info(line); } });
   const tailnet = createTailnetGate({ identity, policy: deps.config.pairing, log: deps.log });
-  const nodes = createCallerNodes(identity, deps.config.hubAddress);
+  const nodes = createCallerNodes(identity, { address: deps.config.hubAddress, pin: createHubPin(deps.config.stateDir, now), log: deps.log });
   const parts = { deps, retirement: createRetirement(deps), master, nodes };
   const pairing = createPairOps({ deps, tailnet, master, issueLogin: issueLoginFor(deps) });
-  return { ...createSessionOps(parts), ...createRevocationOps(parts), ...pairing, nodeCheckMs: deps.whoisCacheMs ?? WHOIS_CACHE_MS };
+  const rotateToken = (callerId: string): void => {
+    pairing.rotateToken(callerId);
+    parts.retirement.closeSockets([{ id: MASTER_DEVICE_ID }]);
+  };
+  return { ...createSessionOps(parts), ...createRevocationOps(parts), ...pairing, rotateToken, nodeCheckMs: deps.whoisCacheMs ?? WHOIS_CACHE_MS };
 }

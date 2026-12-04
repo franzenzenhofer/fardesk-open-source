@@ -1,0 +1,14 @@
+{
+  "id": "req-req_a6",
+  "ts": "2026-11-14T09:05:10.000Z",
+  "kind": "question",
+  "requestId": "req_a6",
+  "text": "Pick a colour space.",
+  "options": [
+    "sRGB",
+    "Display P3"
+  ],
+  "state": "answered",
+  "answer": "Display P3",
+  "toolUseId": "toolu_01colourspace"
+}

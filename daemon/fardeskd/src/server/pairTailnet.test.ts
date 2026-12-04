@@ -36,7 +36,7 @@ async function start(overrides: Record<string, unknown> = {}): Promise<void> {
 async function pairFromNetwork(): Promise<{ status: number; json: unknown }> {
   const code = pairCodeResultSchema.parse((await daemon.call("POST", "/v1/auth/pair-code", undefined, TEST_TOKEN)).json).code;
   const url = `http://${address}:${daemon.config.bind.port}/v1/auth/pair`;
-  const response = await fetch(url, { method: "POST", body: JSON.stringify({ code, deviceName: "Test iPhone" }) });
+  const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, deviceName: "Test iPhone" }) });
   return { status: response.status, json: await response.json() };
 }
 

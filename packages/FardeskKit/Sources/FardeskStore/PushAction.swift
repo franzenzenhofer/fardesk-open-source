@@ -31,9 +31,10 @@ public enum PushAction: Equatable, Sendable {
     private static let wipeCommand = "wipe"
 
     /// Maps a notification response (or a silent push with any identifier) to an action.
-    /// Nil when the payload misses what the action needs.
-    public static func parse(actionIdentifier: String, userInfo: [String: String], text: String?) -> PushAction? {
-        if userInfo["command"] == wipeCommand { return .wipe }
+    /// Nil when the payload misses what the action needs. A wipe is only returned when `wipeAllowed` (WipeGate says so): the
+    /// `command` key of the payload alone never wipes anything (SEC-08).
+    public static func parse(actionIdentifier: String, userInfo: [String: String], text: String?, wipeAllowed: Bool = false) -> PushAction? {
+        if wipeAllowed && userInfo["command"] == wipeCommand { return .wipe }
         guard let machine = userInfo["machine"], let sessionID = userInfo["sessionId"] else { return nil }
         let target = PushTarget(machine: machine, sessionID: sessionID, requestID: userInfo["requestId"])
         switch actionIdentifier {
@@ -49,5 +50,49 @@ public enum PushAction: Equatable, Sendable {
     private static func reply(_ text: String?, _ target: PushTarget) -> PushAction? {
         guard let text, !text.isEmpty else { return nil }
         return target.requestID == nil ? .reply(text, target) : .answer(text, target)
+    }
+}
+
+/// Taking a request notification off the screen once the request is resolved (#112, STATES.md notes under chat and
+/// push). Two things report a resolution: the quiet "resolved" push (same collapse id as the request push) and the
+/// live stream of the chat, which the app can see before any push arrives. Pure functions; the app target only
+/// talks to `UNUserNotificationCenter`.
+public enum PushWithdrawal {
+    /// The `kind` of the daemon's withdrawal push.
+    public static let resolvedKind = "resolved"
+
+    /// A delivered notification as the withdrawal sees it.
+    public struct Delivered: Equatable, Sendable {
+        public let identifier: String
+        public let requestID: String?
+
+        public init(identifier: String, requestID: String?) {
+            self.identifier = identifier
+            self.requestID = requestID
+        }
+    }
+
+    /// The request a "resolved" push withdraws; nil for every other push.
+    public static func requestID(resolvedPush userInfo: [String: String]) -> String? {
+        guard userInfo["kind"] == resolvedKind else { return nil }
+        return userInfo["requestId"]
+    }
+
+    /// The request a live row of the chat's stream has resolved: answered, allowed, denied or expired. A row that still
+    /// waits (on the phone, or at the computer: the hand-off push replaces the notification), is of a state this app
+    /// does not know, or is not a request gives nil.
+    public static func requestID(resolvedBy activity: Activity) -> String? {
+        switch activity {
+        case .permission(let permission):
+            [.allowed, .denied, .expired].contains(permission.state) ? permission.requestId : nil
+        case .question(let question):
+            [.answered, .expired].contains(question.state) ? question.requestId : nil
+        default: nil
+        }
+    }
+
+    /// The delivered notifications of `requestID` that go, all but the one named in `keeping` (the withdrawal push itself).
+    public static func staleIdentifiers(of requestID: String, in delivered: [Delivered], keeping identifier: String? = nil) -> [String] {
+        delivered.filter { $0.requestID == requestID && $0.identifier != identifier }.map(\.identifier)
     }
 }

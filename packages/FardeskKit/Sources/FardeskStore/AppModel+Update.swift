@@ -7,8 +7,13 @@ import Foundation
 /// With a hub the hub does the relay; without one the app fetches the package from the newest machine and posts it to
 /// each older one itself. Either way the app then follows every machine until its version changes.
 extension AppModel {
-    /// Which machines are older than the newest one, and where the package comes from.
-    public var updatePlan: UpdatePlan { UpdatePlan(machines: state.machines) }
+    /// Recomputes the update plan when what it is made of changed (called after every change of the state).
+    func refreshUpdatePlan() {
+        let inputs = state.machines.map(UpdatePlanInput.init(state:))
+        guard inputs != updatePlanInputs else { return }
+        updatePlanInputs = inputs
+        updatePlan = UpdatePlan(machines: state.machines)
+    }
 
     /// A machine of another major: the app shows one plain line for it and uses only its lifeline.
     public func runsDifferentVersion(_ machineID: UUID) -> Bool {
@@ -36,7 +41,7 @@ extension AppModel {
         machineUpdates = Dictionary(uniqueKeysWithValues: plan.targets.map { ($0.id, MachineUpdateProgress.updating) })
         let started = isHubMode ? await startOnHub(plan) : await startByRelay(plan, from: source)
         await follow(started)
-        await refresh()
+        await refreshAll()
     }
 
     private func startOnHub(_ plan: UpdatePlan) async -> [VersionedMachine] {
@@ -66,11 +71,17 @@ extension AppModel {
         return false
     }
 
+    /// Without a hub: the package and its signature (feature `signed-update`; none from a machine older than it) come
+    /// from the newest machine and go to each older one. A machine that trusts a publisher key checks the signature and
+    /// refuses with its own plain reason, which shows as that machine's failure; an older one ignores the header.
     private func startByRelay(_ plan: UpdatePlan, from source: VersionedMachine) async -> [VersionedMachine] {
         let package: Data
+        let signature: Data?
         do {
             guard let endpoint = machines.endpoints.first(where: { $0.id == source.id }) else { return [] }
-            package = try await access.api(for: endpoint, timeout: FardeskAPI.updateTimeout).updatePackage()
+            let api = try access.api(for: endpoint, timeout: FardeskAPI.updateTimeout)
+            package = try await api.updatePackage()
+            signature = try await api.updateSignature()
         } catch {
             fail(plan.targets, "could not fetch the update from \(source.name): \(ErrorText.detail(error))")
             return []
@@ -82,7 +93,7 @@ extension AppModel {
         await withTaskGroup(of: (VersionedMachine, String?).self) { group in
             for target in plan.targets {
                 guard let endpoint = endpoints.first(where: { $0.id == target.id }) else { continue }
-                group.addTask { (target, await Self.install(package, sha256: sha256, on: endpoint, access: access)) }
+                group.addTask { (target, await Self.install(package, sha256: sha256, signature: signature, on: endpoint, access: access)) }
             }
             for await (target, problem) in group {
                 if let problem { machineUpdates[target.id] = .failed(message: problem) } else { started.append(target) }
@@ -91,9 +102,11 @@ extension AppModel {
         return started
     }
 
-    private nonisolated static func install(_ package: Data, sha256: String, on endpoint: MachineEndpoint, access: MachineAccess) async -> String? {
+    private nonisolated static func install(
+        _ package: Data, sha256: String, signature: Data?, on endpoint: MachineEndpoint, access: MachineAccess
+    ) async -> String? {
         do {
-            try await access.api(for: endpoint, timeout: FardeskAPI.updateTimeout).installUpdate(package: package, sha256: sha256)
+            try await access.api(for: endpoint, timeout: FardeskAPI.updateTimeout).installUpdate(package: package, sha256: sha256, signature: signature)
             return nil
         } catch {
             return ErrorText.detail(error)

@@ -5,8 +5,36 @@ import FardeskStore
 public enum MachinesRenderer {
     public static func render(_ machines: [MachineState], options: RenderOptions) throws -> String {
         switch options.format {
-        case .json: try JSONOutput.compact(machines.compactMap(\.machine))
+        case .json: try JSONOutput.compact(machines.map(JSONEntry.init))
         case .human: human(machines)
+        }
+    }
+
+    /// A machine that answered is its `Machine` object, as before; one that did not (offline, logged out, still
+    /// connecting) used to vanish from the list and is now an object with its `name` and `status`.
+    private enum JSONEntry: Encodable {
+        case answered(Machine)
+        case silent(name: String, status: String)
+
+        init(_ state: MachineState) {
+            if let machine = state.machine {
+                self = .answered(machine)
+            } else {
+                self = .silent(name: state.endpoint.name, status: ConnectionLabel.text(state.connection))
+            }
+        }
+
+        private enum Keys: String, CodingKey { case name, status }
+
+        func encode(to encoder: any Encoder) throws {
+            switch self {
+            case .answered(let machine):
+                try machine.encode(to: encoder)
+            case .silent(let name, let status):
+                var container = encoder.container(keyedBy: Keys.self)
+                try container.encode(name, forKey: .name)
+                try container.encode(status, forKey: .status)
+            }
         }
     }
 

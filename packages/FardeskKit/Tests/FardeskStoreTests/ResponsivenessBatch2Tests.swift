@@ -67,7 +67,7 @@ struct ResponsivenessBatch2Tests {
     @Test func machinesKeepTheirSessionsSortedAndTheFeedKeepsItsBlocks() throws {
         var machine = MachineState(endpoint: Fixtures.endpoint("Studio"))
         machine.apply(try Fixtures.event("helloWithSessions"))
-        let expected = SessionOrdering.sorted(machine.sessions)
+        let expected = SessionOrdering.listOrder(machine.sessions, sortedAt: [:])
         #expect(machine.activeSessions + machine.endedSessions == expected)
         #expect(machine.endedSessions.allSatisfy { $0.status == .ended } && machine.activeSessions.allSatisfy { $0.status != .ended })
 
@@ -91,7 +91,8 @@ struct ResponsivenessBatch2Tests {
             try sandbox.keychainTokens.save("token", endpoint.id)
             let config = AppModelConfiguration(
                 machinesFile: sandbox.machinesFile, tokens: sandbox.keychainTokens, cache: sandbox.cache, deviceName: "t",
-                requestTimeout: 1, tailscaleIsOn: { reads.increment(); return true }, telemetryFile: sandbox.telemetryFile
+                requestTimeout: 1, tailscaleIsOn: { reads.increment(); return true }, telemetryFile: sandbox.telemetryFile,
+                connectivityBannerTiming: ConnectivityBannerClock.immediate
             )
             let model = AppModel(configuration: config)
             await model.start()

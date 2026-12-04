@@ -15,16 +15,8 @@ extension AppModel {
         onStateChange?(state)
     }
 
-    /// The Tailscale interface is read only when the machines' connections changed, never in a view body.
-    private func updateConnectivityBanner() {
-        let connections = state.machines.map(\.connection)
-        guard connections != bannerConnections else { return }
-        bannerConnections = connections
-        let banner = ConnectivityBanner.decide(connections: connections, tailscaleIsOn: configuration.tailscaleIsOn)
-        if banner != connectivityBanner { connectivityBanner = banner }
-    }
-
-    /// The machine the Coordinator runs on: the hub itself (its coordinator has tools for every peer).
+    /// The machine the Coordinator runs on: the hub itself (its coordinator has tools for every peer), else the computer
+    /// without a hub that reports one (`CoordinatorPresentation.defaultMachine`).
     public var hubMachineID: UUID? {
         CoordinatorPresentation.defaultMachine(in: state.machines)?.id
     }
@@ -32,6 +24,11 @@ extension AppModel {
     /// False when the Coordinator's machine reports its Coordinator switched off; true while unknown (older daemons, no answer yet).
     public var coordinatorEnabled: Bool {
         CoordinatorPresentation.defaultMachine(in: state.machines)?.machine?.coordinatorEnabled ?? true
+    }
+
+    /// What the Coordinator toolbar button shows and does (STATES.md K1-K3); nil while there is no machine.
+    public var coordinatorButton: CoordinatorButton? {
+        CoordinatorPresentation.button(machines: state.machines, tailscaleIsOn: configuration.tailscaleIsOn)
     }
 
     /// The key under which the Coordinator's first message and its steps are kept before its session exists.
@@ -48,14 +45,21 @@ extension AppModel {
     func setCoordinatorSession(_ id: String?) {
         guard id != coordinatorSessionID else { return }
         coordinatorSessionID = id
+        coordinatorEndedSeenAt = nil
         configuration.cache.saveCoordinatorID(id)
     }
 
-    /// Reads the coordinator's session id from the hub machine in the background; opening the screen never waits for it.
+    /// Reads the coordinator's session and its status from the hub machine in the background; opening the screen never
+    /// waits for it. An ended Coordinator the list no longer shows and this app has no summary of is read once from the
+    /// machine's whole list, so its screen shows the chat as stopped instead of nothing.
     public func refreshCoordinator() async {
         guard let machineID = hubMachineID else { return }
         let state = await perform(on: machineID, action: "read the coordinator", origin: .background) { try await $0.coordinatorState() }
-        if let state { setCoordinatorSession(state.sessionId) }
+        guard let state else { return }
+        noteCoordinator(state)
+        if state.status == .ended, let ref = coordinatorRef, sessionOrBrowsed(ref) == nil {
+            _ = await allSessions(on: machineID)
+        }
     }
 
     /// The coordinator session of a machine; nil when none runs yet (or the machine did not answer).

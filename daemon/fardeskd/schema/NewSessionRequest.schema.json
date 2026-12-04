@@ -8,8 +8,12 @@
       "minLength": 1
     },
     "prompt": {
+      "type": "string"
+    },
+    "sessionId": {
       "type": "string",
-      "minLength": 1
+      "format": "uuid",
+      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
     },
     "worktree": {
       "type": "boolean"
@@ -39,11 +43,17 @@
     "home": {
       "type": "string",
       "minLength": 1
+    },
+    "terminal": {
+      "type": "boolean"
+    },
+    "agent": {
+      "type": "string",
+      "minLength": 1
     }
   },
   "required": [
     "cwd",
-    "prompt",
     "worktree",
     "model"
   ],

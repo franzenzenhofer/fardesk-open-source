@@ -34,7 +34,7 @@ struct AppPresentationTests {
         machine.markOffline(problem: "Tailscale is stopped on it", now: now)
         let presentation = MachinePresentation(machine: machine, now: now)
         #expect(machine.connection == .offline(lastSeen: hubSeen))
-        #expect(presentation.offlineSinceLabel == "since 1h ago")
+        #expect(presentation.offlineSinceLabel == "since 1h")
         #expect(presentation.problem == "Tailscale is stopped on it")
         #expect(machine.hubInfo?.lastSeen == hubSeen)
     }

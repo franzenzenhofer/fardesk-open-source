@@ -1,0 +1,49 @@
+{
+  "note": "Invented folders the demo's computers let the folder finder find (#214). A computer listed here announces folder-browse and sends its usual places; one that is not keeps its recent folders and a typed path, like an older daemon.",
+  "home": "/Users/dev",
+  "machines": {
+    "studio": {
+      "places": ["/Users/dev", "/Users/dev/code"],
+      "tree": [
+        "/Users",
+        "/Users/dev",
+        "/Users/dev/code",
+        "/Users/dev/code/weather-dashboard",
+        "/Users/dev/code/weather-dashboard/src",
+        "/Users/dev/code/weather-dashboard/src/charts",
+        "/Users/dev/code/weather-dashboard/docs",
+        "/Users/dev/code/invoice-parser",
+        "/Users/dev/code/invoice-parser/tests",
+        "/Users/dev/code/ios-habit-tracker",
+        "/Users/dev/code/ios-habit-tracker/App",
+        "/Users/dev/code/recipe-box",
+        "/Users/dev/code/recipe-box/api",
+        "/Users/dev/code/recipe-box/web",
+        "/Users/dev/code/recipe-box/web/components",
+        "/Users/dev/code/recipe-box/web/pages",
+        "/Users/dev/code/garden-planner",
+        "/Users/dev/notes",
+        "/Users/dev/sandbox",
+        "/Users/dev/sandbox/try-swift"
+      ]
+    },
+    "laptop": {
+      "places": ["/Users/dev", "/Users/dev/code"],
+      "tree": [
+        "/Users",
+        "/Users/dev",
+        "/Users/dev/code",
+        "/Users/dev/code/rust-image-resizer",
+        "/Users/dev/code/rust-image-resizer/src",
+        "/Users/dev/code/marketing-site",
+        "/Users/dev/code/marketing-site/content",
+        "/Users/dev/code/marketing-site/content/blog",
+        "/Users/dev/code/data-pipeline",
+        "/Users/dev/code/data-pipeline/jobs",
+        "/Users/dev/code/recipe-box",
+        "/Users/dev/code/recipe-box/web",
+        "/Users/dev/notes"
+      ]
+    }
+  }
+}

@@ -17,6 +17,10 @@ public struct StoreSandbox: Sendable {
     public var keychainTokens: TokenStore { .keychain(service: keychainService) }
     public var telemetryFile: URL { root.appending(path: "telemetry-queue.json") }
     public var fileTokens: TokenStore { .file(url: tokenFileURL) }
+    /// The composer drafts of the model, next to its cache like in the app.
+    public var drafts: DraftFolder { DraftFolder(directory: root.appending(path: "drafts", directoryHint: .isDirectory)) }
+    /// The messages not yet taken by a computer (#261), next to the drafts like in the app.
+    public var outbox: DraftFolder { DraftFolder(directory: root.appending(path: "outbox", directoryHint: .isDirectory)) }
 
     public init() throws {
         let id = UUID().uuidString.lowercased()
@@ -60,7 +64,11 @@ public struct StoreSandbox: Sendable {
         hub: HubLink? = nil,
         tailscaleIsOn: (@Sendable () -> Bool)? = nil,
         updatePollInterval: TimeInterval = 0.1,
-        updateGiveUpAfter: TimeInterval = 3
+        updateGiveUpAfter: TimeInterval = 3,
+        hubPollTimeout: TimeInterval = 4,
+        hubFailureGrace: TimeInterval = 0,
+        offlineProbeTimeout: TimeInterval = 1.5,
+        connectivityBannerTiming: SpinnerTiming = ConnectivityBannerClock.immediate
     ) -> AppModelConfiguration {
         AppModelConfiguration(
             machinesFile: machinesFile,
@@ -75,10 +83,16 @@ public struct StoreSandbox: Sendable {
             telemetryInterval: telemetryInterval,
             hub: hub,
             hubPollInterval: 0.2,
+            hubPollTimeout: hubPollTimeout,
+            hubFailureGrace: hubFailureGrace,
+            offlineProbeTimeout: offlineProbeTimeout,
             cacheWriteDelay: 0.02,
             machineOrderFile: machineOrderFile,
             updatePollInterval: updatePollInterval,
-            updateGiveUpAfter: updateGiveUpAfter
+            updateGiveUpAfter: updateGiveUpAfter,
+            connectivityBannerTiming: connectivityBannerTiming,
+            drafts: drafts,
+            outbox: outbox
         )
     }
 }

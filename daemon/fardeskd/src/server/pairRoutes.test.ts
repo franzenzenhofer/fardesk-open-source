@@ -51,6 +51,20 @@ describe("POST /v1/auth/pair", () => {
     expect((await pairWith(code)).status).toBe(429);
   });
 
+  it("refuses a redeem that is not marked as JSON before the code is looked at, so a web page cannot spend a live code", async () => {
+    daemon = await startTestDaemon();
+    const code = await newCode();
+    const body = JSON.stringify({ code, deviceName: "Page" });
+    const plain = await daemon.fetch("/v1/auth/pair", { method: "POST", body });
+    expect(plain.headers.get("content-type") ?? "").toContain("application/json");
+    expect(plain.status).toBe(400);
+    expect(JSON.stringify(await plain.json())).toContain("application/json");
+    expect((await daemon.fetch("/v1/auth/pair", { method: "POST", body: new TextEncoder().encode(body) })).status).toBe(400);
+    expect((await daemon.fetch("/v1/auth/pair", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body })).status).toBe(400);
+    const json = await daemon.fetch("/v1/auth/pair", { method: "POST", headers: { "content-type": "Application/JSON; charset=utf-8" }, body });
+    expect(json.status).toBe(200);
+  });
+
   it("needs a well formed body and never echoes the code", async () => {
     daemon = await startTestDaemon();
     expect((await daemon.call("POST", "/v1/auth/pair", { code: "short", deviceName: "x" }, null)).status).toBe(400);
@@ -59,11 +73,12 @@ describe("POST /v1/auth/pair", () => {
 });
 
 describe("POST /v1/auth/pair-code", () => {
-  it("needs the master token: no bearer is 401, a device token is 401", async () => {
+  it("needs a bearer: no bearer is 401, a paired device may open a window too (#96)", async () => {
     daemon = await startTestDaemon();
     expect((await daemon.call("POST", "/v1/auth/pair-code", undefined, null)).status).toBe(401);
     const device = loginResultSchema.parse((await pairWith(await newCode())).json);
-    expect((await daemon.call("POST", "/v1/auth/pair-code", undefined, device.token)).status).toBe(401);
+    expect((await daemon.call("POST", "/v1/auth/pair-code", undefined, device.token)).status).toBe(200);
+    expect((await daemon.call("POST", "/v1/auth/pair-code", undefined, "z".repeat(48))).status).toBe(401);
   });
 });
 

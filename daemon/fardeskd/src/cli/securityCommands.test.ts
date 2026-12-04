@@ -8,7 +8,7 @@ import { startTestDaemon, writeConfigFile, TEST_TOKEN } from "../../test/support
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { freePort } from "../../test/support/env.js";
 import { AUDIT_FILE, createAuditLog } from "../audit/store.js";
-import { createRealOwned } from "../service/ownedFactory.js";
+import { createRealOwned } from "../agents/claude/service/ownedFactory.js";
 import { parseSince } from "./auditCommand.js";
 import { runCli } from "./index.js";
 

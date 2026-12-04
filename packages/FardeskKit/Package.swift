@@ -9,11 +9,14 @@ let package = Package(
         .library(name: "FardeskClient", targets: ["FardeskClient"]),
         .library(name: "FardeskDemo", targets: ["FardeskDemo"]),
         .library(name: "FardeskStore", targets: ["FardeskStore"]),
+        .library(name: "FardeskSearch", targets: ["FardeskSearch"]),
         .library(name: "FardeskCLICore", targets: ["FardeskCLICore"]),
         .executable(name: "fardesk", targets: ["fardesk"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
+        // The chat search on the phone: SQLite FTS5 (the system library) through GRDB, MIT. Pinned on purpose.
+        .package(url: "https://github.com/groue/GRDB.swift", exact: "7.12.0"),
     ],
     targets: [
         .target(name: "FardeskModels"),
@@ -24,6 +27,10 @@ let package = Package(
             resources: [.copy("Resources/Demo")]
         ),
         .target(name: "FardeskStore", dependencies: ["FardeskModels", "FardeskClient", "FardeskDemo"]),
+        .target(
+            name: "FardeskSearch",
+            dependencies: ["FardeskStore", "FardeskModels", .product(name: "GRDB", package: "GRDB.swift")]
+        ),
         .target(
             name: "FardeskCLICore",
             dependencies: [
@@ -48,6 +55,13 @@ let package = Package(
             name: "FardeskStoreTests",
             dependencies: [
                 "FardeskStore", "FardeskModels", "FardeskClient", "FardeskDemo", "FardeskFixtures", "FardeskTestDaemon",
+            ]
+        ),
+        .testTarget(
+            name: "FardeskSearchTests",
+            dependencies: [
+                "FardeskSearch", "FardeskStore", "FardeskModels", "FardeskDemo", "FardeskFixtures",
+                .product(name: "GRDB", package: "GRDB.swift"),
             ]
         ),
         .testTarget(

@@ -1,6 +1,7 @@
 import FardeskClient
 import FardeskModels
 import Foundation
+import Synchronization
 
 public enum TestDaemonError: Error, CustomStringConvertible {
     case notBuilt(String)
@@ -30,6 +31,7 @@ public final class TestDaemon: @unchecked Sendable {
     public let root: URL
     let home: TestClaudeHome
     private var server: RunningProcess?
+    private let logLock = Mutex("")
     /// This daemon's share of the machine-wide cap (see DaemonSlot), held while the server runs.
     private var slot: DaemonSlot?
 
@@ -47,7 +49,17 @@ public final class TestDaemon: @unchecked Sendable {
     /// The daemon runs inside the test sandbox (FARDESK_TEST_SANDBOX, as in the daemon's own tests): it never looks at
     /// or types into a real tmux server, session inbox or terminal. Without it, a kill with --close-tab walked the
     /// seeded process's ancestors up to the tmux pane the test runner itself ran in, and closed it.
-    public var daemonEnvironment: [String: String] { ["FARDESK_TEST_SANDBOX": root.path] }
+    /// The sandbox, and a Codex home and a pi home inside it that do not exist: a test daemon never lists the real Codex or pi chats of
+    /// the computer the tests run on (the default would be ~/.codex).
+    /// FARDESK_LABEL is emptied: a test run from a session that the real daemon started inherits its service label, and a
+    /// test daemon with that label would run the real installer for a package posted to it (it now answers "cannot update itself").
+    public var daemonEnvironment: [String: String] {
+        let noPiHome = root.appending(path: "no-pi-home").path
+        return [
+            "FARDESK_TEST_SANDBOX": root.path, "CODEX_HOME": root.appending(path: "no-codex-home").path, "PI_CODING_AGENT_DIR": noPiHome,
+            "PI_CODING_AGENT_SESSION_DIR": noPiHome, "FARDESK_LABEL": "",
+        ]
+    }
     public var hookSocket: URL { stateDirectory.appending(path: "hook.sock") }
 
     init(port: Int, root: URL, home: TestClaudeHome, configURL: URL, stateDirectory: URL) {
@@ -110,9 +122,25 @@ public final class TestDaemon: @unchecked Sendable {
     public func stopServer() async {
         guard let server else { releaseSlot(); return }
         server.terminate()
-        _ = await server.result()
+        let result = await server.result()
+        logLock.withLock { $0 += result.output + result.error }
         self.server = nil
         releaseSlot()
+    }
+
+    /// Everything the daemon process printed to stdout and stderr in the runs that have ended (after `stopServer`).
+    public var log: String { logLock.withLock { $0 } }
+
+    /// Every file under this daemon's folder (state, audit, config, Claude home) as text, for tests that prove a value is written nowhere.
+    public func allFileText() -> String {
+        let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey])
+        var text = ""
+        while let url = files?.nextObject() as? URL {
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+                  let data = try? Data(contentsOf: url) else { continue }
+            text += String(decoding: data, as: UTF8.self)
+        }
+        return text
     }
 
     private func releaseSlot() {

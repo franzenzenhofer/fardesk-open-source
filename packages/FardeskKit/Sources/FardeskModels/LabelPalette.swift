@@ -2,17 +2,26 @@ import Foundation
 
 /// The 64 preset colours, in picker (hue) order. The daemon contract defines them once
 /// (`daemon/fardeskd/src/contract/palette.ts`, generated into `schema/fixtures/LabelPalette/presets.json`);
-/// `LabelPaletteTests` compares this table with that file. Never red, orange, green or grey: those mean state.
+/// `LabelPaletteTests` compares this table with that file. Never red, orange, green or grey: those mean state. (The
+/// colours a user picks are not limited to them: see `quick`.)
 public enum LabelPalette {
     public static let presets: [LabelPreset] = table.map { name, hex in
         guard let color = LabelColor(hex: hex) else { preconditionFailure("palette entry \(name) is not #RRGGBB: \(hex)") }
         return LabelPreset(name: name, color: color)
     }
 
-    /// The presets the long-press menu shows: one clearly different colour per family, so a swipe picks fast.
-    public static let quickNames = ["Azure", "Jade", "Indigo", "Violet", "Magenta", "Cerise", "Teal", "Lavender"]
+    /// The colours the menus offer (owner, 2026-11-24: "really go all in, the standard colours"): Apple's eight vivid
+    /// system colours, high contrast; any other colour comes from the system colour picker. The 64 presets above stay
+    /// for the daemon's automatic colours.
+    public static let quick: [LabelPreset] = standardTable.map { name, hex in
+        guard let color = LabelColor(hex: hex) else { preconditionFailure("standard colour \(name) is not #RRGGBB: \(hex)") }
+        return LabelPreset(name: name, color: color)
+    }
 
-    public static var quick: [LabelPreset] { quickNames.compactMap { name in presets.first { $0.name == name } } }
+    private static let standardTable: [(String, String)] = [
+        ("Red", "#FF3B30"), ("Orange", "#FF9500"), ("Yellow", "#FFCC00"), ("Green", "#34C759"),
+        ("Teal", "#30B0C7"), ("Blue", "#007AFF"), ("Purple", "#AF52DE"), ("Pink", "#FF2D55"),
+    ]
 
     private static let table: [(String, String)] = [
         ("Burgundy", "#8E0443"),

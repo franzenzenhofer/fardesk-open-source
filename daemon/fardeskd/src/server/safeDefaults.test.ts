@@ -21,7 +21,7 @@ describe("bypass permissions default", () => {
   });
 
   it("reports both switches on the machine so the app can hide what is off", async () => {
-    daemon = await startTestDaemon();
+    daemon = await startTestDaemon({ coordinator: { enabled: false } });
     expect(machineSchema.parse((await daemon.call("GET", "/v1/machine")).json)).toMatchObject({ allowBypass: false, coordinatorEnabled: false });
     await daemon.close();
     daemon = await startTestDaemon({ owned: { allowBypass: true }, coordinator: { enabled: true } });
@@ -29,9 +29,16 @@ describe("bypass permissions default", () => {
   });
 });
 
-describe("coordinator off by default", () => {
-  it("answers 501 naming coordinator.enabled and starts no session", async () => {
+describe("the Coordinator is there by default and stays off where the config turns it off", () => {
+  it("a computer without a hub reports its Coordinator with nothing switched on, and starts no session by itself", async () => {
     daemon = await startTestDaemon();
+    expect(machineSchema.parse((await daemon.call("GET", "/v1/machine")).json)).toMatchObject({ allowBypass: false, coordinatorEnabled: true });
+    expect((await daemon.call("GET", "/v1/coordinator")).json).toEqual({ sessionId: null });
+    expect(daemon.services.sessions()).toEqual([]);
+  });
+
+  it("an explicit coordinator.enabled: false answers 501 naming the key and starts no session", async () => {
+    daemon = await startTestDaemon({ coordinator: { enabled: false } });
     const message = await expectApiError(daemon, "POST", "/v1/coordinator", 501, "unsupported", { prompt: "list my sessions" });
     expect(message).toContain("coordinator.enabled");
     expect((await daemon.call("GET", "/v1/coordinator")).json).toEqual({ sessionId: null });

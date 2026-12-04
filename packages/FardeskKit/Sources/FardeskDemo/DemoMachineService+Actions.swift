@@ -4,12 +4,31 @@ import Foundation
 
 /// What the demo does when the user acts: every change stays in memory and the pretend Claude answers with one canned line.
 extension DemoMachineService {
-    func message(sessionID: String, text: String, attachments: [String]?) async throws -> MessageResult {
+    func message(sessionID: String, text: String, attachments: [String]?, clientMessageId: String?) async throws -> MessageResult {
         let current = try world.record(sessionID, on: machineKey).summary
-        guard current.replyMode == .composer else { throw DemoWorld.conflict("This session has ended. Resume it first.") }
+        guard current.replyMode == .composer else { throw DemoWorld.conflict("This chat has ended. Resume it first.") }
+        try world.refuseFirstSend(clientMessageId)
         let user = try world.row("user", id: world.newID("demo-user"), ["text": text])
-        try world.working(sessionID, on: machineKey, adding: [user])
-        return MessageResult(queued: nil)
+        var reply = DemoReply(for: text)
+        var rows = [user]
+        if reply == .runningStep {
+            rows.append(try world.row("tool", id: world.newID("demo-step"), [
+                "tool": "Bash", "title": DemoReply.runningStepTitle, "status": "running", "hasDetail": false, "durationMs": NSNull(),
+            ]))
+        } else if try stepRuns(sessionID) {
+            // A message written while the long step runs waits below it; the turn goes on.
+            reply = .runningStep
+        }
+        try world.working(sessionID, on: machineKey, adding: rows, reply: reply)
+        // A busy session reads the message after its current turn: the daemon says so with `queued: true`.
+        return MessageResult(queued: current.status == .working ? true : nil)
+    }
+
+    /// The chat's newest tool row still runs (the long step of `DemoReply.runningStep`).
+    private func stepRuns(_ sessionID: String) throws -> Bool {
+        let tool = try world.record(sessionID, on: machineKey).activities.last { if case .tool = $0 { true } else { false } }
+        guard case .tool(let row)? = tool else { return false }
+        return row.status == .running
     }
 
     func stop(sessionID: String) async throws {
@@ -29,6 +48,11 @@ extension DemoMachineService {
     func takeover(sessionID: String) async throws -> ActionResult {
         try world.change(sessionID, on: machineKey, patch: ["owned": true, "replyMode": "composer"])
         return try result(sessionID)
+    }
+
+    /// The demo has no computer to open a window on: the chat simply carries on as it is.
+    func openInTerminal(sessionID: String) async throws -> ActionResult {
+        try result(sessionID)
     }
 
     func fork(sessionID: String) async throws -> ActionResult {
@@ -51,6 +75,13 @@ extension DemoMachineService {
         try world.change(sessionID, on: machineKey, patch: ["muted": muted])
     }
 
+    /// The demo shows the new model at once; a real machine shows it after the next answer.
+    func setModel(sessionID: String, model: String?) async throws -> ActionResult {
+        let named = model == ModelChoice.defaultName ? nil : model
+        try world.change(sessionID, on: machineKey, patch: ["model": DemoJSON.orNull(named)])
+        return try result(sessionID)
+    }
+
     func label(sessionID: String, _ request: LabelRequest) async throws {
         var label = try DemoJSON.dictionary(world.record(sessionID, on: machineKey).summary.label)
         if let name = request.name { label["name"] = DemoJSON.orNull(name) }
@@ -59,9 +90,19 @@ extension DemoMachineService {
         try world.change(sessionID, on: machineKey, patch: ["label": label])
     }
 
+    /// The demo names a chat after its folder and title, the same form a real machine uses.
+    func generateName(sessionID: String) async throws -> NameResult {
+        world.trouble.onCall?("name")
+        let summary = try world.record(sessionID, on: machineKey).summary
+        let folder = summary.cwd.split(separator: "/").last.map(String.init) ?? summary.cwd
+        let name = "\(folder): \(summary.title)"
+        try await label(sessionID: sessionID, .rename(name))
+        return NameResult(ok: true, name: name)
+    }
+
     // The demo is read-only (every session action is greyed out there): nothing is ever hidden.
-    func hide(sessionID: String) async throws { throw DemoWorld.conflict("The demo does not change its list.") }
-    func unhide(sessionID: String) async throws { throw DemoWorld.conflict("The demo does not change its list.") }
+    func hide(sessionID: String) async throws { throw DemoWorld.conflict("The demo list cannot change.") }
+    func unhide(sessionID: String) async throws { throw DemoWorld.conflict("The demo list cannot change.") }
     func hiddenSessions() async throws -> [HiddenSession] { [] }
 
     func decide(sessionID: String, requestID: String, decision: PermissionDecision, message: String?) async throws {
@@ -71,10 +112,22 @@ extension DemoMachineService {
         try world.working(sessionID, on: machineKey, replacing: DemoJSON.decode(Activity.self, from: fields))
     }
 
-    func answer(sessionID: String, requestID: String, option: String) async throws {
+    func answer(sessionID: String, requestID: String, request: AnswerRequest) async throws {
+        try closeQuestion(sessionID, requestID: requestID, answer: (request.answers ?? [request.option]).joined(separator: " | "))
+    }
+
+    func chatAboutQuestion(sessionID: String, requestID: String, message: String?) async throws {
+        try closeQuestion(sessionID, requestID: requestID, answer: Self.chatAnswer)
+    }
+
+    /// What the real daemon writes into a question that was handed to the chat.
+    static let chatAnswer = "Chat about this"
+
+    private func closeQuestion(_ sessionID: String, requestID: String, answer: String) throws {
         let pending = try pendingRow(sessionID, requestID: requestID, kind: "question")
         var fields = try DemoJSON.dictionary(pending)
         fields["state"] = "answered"
+        fields["answer"] = answer
         try world.working(sessionID, on: machineKey, replacing: DemoJSON.decode(Activity.self, from: fields))
     }
 
@@ -83,20 +136,31 @@ extension DemoMachineService {
     }
 
     func newSession(_ request: NewSessionRequest) async throws -> ActionResult {
-        let id = world.newID("demo-session")
+        world.trouble.onCall?("new")
+        try await world.failFirstStart()
+        try await world.slowOrOfflineStart()
+        let id = request.sessionId ?? world.newID("demo-session")
         let now = DemoJSON.iso(world.clock())
-        let title = String(request.prompt.prefix(60))
+        let prompt = request.prompt.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        let title = prompt.map { String($0.prefix(60)) } ?? URL(fileURLWithPath: request.cwd).lastPathComponent
+        let agent = request.agent ?? AgentKind.defaultID
+        // A chat of another agent says what it can do, as the real daemon does for every chat: without the list such a
+        // chat counts as read only.
+        let capabilities: Any = agent == AgentKind.defaultID ? NSNull() : ["list", "read", "live", "name", "message", "end"]
         let summary: SessionSummary = try DemoJSON.decode(from: [
+            "capabilities": capabilities,
             "id": id, "title": title, "cwd": request.cwd, "status": "idle", "waitingFor": NSNull(), "owned": true, "replyMode": "composer",
             "canStop": false, "summary": "", "model": DemoJSON.orNull(request.model), "pid": NSNull(), "muted": false,
             "permissionMode": (request.permissionMode?.rawValue ?? "default") as Any, "contextTokens": NSNull(), "cacheExpiresAt": NSNull(), "lastTurnAt": NSNull(),
             "startedAt": now, "updatedAt": now, "label": ["name": NSNull(), "color": NSNull(), "pinned": false],
-            "agent": "claude", "background": 0, "home": DemoJSON.orNull(request.home ?? "Personal"),
+            "agent": agent, "background": 0, "home": DemoJSON.orNull(request.home ?? "Personal"),
             "autoColor": nextAutoColour().hex,
         ])
         world.insert(DemoFixture.SessionRecord(machine: machineKey, summary: summary, activities: [], details: [:]))
-        let prompt = try world.row("user", id: world.newID("demo-user"), ["text": request.prompt])
-        try world.working(id, on: machineKey, adding: [prompt])
+        // An empty start (feature "start-empty") waits for its first message, like the real daemon.
+        guard let prompt else { return try result(id) }
+        let row = try world.row("user", id: world.newID("demo-user"), ["text": prompt])
+        try world.working(id, on: machineKey, adding: [row])
         return try result(id)
     }
 

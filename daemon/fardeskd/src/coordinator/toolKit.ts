@@ -20,5 +20,5 @@ export async function answer(work: () => Promise<string>): Promise<ToolResult> {
   }
 }
 
-export const machine = z.string().min(1).describe("Machine name as listed by list_sessions");
+export const machine = z.string().min(1).describe("Machine as listed by list_sessions: its configured name or its display name");
 export const sessionId = z.string().min(1).describe("Session id as listed by list_sessions");

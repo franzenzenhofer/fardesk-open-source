@@ -1,0 +1,7 @@
+{"from":"client","msg":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"fardesk","title":null,"version":"0.0.1"},"capabilities":{"experimentalApi":false,"requestAttestation":false}}}}
+{"from":"server","msg":{"id":1,"result":{"userAgent":"fardesk/0.170.0 (Mac OS 27.0.1; arm64) tmux-256color (fardesk; 0.0.1)","codexHome":"/Users/dev/.codex","platformFamily":"unix","platformOs":"macos"}}}
+{"from":"client","msg":{"method":"initialized"}}
+{"from":"client","msg":{"id":2,"method":"no/such/method","params":{}}}
+{"from":"server","msg":{"error":{"code":-32600,"message":"Invalid request: unknown variant `no/such/method`, expected one of `initialize`, `server/diagnostics`, `userVerification..."},"id":2}}
+{"from":"client","msg":{"id":3,"method":"turn/start","params":{"threadId":"00000020-0000-7000-8000-000000000020","input":[{"type":"text","text":"x","text_elements":[]}]}}}
+{"from":"server","msg":{"error":{"code":-32600,"message":"thread not found: 00000020-0000-7000-8000-000000000020"},"id":3}}

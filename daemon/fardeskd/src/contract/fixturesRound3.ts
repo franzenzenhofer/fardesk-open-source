@@ -20,7 +20,7 @@ const offlinePeer = {
   hub: false,
   lastSeen: "2026-11-16T07:18:00.000Z",
   latencyMs: null,
-  problem: "This computer did not answer in time (it may be asleep, or Tailscale is off there).",
+  problem: "This computer did not answer in time. It may be asleep or without Tailscale.",
   detail: "no answer within 5 s",
   sessions: 3,
   waiting: 0,
@@ -45,7 +45,13 @@ export const hubMachineFixtures: FixtureCases<"HubMachine"> = {
   online: onlinePeer,
   offline: offlinePeer,
   hub: hubSelf,
-  neverSeen: { ...offlinePeer, lastSeen: null, problem: "This computer is not linked to the hub yet.", detail: "not linked: no token for it in coordinator.peerTokens", sessions: 0 },
+  renamed: { ...onlinePeer, displayName: "Office Mac" },
+  neverSeen: { ...offlinePeer, lastSeen: null, problem: "This computer is not linked to the hub yet.", detail: "not linked: no token for it in coordinator.peerTokens", sessions: 0, reason: "refused" },
+  slow: { ...onlinePeer, latencyMs: null, problem: "This computer is slow to answer, still trying.", detail: "no answer within 5 s", reason: "slow" },
+  notReachable: { ...offlinePeer, reason: "not-reachable" },
+  notOnTailscale: { ...offlinePeer, problem: "This computer is not on Tailscale or is asleep.", detail: "tailscale status: peer Online=false", reason: "not-on-tailscale" },
+  daemonNotRunning: { ...offlinePeer, problem: "Fardesk is not running on this computer.", detail: "connection refused (ECONNREFUSED)", reason: "daemon-not-running" },
+  unknownReason: { ...offlinePeer, lastSeen: null, problem: "not checked yet", detail: null, sessions: 0, reason: "unknown" },
 };
 
 export const hubStateFixtures: FixtureCases<"HubState"> = {
@@ -55,7 +61,31 @@ export const hubStateFixtures: FixtureCases<"HubState"> = {
     checkedAt: "2026-11-16T09:30:05.000Z",
     machines: [hubSelf, { ...offlinePeer, lastSeen: null, problem: "This computer is not linked to the hub yet.", detail: "not linked: no token for it in coordinator.peerTokens", sessions: 0 }],
   },
+  everyReason: {
+    hub: "Linux",
+    checkedAt: "2026-11-16T09:30:05.000Z",
+    machines: [
+      hubSelf,
+      { ...onlinePeer, latencyMs: null, problem: "This computer is slow to answer, still trying.", detail: "no answer within 5 s", reason: "slow" },
+      { ...offlinePeer, reason: "not-reachable" },
+      { ...offlinePeer, problem: "This computer is not on Tailscale or is asleep.", detail: "tailscale status: peer Online=false", reason: "not-on-tailscale" },
+      { ...offlinePeer, problem: "Fardesk is not running on this computer.", detail: "connection refused (ECONNREFUSED)", reason: "daemon-not-running" },
+      { ...offlinePeer, problem: "This computer no longer accepts the hub. Link it again.", detail: "refused the hub's token (HTTP 401)", reason: "refused" },
+      { ...offlinePeer, problem: "not checked yet", detail: null, reason: "unknown" },
+    ],
+  },
   aloneHub: { hub: "Linux", checkedAt: "2026-11-16T09:30:05.000Z", machines: [hubSelf] },
+};
+
+export const hubMessageListFixtures: FixtureCases<"HubMessageList"> = {
+  empty: { messages: [] },
+  everyState: {
+    messages: [
+      { clientMessageId: "6F1C2A4E-8B3D-4C5E-9A7F-1D2E3F4A5B6C", machine: "Studio", sessionId: "sess_7f3a91", state: "delivered", at: "2026-11-16T09:31:00.000Z" },
+      { clientMessageId: "0B9D8C7E-6F5A-4B3C-2D1E-0F9A8B7C6D5E", machine: "Studio", sessionId: "sess_7f3a92", state: "failed", reason: "no session sess_7f3a92", at: "2026-11-16T09:31:05.000Z" },
+      { clientMessageId: "1A2B3C4D-5E6F-4A8B-9C0D-1E2F3A4B5C6D", machine: "Laptop", sessionId: "sess_7f3a93", state: "held", at: "2026-11-16T09:32:00.000Z" },
+    ],
+  },
 };
 
 export const notificationPauseRequestFixtures: FixtureCases<"NotificationPauseRequest"> = {

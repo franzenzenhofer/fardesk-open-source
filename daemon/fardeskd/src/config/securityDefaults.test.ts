@@ -4,11 +4,13 @@ import { configSchema } from "./config.js";
 const base = { name: "m", token: "k".repeat(48) };
 
 describe("safe defaults", () => {
-  it("starts with prompts on, bypass off, coordinator off and limited, generic push, tailnet-only bind", () => {
+  it("starts with prompts on, bypass off, coordinator present but limited, generic push, tailnet-only bind", () => {
     const config = configSchema.parse(base);
     expect(config.owned).toMatchObject({ permissionMode: "default", allowBypass: false });
-    expect(config.coordinator).toMatchObject({ enabled: false, permissionMode: "default", fullTools: false, mayApprove: false });
-    expect(config.push).toEqual({ content: "generic" });
+    // No `enabled` of its own: where it runs is the placement rule's (coordinator/placement.ts), never wider tools.
+    expect(config.coordinator.enabled).toBeUndefined();
+    expect(config.coordinator).toMatchObject({ permissionMode: "default", fullTools: false, mayApprove: false });
+    expect(config.push.content).toBe("generic");
   });
 
   it("keeps a partly written section working: every key has its own default", () => {

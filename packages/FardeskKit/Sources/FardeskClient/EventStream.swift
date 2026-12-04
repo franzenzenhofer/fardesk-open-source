@@ -1,24 +1,41 @@
 import FardeskModels
 import Foundation
 import Synchronization
+import os
+
+/// Told when one frame of the stream could not be decoded and was skipped; the argument says why.
+public typealias SkippedFrameReport = @Sendable (String) -> Void
 
 /// One WebSocket connection to `/v1/stream`, exposed as an async sequence of contract events.
 /// It ends with an error when the connection fails; reconnecting is `ReconnectingStream`'s job.
+/// A frame that cannot be decoded is skipped and reported, and the connection stays (one bad event is not a drop).
 public struct EventStream: Sendable {
     public static let defaultIdleTimeout: TimeInterval = 90
+    private static let log = Logger(subsystem: "fardesk.client", category: "stream")
+    /// The default report: a line in the unified log.
+    public static let logSkippedFrame: SkippedFrameReport = { reason in
+        EventStream.log.error("skipped an undecodable stream frame: \(reason, privacy: .public)")
+    }
 
     private let api: FardeskAPI
     private let session: URLSession
     private let idleTimeout: TimeInterval
+    private let onSkippedFrame: SkippedFrameReport
 
-    public init(api: FardeskAPI, idleTimeout: TimeInterval = defaultIdleTimeout) {
+    public init(api: FardeskAPI, idleTimeout: TimeInterval = defaultIdleTimeout, onSkippedFrame: @escaping SkippedFrameReport = EventStream.logSkippedFrame) {
         self.api = api
         session = FardeskSessions.stream
         self.idleTimeout = idleTimeout
+        self.onSkippedFrame = onSkippedFrame
     }
 
     public func events() -> AsyncThrowingStream<StreamEvent, Error> {
         AsyncThrowingStream { continuation in
+            // The same gate as every HTTP call (`FardeskAPI.urlRequest`): only a tailnet address is ever asked.
+            guard MachineAddress.isAllowed(api.baseURL) else {
+                continuation.finish(throwing: FardeskAPIError.insecureAddress(api.baseURL))
+                return
+            }
             let task = session.webSocketTask(with: makeRequest())
             let heard = Heartbeat()
             task.resume()
@@ -26,8 +43,9 @@ public struct EventStream: Sendable {
             let reader = Task {
                 do {
                     while true {
-                        let event = try decode(try await task.receive())
+                        let message = try await task.receive()
                         heard.touch()
+                        guard let event = decodeOrSkip(message) else { continue }
                         continuation.yield(event)
                     }
                 } catch {
@@ -49,6 +67,16 @@ public struct EventStream: Sendable {
         var request = URLRequest(url: components?.url ?? api.baseURL, timeoutInterval: max(api.timeout, FardeskSessions.streamTimeout))
         if let token = api.token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         return request
+    }
+
+    /// The event of a frame, or nil after reporting a frame that cannot be decoded.
+    func decodeOrSkip(_ message: URLSessionWebSocketTask.Message) -> StreamEvent? {
+        do {
+            return try decode(message)
+        } catch {
+            onSkippedFrame(String(describing: error))
+            return nil
+        }
     }
 
     private func decode(_ message: URLSessionWebSocketTask.Message) throws -> StreamEvent {

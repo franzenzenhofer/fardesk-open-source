@@ -61,7 +61,7 @@ struct HubResponsivenessTests {
             let said = try await waitUntil { await MainActor.run { model.hubStatus?.isUnreachable == true } }
             #expect(said)
             let text = try #require(model.hubBannerText)
-            #expect(text.hasPrefix("Can't reach the hub (Linux, 127.0.0.1): ") && text.hasSuffix("Retrying..."), "\(text)")
+            #expect(text.hasPrefix("Could not reach the hub (Linux, 127.0.0.1): ") && text.hasSuffix("Retrying..."), "\(text)")
             #expect(model.configuration.telemetry.pending.contains { $0.area == "hub" && $0.message.hasPrefix("the hub does not answer: ") })
             model.stop()
         }
@@ -92,17 +92,18 @@ struct HubResponsivenessTests {
         }
     }
 
-    @Test func aMessageToAnOfflineMachineStaysQueuedAndNamesTheWait() async throws {
+    /// Since #261 the hub keeps a message for an offline machine: it says where it is and is never refused.
+    @Test func aMessageToAnOfflineMachineIsKeptOnTheHubAndSaysSo() async throws {
         try await HubRig.with { rig in
             try await StoreSandbox.with { sandbox in
                 let model = try await hubModel(rig, sandbox)
                 let dead = SessionRef(machineID: HubIdentity.machineID(name: HubRig.deadName), sessionID: "x")
                 _ = await model.submit(OutgoingMessage(text: "later"), to: dead)
                 #expect(model.outbox.pending(for: dead).first?.statusLabel == "Queued")
-                let waiting = try await waitUntil {
-                    await MainActor.run { model.outbox.pending(for: dead).first?.statusLabel == "Queued - waiting for \(HubRig.deadName)" }
+                let kept = try await waitUntil {
+                    await MainActor.run { model.outbox.pending(for: dead).first?.statusLabel == "Kept on \(HubRig.hubName)" }
                 }
-                #expect(waiting)
+                #expect(kept)
                 #expect(model.lastError == nil)
                 model.stop()
             }
@@ -128,21 +129,23 @@ struct HubResponsivenessTests {
         }
     }
 
-    @Test func startingASessionOpensAtOnceWithStepsAndAFailureHasItsReason() async throws {
+    @Test func aNewChatOpensAtOnceAndAFailedStartSaysWhyWithAWayOn() async throws {
         try await HubRig.with { rig in
             try await StoreSandbox.with { sandbox in
                 let model = try await hubModel(rig, sandbox)
-                let request = NewSessionRequest(cwd: "/no/such/dir", prompt: "x", worktree: false, model: nil)
-                let placeholder = model.startNewSession(request, on: peerID)
-                #expect(placeholder.isStarting)
-                let first = try #require(model.stepLogs[placeholder]?.steps.first, "the step exists before the call returns")
-                #expect(first.text == "Starting Claude on \(HubRig.peerName)..." && first.state == .running)
-                let ended = try await waitUntil { await MainActor.run { model.stepLogs[placeholder]?.isRunning == false } }
+                let request = NewSessionRequest(cwd: "/no/such/dir", prompt: nil, worktree: false, model: nil)
+                let ref = model.createChat(request, on: peerID)
+                #expect(model.sessionOrBrowsed(ref) != nil, "the chat screen has its chat before the call returns")
+                if model.newChats[ref] == .waitingForFirstMessage {
+                    #expect(await model.submit(OutgoingMessage(text: "x"), to: ref) == .sent)
+                }
+                let ended = try await waitUntil { await MainActor.run { model.newChatFailure(ref) != nil } }
                 #expect(ended)
-                #expect(model.stepLogs[placeholder]?.hasFailure == true)
-                #expect(model.stepLogs[placeholder]?.steps.first?.displayText.hasPrefix("Starting Claude on") == true)
-                #expect(model.startedSessions[placeholder] == nil)
-                #expect(model.failureSignal > 0, "a failed start is felt; the step log says why")
+                let failure = try #require(model.newChatFailure(ref))
+                #expect(!failure.reason.isEmpty && failure.headline.contains(HubRig.peerName))
+                #expect(!NewChatFailure.isDeadEnd(failure.actions) && failure.actions.last == .close)
+                #expect(model.startedSessions[ref] == nil)
+                #expect(model.failureSignal > 0, "a failed start is felt; the card says why")
                 model.stop()
             }
         }
@@ -177,24 +180,47 @@ struct HubResponsivenessTests {
         }
     }
 
-    @Test func theCoordinatorOpensOnTheHubAndItsFirstMessageIsQueuedAtOnce() async throws {
+    /// Queues `message` as the first coordinator message on the hub, waits until the start ended with a visible state,
+    /// and hands the model, the hub machine and the pending ref to `check`.
+    private func askCoordinatorOnHub(
+        _ message: OutgoingMessage,
+        check: @MainActor (AppModel, MachineState, SessionRef) async throws -> Void
+    ) async throws {
         try await HubRig.with { rig in
             try await StoreSandbox.with { sandbox in
                 let model = try await hubModel(rig, sandbox)
                 let machine = try #require(CoordinatorPresentation.defaultMachine(in: model.state.machines))
-                #expect(machine.endpoint.name == HubRig.hubName)
                 let pending = SessionRef.pendingCoordinator(on: machine.id)
-                model.askCoordinatorQueued("What needs me?", on: machine.id)
+                model.askCoordinatorQueued(message, on: machine.id)
                 #expect(model.outbox.pending(for: pending).first?.statusLabel == "Queued")
+                #expect(model.outbox.pending(for: pending).first?.message.attachments.count == message.attachments.count)
                 let answered = try await waitUntil { await MainActor.run { model.stepLogs[pending]?.isRunning == false } }
                 #expect(answered, "the coordinator call ended with a visible state")
-                let steps = try #require(model.stepLogs[pending]?.steps)
-                #expect(steps.count == 1 && (steps[0].text.hasPrefix("Session started") || steps[0].state != .done))
-                if let real = model.startedSessions[pending] {
-                    #expect(model.outbox.pending(for: real).first?.kind == .reply, "the first message moved to the session it started")
-                    #expect(model.stepLogs[real]?.steps.last?.text == "Waiting for the first answer...")
-                }
+                try await check(model, machine, pending)
                 model.stop()
+            }
+        }
+    }
+
+    @Test func theCoordinatorOpensOnTheHubAndItsFirstMessageIsQueuedAtOnce() async throws {
+        try await askCoordinatorOnHub(OutgoingMessage(text: "What needs me?")) { model, machine, pending in
+            #expect(machine.endpoint.name == HubRig.hubName)
+            let steps = try #require(model.stepLogs[pending]?.steps)
+            #expect(steps.count == 1 && (steps[0].text.hasPrefix("Chat started") || steps[0].state != .done))
+            if let real = model.startedSessions[pending] {
+                #expect(model.outbox.pending(for: real).first?.kind == .reply, "the first message moved to the session it started")
+                #expect(model.stepLogs[real]?.steps.last?.text == "Waiting for the first answer...")
+            }
+        }
+    }
+
+    /// The first coordinator message keeps its picture (owner, 2026-11-24: the coordinator must handle a pasted image
+    /// like every chat): the start carries the words, the picture follows to the started session through the reply path.
+    @Test func theCoordinatorsFirstMessageKeepsItsPicture() async throws {
+        let picture = OutgoingAttachment(source: .data(Data([0x89, 0x50, 0x4E, 0x47])), mediaType: "image/png", filename: "picture-1.png")
+        try await askCoordinatorOnHub(OutgoingMessage(text: "What is this?", attachments: [picture])) { model, _, pending in
+            if let real = model.startedSessions[pending] {
+                #expect(model.outbox.pending(for: real).allSatisfy { if case .failed = $0.state { false } else { true } }, "the picture reached the started session: \(model.outbox.pending(for: real).map(\.statusLabel))")
             }
         }
     }

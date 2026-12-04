@@ -16,6 +16,7 @@ final class LiveActivityController: LiveActivityApplying {
     @ObservationIgnored var onPinnedChange: (@Sendable (SessionRef?) -> Void)?
     @ObservationIgnored private var activity: Activity<FardeskActivityAttributes>?
     @ObservationIgnored private var lastSent: LiveActivityContent?
+    @ObservationIgnored private var staleDate: Date?
     @ObservationIgnored private var queue: Task<Void, Never>?
     @ObservationIgnored private let log = Logger(subsystem: AppIdentity.bundleID, category: "liveactivity")
 
@@ -33,7 +34,7 @@ final class LiveActivityController: LiveActivityApplying {
 
     func pin(_ ref: SessionRef, state: AppState, feed: SessionFeed) {
         guard let content = LiveActivityContent.make(state: state, ref: ref, feed: feed) else {
-            fail("Only a working or waiting session can be pinned.")
+            fail("Only working or waiting chats can be pinned.")
             return
         }
         failure = nil
@@ -70,7 +71,7 @@ final class LiveActivityController: LiveActivityApplying {
         let attributes = FardeskActivityAttributes(machineID: ref.machineID, sessionID: ref.sessionID)
         do {
             activity = try Activity.request(
-                attributes: attributes, content: .init(state: content, staleDate: nil), pushType: nil
+                attributes: attributes, content: .init(state: content, staleDate: staleDate), pushType: nil
             )
             lastSent = content
         } catch {
@@ -81,9 +82,21 @@ final class LiveActivityController: LiveActivityApplying {
 
     private func send(_ content: LiveActivityContent) async {
         for running in Activity<FardeskActivityAttributes>.activities {
-            await running.update(.init(state: content, staleDate: nil))
+            await running.update(.init(state: content, staleDate: staleDate))
         }
         lastSent = content
+    }
+
+    /// The app lock goes stale on the activity at the lock time: from then on it draws only the status, because a
+    /// suspended app cannot change its Live Activity at the moment the timer ends (PLAN-APP-LOCK.md).
+    func applyLock(staleAt stale: Date?) {
+        guard stale != staleDate else { return }
+        staleDate = stale
+        enqueue { [self] in
+            for running in Activity<FardeskActivityAttributes>.activities {
+                await running.update(.init(state: lastSent ?? running.content.state, staleDate: stale))
+            }
+        }
     }
 
     private func endCurrent() async {

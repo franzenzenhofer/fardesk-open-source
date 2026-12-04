@@ -77,4 +77,63 @@ describe("PeerCache.page", () => {
     cache.seed("s", { items: rows, nextBefore: null });
     expect(cache.page("s", 10)?.items).toHaveLength(4);
   });
+
+  it("keeps a row of a kind a newer peer invented, with all its fields", () => {
+    const cache = createPeerCache();
+    const future = { id: "row_f", kind: "hologram", text: "x", extra: { nested: [1] } };
+    cache.seed("s", { items: [], nextBefore: null });
+    cache.apply({ type: "activity", sessionId: "s", activity: future });
+    expect(cache.page("s", 10)?.items).toEqual([future]);
+  });
+});
+
+describe("PeerCache.loadFeed", () => {
+  const row = (id: string, text: string): { id: string; kind: string; text: string } => ({ id, kind: "system", text });
+  const ids = (cache: ReturnType<typeof createPeerCache>): string[] | undefined => cache.page("s", 10)?.items.map((item) => item.id);
+
+  it("merges what arrived while the first page was on its way, by row id, after the snapshot", async () => {
+    const cache = createPeerCache();
+    cache.apply({ type: "hello", machine, sessions: [working] });
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const loading = cache.loadFeed("s", async () => {
+      await gate;
+      return { items: [row("a", "old a"), row("b", "old b")], nextBefore: null };
+    });
+    cache.apply({ type: "activity", sessionId: "s", activity: row("c", "newest") });
+    cache.apply({ type: "activity", sessionId: "s", activity: row("b", "newer b") });
+    release();
+    expect(await loading).toBe(true);
+    expect(ids(cache)).toEqual(["a", "b", "c"]);
+    expect(cache.page("s", 10)?.items[1]).toMatchObject({ text: "newer b" });
+  });
+
+  it("lets two first requests share one fetch, so the older snapshot cannot replace the newer", async () => {
+    const cache = createPeerCache();
+    let fetches = 0;
+    const first = cache.loadFeed("s", async () => {
+      fetches += 1;
+      await Promise.resolve();
+      return { items: [row("a", "a")], nextBefore: null };
+    });
+    const second = cache.loadFeed("s", async () => {
+      fetches += 1;
+      return Promise.resolve({ items: [], nextBefore: null });
+    });
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    expect(fetches).toBe(1);
+    expect(ids(cache)).toEqual(["a"]);
+  });
+
+  it("installs nothing when a hello came in meanwhile, or when there was nothing to cache", async () => {
+    const cache = createPeerCache();
+    const stale = cache.loadFeed("s", async () => {
+      await Promise.resolve();
+      return { items: [row("a", "a")], nextBefore: null };
+    });
+    cache.apply({ type: "hello", machine, sessions: [working] });
+    expect(await stale).toBe(false);
+    expect(cache.page("s", 10)).toBeNull();
+    expect(await cache.loadFeed("s", async () => Promise.resolve(null))).toBe(false);
+  });
 });

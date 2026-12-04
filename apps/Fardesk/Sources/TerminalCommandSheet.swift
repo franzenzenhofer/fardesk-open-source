@@ -2,10 +2,9 @@ import FardeskModels
 import FardeskStore
 import SwiftUI
 
-/// SPEC 4.2 "Open in terminal": the `claude --resume` command for a session, with a Copy button.
+/// SPEC 4.2 "Terminal command" (was "Open in terminal"): the `claude --resume` command for a session, with a Copy button.
 struct TerminalCommandSheet: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
     let ref: SessionRef
     @State private var copied = false
 
@@ -17,30 +16,28 @@ struct TerminalCommandSheet: View {
         NavigationStack {
             Form {
                 if let session {
-                    let presentation = SessionPresentation(session: session, now: Date())
-                    Section {
-                        Text(presentation.terminalCommand)
-                            .font(.body.monospaced())
-                            .textSelection(.enabled)
-                        Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
-                            Clipboard.copy(presentation.terminalCommand)
-                            copied = true
+                    let presentation = SessionPresentation(session: session, now: Date(), agents: model.agents(on: ref.machineID))
+                    if let command = presentation.terminalCommand {
+                        Section {
+                            Text(command)
+                                .font(.body.monospaced())
+                                .textSelection(.enabled)
+                            Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                                Clipboard.copy(command)
+                                copied = true
+                            }
+                        } footer: {
+                            Text("Run it in \(presentation.folderLabel) on \(machineName).")
                         }
-                    } footer: {
-                        Text("Run it in \(presentation.folderLabel) on \(machineName).")
+                    } else {
+                        ContentUnavailableView("No terminal command", systemImage: "terminal", description: Text("This agent has no command that continues a chat in a terminal."))
                     }
                 } else {
-                    ContentUnavailableView("Session not found", systemImage: "terminal")
+                    ContentUnavailableView("Chat not found", systemImage: "terminal")
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("Open in terminal")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
+            .doneSheetBar("Terminal command")
         }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 240)
@@ -49,6 +46,6 @@ struct TerminalCommandSheet: View {
     }
 
     private var machineName: String {
-        (try? model.state.machine(id: ref.machineID).endpoint.name) ?? "the machine"
+        (try? model.state.machine(id: ref.machineID).shownName) ?? "the machine"
     }
 }

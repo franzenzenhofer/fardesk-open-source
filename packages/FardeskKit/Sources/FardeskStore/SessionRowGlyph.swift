@@ -5,7 +5,8 @@ import FardeskModels
 /// "approved", and neither is what the session is doing.
 public struct SessionRowGlyph: Equatable, Sendable {
     public init(session: SessionSummary) {
-        self.init(status: session.status, waitingFor: session.waitingFor, background: session.background)
+        self.init(status: session.status, waitingFor: session.waitingFor, background: session.background, stalled: session.isStalled,
+                  dismissed: session.waitDismissed)
     }
 
     public let symbolName: String
@@ -15,9 +16,19 @@ public struct SessionRowGlyph: Equatable, Sendable {
 
     /// `waitingFor`: a dialog at the computer gets the computer sign, so it reads as "go to the computer".
     /// `background`: a finished turn with background jobs still running is green and outlined, not "your turn".
-    public init(status: SessionStatus, waitingFor: WaitingReason? = nil, background: Int = 0) {
+    /// `stalled`: a working chat that stopped moving looks like a waiting one (orange, still), as in the list badge.
+    /// `dismissed`: a wait at the computer the owner dismissed (#260) keeps the computer sign, in grey.
+    public init(status: SessionStatus, waitingFor: WaitingReason? = nil, background: Int = 0, stalled: Bool = false, dismissed: Bool = false) {
+        if status == .waiting, dismissed {
+            (symbolName, tint, pulses) = (FardeskSymbol.waitingAtComputer, SessionBadge.dismissed.tone, false)
+            return
+        }
         if status == .idle, background > 0 {
             (symbolName, tint, pulses) = (FardeskSymbol.workingInBackground, .ok, false)
+            return
+        }
+        if status == .working, stalled {
+            (symbolName, tint, pulses) = (FardeskSymbol.waiting, SessionBadge(status: status, stalled: true).tone, false)
             return
         }
         tint = StateTone(status: status)

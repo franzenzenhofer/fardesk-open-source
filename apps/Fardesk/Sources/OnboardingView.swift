@@ -37,14 +37,13 @@ struct OnboardingView: View {
     private var phoneContent: some View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
-                Image("AppLogo").resizable().scaledToFit().frame(width: 44, height: 44).accessibilityHidden(true)
+                Image("AppLogo").resizable().scaledToFit().frame(width: 44, height: 44).clipShape(.rect(cornerRadius: 44 * AppIconShape.cornerRatio, style: .continuous)).accessibilityHidden(true)
                 Text("Fardesk").font(.title.bold())
             }
-            if let error = model.loginError {
-                Text(error).font(.body).foregroundStyle(StateColor.broken).multilineTextAlignment(.center)
-            }
+            errorLine(model.loginError)
             ScanPairingPanel()
             demoButton
+            PairingProblemsLink()
         }
     }
     #endif
@@ -53,16 +52,13 @@ struct OnboardingView: View {
     private var macBody: some View {
         VStack(spacing: 24) {
             Spacer()
-            BrandHeader(subtitle: "Your Claude sessions on your own machines, in one list. Pair a machine to start.")
+            BrandHeader(subtitle: "Your Claude chats on your own machines, in one list. Pair a machine to start.")
             VStack(spacing: 12) {
-                if let error = model.loginError {
-                    Text(error).font(.body).foregroundStyle(StateColor.broken).multilineTextAlignment(.center)
-                }
+                errorLine(model.loginError)
                 TailscaleGate {
                     VStack(spacing: 12) {
                         Button { showsPairing = true } label: {
-                            HStack {
-                                if isPairing { ProgressView() }
+                            SpinnerBeside(isBusy: isPairing) {
                                 Text("Pair with a link")
                             }
                             .frame(maxWidth: .infinity)
@@ -77,10 +73,9 @@ struct OnboardingView: View {
                     }
                 }
                 demoButton
-                if let failure = demo.failure {
-                    Text(failure).font(.body).foregroundStyle(StateColor.broken).multilineTextAlignment(.center)
-                }
-                Text("No computer needed: sample sessions on pretend machines, nothing leaves this device.")
+                PairingProblemsLink()
+                errorLine(demo.failure)
+                Text("Try sample chats on pretend machines. Nothing leaves this device.")
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -97,9 +92,17 @@ struct OnboardingView: View {
 
     private var prompt: String {
         if model.isHubMode { return "Run `fardeskd pair` on the hub (\(model.hubDisplayName), \(model.hubAddress)) and paste its link." }
-        return "Run `fardeskd pair` on your computer within 2 minutes and paste its link. Both devices need Tailscale."
+        return "Run `fardeskd pair` on your computer within 2 minutes and paste its link. Both devices need Tailscale. \(TailscaleRequirement.pairAnotherDeviceHint)"
     }
     #endif
+
+    /// A failure in plain words, in the one error colour, no box.
+    @ViewBuilder
+    private func errorLine(_ text: String?) -> some View {
+        if let text {
+            Text(text).font(.body).foregroundStyle(StateColor.broken).multilineTextAlignment(.center)
+        }
+    }
 
     private var demoButton: some View {
         Button { demo.enter() } label: {

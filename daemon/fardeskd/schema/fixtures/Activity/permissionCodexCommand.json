@@ -1,0 +1,12 @@
+{
+  "id": "req-req_c1",
+  "ts": "2026-11-14T09:12:00.000Z",
+  "kind": "permission",
+  "requestId": "req_c1",
+  "tool": "Bash",
+  "title": "Allow command?",
+  "summary": "/bin/zsh -lc 'touch probe-escalated.txt'\n\nMay I run touch outside the read-only sandbox to create the requested empty file?",
+  "cwd": "/Users/dev/work/demo",
+  "destructive": false,
+  "state": "pending"
+}

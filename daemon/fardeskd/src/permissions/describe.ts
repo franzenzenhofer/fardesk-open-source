@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { QuestionPart } from "../contract/schema.js";
 import { FardeskError } from "../core/errors.js";
 
 export const SUMMARY_MAX_LENGTH = 200;
@@ -26,15 +27,21 @@ export const DESTRUCTIVE_PATTERNS = {
 
 const questionSchema = z.looseObject({
   question: z.string().min(1),
-  options: z.array(z.looseObject({ label: z.string().min(1) })),
+  options: z.array(z.looseObject({ label: z.string().min(1), description: z.string().optional(), preview: z.string().optional() })),
+  multiSelect: z.boolean().optional(),
+  header: z.string().optional(),
 });
 
 const askUserQuestionSchema = z.looseObject({
   questions: z.tuple([questionSchema], questionSchema),
 });
 
+export type { QuestionPart };
+
+/** `questions`: the tool input as Claude Code sent it. `parts`: every question in the contract shape; `text` and `options` are the first one. */
 export type ParsedAskUserQuestion = {
   questions: unknown[];
+  parts: QuestionPart[];
   text: string;
   options: string[];
 };
@@ -45,7 +52,21 @@ const HEADING_MARKS = /^#+\s*/;
 
 export type RequestDescription =
   | { kind: "permission"; title: string; summary: string; destructive: boolean; plan?: string }
-  | { kind: "question"; text: string; options: string[] };
+  | { kind: "question"; text: string; options: string[]; questions: QuestionPart[] };
+
+/** A key only when the text says something: an empty description or preview is no description or preview. */
+const filled = <K extends string>(key: K, text: string | undefined): Partial<Record<K, string>> =>
+  (text === undefined || text.trim() === "" ? {} : ({ [key]: text } as Record<K, string>));
+
+function partOf(question: z.infer<typeof questionSchema>): QuestionPart {
+  return {
+    text: question.question,
+    options: question.options.map((option) => option.label),
+    multiSelect: question.multiSelect === true,
+    ...filled("header", question.header),
+    optionDetails: question.options.map((option) => ({ label: option.label, ...filled("description", option.description), ...filled("preview", option.preview) })),
+  };
+}
 
 export function parseAskUserQuestion(toolInput: unknown): ParsedAskUserQuestion {
   const parsed = askUserQuestionSchema.safeParse(toolInput);
@@ -53,8 +74,9 @@ export function parseAskUserQuestion(toolInput: unknown): ParsedAskUserQuestion 
     throw new FardeskError("invalid_request", `malformed AskUserQuestion input: ${parsed.error.message}`);
   }
   const { questions } = parsed.data;
-  const [first] = questions;
-  return { questions, text: first.question, options: first.options.map((option) => option.label) };
+  const parts = questions.map(partOf);
+  const [first] = parts as [QuestionPart, ...QuestionPart[]];
+  return { questions, parts, text: first.text, options: first.options };
 }
 
 function stringField(input: unknown, key: string): string | undefined {
@@ -111,8 +133,8 @@ export function describeRequest(toolName: string, toolInput: unknown): RequestDe
     if (planRequest !== null) return planRequest;
   }
   if (toolName === ASK_USER_QUESTION) {
-    const { text, options } = parseAskUserQuestion(toolInput);
-    return { kind: "question", text, options };
+    const { text, options, parts } = parseAskUserQuestion(toolInput);
+    return { kind: "question", text, options, questions: parts };
   }
   if (toolName === "Bash") return describeBash(toolInput);
   if (EDIT_TOOLS.includes(toolName)) {

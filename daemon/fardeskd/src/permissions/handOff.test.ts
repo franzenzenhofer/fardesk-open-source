@@ -36,18 +36,20 @@ describe("hand-off to the terminal", () => {
     expect(broker.handedOff("s1", handle.requestId)?.typable).toBe(false);
   });
 
-  it("types a permission only into a pane and a question also into a Ghostty terminal", async () => {
+  it("types a permission and a question into a Ghostty terminal as into a pane (#240), and nowhere without a terminal", async () => {
     const { broker } = setup();
     const permission = broker.ask(bash("ls"));
     const question = broker.ask(ask(QUESTION_INPUT));
     await Promise.all([permission.answer, question.answer]);
     broker.markReach("s1", permission.requestId, "ghostty");
     broker.markReach("s1", question.requestId, "ghostty");
-    expect(broker.handedOff("s1", permission.requestId)?.typable).toBe(false);
+    expect(broker.handedOff("s1", permission.requestId)).toMatchObject({ typable: true, shape: { kind: "permission", mark: "ls" } });
     expect(broker.handedOff("s1", question.requestId)?.typable).toBe(true);
+    broker.markReach("s1", permission.requestId, "none");
+    expect(broker.handedOff("s1", permission.requestId)?.typable).toBe(false);
   });
 
-  it("is never typable for several questions, multi-select, duplicate labels or a tool with its own dialog", async () => {
+  it("is never typable for several questions, multi-select, duplicate labels, a tool with its own dialog or a command it cannot name", async () => {
     const { broker } = setup();
     const [only] = QUESTION_INPUT.questions;
     const duplicate = { questions: [{ ...only, options: [{ label: "Tea" }, { label: "Tea" }] }] };
@@ -56,6 +58,7 @@ describe("hand-off to the terminal", () => {
       broker.ask(ask({ questions: [{ ...only, multiSelect: true }] })),
       broker.ask(ask(duplicate)),
       broker.ask(ask({}, "s1", "ExitPlanMode")),
+      broker.ask(ask({}, "s1", "Bash")),
     ];
     await Promise.all(handles.map((handle) => handle.answer));
     for (const handle of handles) {
@@ -74,4 +77,20 @@ describe("hand-off to the terminal", () => {
     expect(broker.handedOff("s1", handle.requestId)).toBeNull();
     expect(broker.activities("s1")).toMatchObject([{ state: "expired" }]);
   });
+
+  it("Chat about this at the terminal ends a handed-off question as answered, and nothing else (#143)", async () => {
+    const { broker, events } = setup();
+    const question = broker.ask(ask(QUESTION_INPUT));
+    const permission = broker.ask(bash("ls"));
+    await Promise.all([question.answer, permission.answer]);
+    expect(codeOf(() => { broker.chat("s1", question.requestId, "later"); })).toBe("conflict");
+    expect(codeOf(() => { broker.chatAtTerminal("s1", permission.requestId); })).toBe("invalid_request");
+    broker.chatAtTerminal("s1", question.requestId, "let us talk");
+    expect(broker.handedOff("s1", question.requestId)).toBeNull();
+    expect(events.at(-1)).toMatchObject({ activity: { requestId: question.requestId, state: "answered", answer: "Chat about this" } });
+    broker.chatAtTerminal("s1", question.requestId);
+    broker.chatAtTerminal("s1", "unknown");
+    expect(events.at(-1)).toMatchObject({ activity: { requestId: question.requestId, state: "answered" } });
+  });
 });
+

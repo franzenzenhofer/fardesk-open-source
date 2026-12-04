@@ -12,6 +12,7 @@ struct ChatImageEditor: View {
     @Environment(AppModel.self) private var model
     let ref: SessionRef
     let session: SessionSummary
+    @AppStorage(DefaultPictureStyle.key) private var pictureStyle = DefaultPictureStyle.defaultValue
     @State private var picked: PhotosPickerItem?
     @State private var working = false
     @State private var failure: String?
@@ -28,27 +29,36 @@ struct ChatImageEditor: View {
         }
     }
 
-    private var machineName: String { model.state.machines.first { $0.id == ref.machineID }?.endpoint.name ?? "the machine" }
+    private var presentation: ChatImagePresentation { ChatImagePresentation(label: session.label) }
+
+    /// What the list shows for this chat: its own picture, the emoji picture drawn here, or the generated pattern.
+    @ViewBuilder private var currentPicture: some View {
+        switch ChatPictureChoice(session: session, style: pictureStyle) {
+        case .own(let hash), .abstract(let hash): ChatImageView(key: ChatImageKey(ref: ref, hash: hash)) { Spinner() }
+        case .emoji(let picture): EmojiPictureView(picture: picture)
+        case .agent: AgentFace(agentID: session.agentID, symbol: model.agentPresentation(for: session, on: ref.machineID).symbol)
+        }
+    }
+
+    private var machineName: String { model.state.machines.first { $0.id == ref.machineID }?.shownName ?? "the machine" }
 
     /// A machine without the feature gets the way to update it, not a picker that would fail.
     private var needsUpdate: some View {
         Section {
-            Text("Update \(machineName) to give chats an image").font(.body)
+            Text("Update \(machineName) to give chats a picture").font(.body)
             if model.updatePlan.needsUpdate(ref.machineID) { UpdateAllButton() }
         } header: {
-            Text("Image")
+            Text("Picture")
         }
         .accessibilityIdentifier("chat-image-needs-update")
     }
 
     private var editor: some View {
         Section {
-            if let hash = session.label.image {
-                ChatImageView(key: ChatImageKey(ref: ref, hash: hash)) { ProgressView() }
-                    .frame(width: 64, height: 64)
-                    .clipShape(.circle)
-                    .accessibilityLabel("Current chat image")
-            }
+            currentPicture
+                .frame(width: 64, height: 64)
+                .clipShape(.circle)
+                .accessibilityLabel("Current chat picture")
             PhotosPicker("Choose photo", selection: $picked, matching: .images)
                 .accessibilityIdentifier("chat-image-choose")
             #if os(iOS)
@@ -59,29 +69,26 @@ struct ChatImageEditor: View {
             if makingImage {
                 coordinatorAtWork
             } else if model.coordinatorForImages != nil {
-                Button("Ask the coordinator for a suitable image") { Task { await askCoordinator() } }
+                Button("Ask the Coordinator for a suitable picture") { Task { await askCoordinator() } }
                     .accessibilityIdentifier("chat-image-coordinator")
             }
-            if session.label.image != nil {
-                Button("Remove image", role: .destructive) { Task { await remove() } }
+            if presentation.offersRemove {
+                Button("Remove picture", role: .destructive) { Task { await remove() } }
                     .accessibilityIdentifier("chat-image-remove")
             }
         } header: {
-            Text("Image")
+            Text("Picture")
         } footer: {
             Text(failure ?? (makingImage
                 ? "It appears here and in the list once the coordinator has set it."
-                : "Shown in the list instead of the agent's picture."))
+                : presentation.generatedNote ?? "Shown in the list instead of the agent's picture."))
         }
-        .sensoryFeedback(.success, trigger: askedSignal)
+        .haptic(Haptics.succeeded, trigger: askedSignal)
         .disabled(working)
         .disabledInDemo(.sessionActions)
         .onChange(of: picked) { _, item in if let item { load(item) } }
         #if os(iOS)
-        .fullScreenCover(isPresented: $showsCamera) {
-            CameraPicker { photo in Task { await upload(photo.jpegData(compressionQuality: 0.95)) } }
-                .ignoresSafeArea()
-        }
+        .cameraCover(isPresented: $showsCamera) { data in await upload(data) }
         #endif
     }
 
@@ -90,9 +97,8 @@ struct ChatImageEditor: View {
 
     /// Takes the button's place while the coordinator works: plainly not a button, with a spinner.
     private var coordinatorAtWork: some View {
-        HStack(spacing: 12) {
-            ProgressView()
-            Text("The coordinator is making an image")
+        SpinnerLine(size: .regular, spacing: 12) {
+            Text("The Coordinator is making a picture")
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("chat-image-coordinator-working")
@@ -106,7 +112,7 @@ struct ChatImageEditor: View {
         if await model.askCoordinatorForImage(ref) {
             askedSignal += 1
         } else {
-            failure = "The coordinator did not take the job. Try again when the hub answers."
+            failure = "The Coordinator did not take it. Try again when the hub answers."
         }
     }
 
@@ -121,11 +127,11 @@ struct ChatImageEditor: View {
         failure = nil
         let jpeg = await Task.detached(priority: .userInitiated) { original.flatMap(ChatImageCodec.uploadJPEG(from:)) }.value
         guard let jpeg else {
-            failure = "This picture could not be read. Choose another one."
+            failure = "This picture could not be read. Choose another."
             return
         }
         if await !model.setImage(jpeg, mediaType: "image/jpeg", for: ref) {
-            failure = "The image could not be saved on the computer."
+            failure = "The picture could not be saved on the computer."
         }
     }
 
@@ -133,6 +139,6 @@ struct ChatImageEditor: View {
         working = true
         defer { working = false }
         failure = nil
-        if await !model.clearImage(ref) { failure = "The image could not be removed." }
+        if await !model.clearImage(ref) { failure = "The picture could not be removed." }
     }
 }

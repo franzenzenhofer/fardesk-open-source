@@ -1,0 +1,13 @@
+{
+  "name": "Laptop",
+  "online": false,
+  "hub": false,
+  "lastSeen": "2026-11-16T07:18:00.000Z",
+  "latencyMs": null,
+  "problem": "Fardesk is not running on this computer.",
+  "detail": "connection refused (ECONNREFUSED)",
+  "sessions": 3,
+  "waiting": 0,
+  "working": 0,
+  "reason": "daemon-not-running"
+}

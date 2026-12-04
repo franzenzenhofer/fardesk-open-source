@@ -1,3 +1,4 @@
+import FardeskModels
 import FardeskStore
 import SwiftUI
 import WidgetKit
@@ -5,10 +6,12 @@ import WidgetKit
 struct WaitingEntry: TimelineEntry {
     let date: Date
     let snapshot: WaitingSnapshot?
+    /// True once the app lock time has passed: only the count shows, no title and no machine name.
+    var isRedacted = false
 
     var count: Int { snapshot?.count ?? 0 }
-    var headline: String { snapshot?.oldestTitle ?? "All clear" }
-    var machine: String? { snapshot?.oldestMachine }
+    var headline: String { isRedacted ? LockRedaction.widgetText(count: count) : snapshot?.oldestTitle ?? "All clear" }
+    var machine: String? { isRedacted ? nil : snapshot?.oldestMachine }
 }
 
 /// Reads the snapshot the app writes into the App Group; the app reloads the timeline when it changes.
@@ -22,11 +25,21 @@ struct WaitingProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<WaitingEntry>) -> Void) {
-        completion(Timeline(entries: [current()], policy: .never))
+        let now = Date.now
+        let lock = LockSnapshotStore.appGroup?.read()
+        let snapshot = WaitingSnapshotStore.appGroup?.read()
+        var entries = [WaitingEntry(date: now, snapshot: snapshot, isRedacted: lock?.isLocked(at: now) ?? false)]
+        if let lockTime = lock?.lockTime(), lockTime > now {
+            entries.append(WaitingEntry(date: lockTime, snapshot: snapshot, isRedacted: true))
+        }
+        completion(Timeline(entries: entries, policy: .never))
     }
 
     private func current() -> WaitingEntry {
-        WaitingEntry(date: .now, snapshot: WaitingSnapshotStore.appGroup?.read())
+        let lock = LockSnapshotStore.appGroup?.read()
+        return WaitingEntry(
+            date: .now, snapshot: WaitingSnapshotStore.appGroup?.read(), isRedacted: lock?.isLocked(at: .now) ?? false
+        )
     }
 }
 
@@ -58,7 +71,7 @@ struct WaitingWidgetView: View {
         VStack(alignment: .leading, spacing: 2) {
             Label("Waiting", systemImage: FardeskSymbol.waiting)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(entry.count > 0 ? .orange : .secondary)
+                .foregroundStyle(StateColor.color(entry.count > 0 ? .needsYou : .inactive))
             Text(entry.count, format: .number)
                 .font(.system(size: 44, weight: .semibold, design: .rounded))
             Spacer(minLength: 0)

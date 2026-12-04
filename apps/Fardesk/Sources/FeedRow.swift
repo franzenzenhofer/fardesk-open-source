@@ -2,62 +2,89 @@ import FardeskModels
 import FardeskStore
 import SwiftUI
 
-/// One block of the feed: a grey bubble, plain prose, the steps teaser or a small line.
+/// One row of the feed, built off the main thread (`FeedItem`): the owner's blue box, Claude's grey card (`ChatStyle`),
+/// the steps teaser, a small line or a message still on its way. It reads neither the feed nor the outbox. Every
+/// padding and spacing comes from `FeedMetrics`, the numbers the builder measures the row with (`RowMeasure`).
+/// A Debug build stops when it does read them while it draws (`FeedDrawGuard`).
 struct FeedRow: View, Equatable {
-    let block: FeedBlock
-    /// The row is a message sent from this app that Claude has read.
-    var gotIt = false
+    let item: FeedItem
+    /// How a steps row shows (`StepsLook`); the feed decides it from its render. Other rows ignore it.
+    var stepsLook = StepsLook.finished
 
     var body: some View {
-        switch block {
-        case .user(_, let text, let files):
-            VStack(alignment: .trailing, spacing: 6) {
+        FeedDrawGuard.drawing { content }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch item.content {
+        case .own(let text, let files):
+            VStack(alignment: .trailing, spacing: FeedMetrics.ownPartSpacing) {
                 if !text.isEmpty {
-                    HStack {
-                        Spacer(minLength: 48)
-                        Text(text)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .background(.secondary.opacity(0.12), in: .rect(cornerRadius: 20))
-                            .textSelection(.enabled)
+                    HStack(spacing: 0) {
+                        Spacer(minLength: FeedMetrics.ownLeadingGap)
+                        MessageMenu(text: text, bubble: .own, info: item.detailsSubject, resend: item.block) { Text(text).ownMessageBox() }
                     }
                 }
-                if !files.isEmpty {
+                if !files.isEmpty, text.isEmpty {
+                    // Pictures or files only: the long-press menu sits on them (Resend, Info); a tap on a picture
+                    // still opens it. One element that contains them, so each keeps its own identifier.
+                    MessageMenu(text: text, bubble: .own, info: item.detailsSubject, resend: item.block) {
+                        AttachedFilesView(files: files).accessibilityElement(children: .contain)
+                    }
+                } else if !files.isEmpty {
                     AttachedFilesView(files: files)
                 }
-                if gotIt {
-                    DeliveryMarkView(mark: .gotIt)
-                }
+                if let facts = item.state.footer { DeliveryFooterView(footer: DeliveryFooter(facts)) }
             }
-        case .assistant(_, let text):
-            MarkdownText(text: text).frame(maxWidth: .infinity, alignment: .leading)
-        case .steps(_, let steps):
-            StepsLine(steps: steps)
-        case .note(_, let symbolName, let text):
+        case .answer(let text, let parts):
+            MessageMenu(text: text, bubble: .answer, info: item.detailsSubject) { MarkdownText(parts: parts).assistantCard() }
+        case .steps(let steps):
+            StepsLine(isRunning: stepsLook == .live, text: StepsLook.text(steps, look: stepsLook))
+                .accessibilityIdentifier(stepsLook == .live ? "steps-live" : "steps-row")
+        case .note(let symbolName, let text):
             if let symbolName {
-                Label(text, systemImage: symbolName).font(.subheadline).foregroundStyle(.secondary)
+                NoteLine(symbolName: symbolName, text: text)
             } else {
-                Text(text).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                Text(text).feedFont(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
             }
+        case .pending(let message):
+            PendingMessageRow(message: message)
         }
     }
 }
 
 /// The teaser of the work between two messages: one small grey line, a spinner while a step runs.
-private struct StepsLine: View {
-    let steps: FeedSteps
+struct StepsLine: View {
+    let isRunning: Bool
+    let text: String
 
     var body: some View {
-        HStack(spacing: 8) {
-            if steps.isRunning {
-                ProgressView().controlSize(.mini)
+        HStack(spacing: FeedMetrics.stepsIconSpacing) {
+            if isRunning {
+                Spinner(size: .mini)
             } else {
                 Image(systemName: "ellipsis.circle").foregroundStyle(.tertiary)
             }
-            Text(steps.text).lineLimit(1).truncationMode(.middle)
+            Text(text).lineLimit(1).truncationMode(.middle)
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A note with its symbol: the symbol in its own box, then the words on the first line's baseline. What a label of
+/// the system draws, written out so that its spacing is a named number (pixel-identical on the Mac, 2026-11-30).
+struct NoteLine: View {
+    let symbolName: String
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: FeedMetrics.noteIconSpacing) {
+            Image(systemName: symbolName).accessibilityHidden(true)
+            Text(text)
+        }
+        .font(FeedFonts.font(.note))
+        .foregroundStyle(.secondary)
     }
 }

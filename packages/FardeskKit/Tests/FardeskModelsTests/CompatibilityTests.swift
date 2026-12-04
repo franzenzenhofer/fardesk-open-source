@@ -4,7 +4,7 @@ import Testing
 
 /// docs/VERSIONING.md, section 3: a newer daemon may add keys and enum values; an older app reads on.
 struct CompatibilityTests {
-    /// Contracts that are strict on purpose: a pairing link is a security input and rejects keys it does not know.
+    /// Contracts whose `code` is not an enum: a pairing link's `code` is a one-time secret that must stay 32+ characters.
     private static let strictContracts: Set<String> = ["PairingPayload"]
 
     /// Every key whose value is an enum the daemon sends.
@@ -15,8 +15,8 @@ struct CompatibilityTests {
 
     private static let futureValue = "from-the-future"
 
-    private static let decodableFixtures: [Fixture] = ((try? FixtureCatalog.allFixtures()) ?? [])
-        .filter { !strictContracts.contains($0.contractName) }
+    private static let allFixtures: [Fixture] = (try? FixtureCatalog.allFixtures()) ?? []
+    private static let decodableFixtures: [Fixture] = allFixtures.filter { !strictContracts.contains($0.contractName) }
 
     private func mutated(_ value: Any, _ change: (inout [String: Any]) -> Void) -> Any {
         if var object = value as? [String: Any] {
@@ -35,7 +35,7 @@ struct CompatibilityTests {
         _ = try codec(data)
     }
 
-    @Test(arguments: decodableFixtures)
+    @Test(arguments: allFixtures)
     func everyFixtureDecodesWithAnUnknownKeyAtEveryObjectLevel(fixture: Fixture) throws {
         try decode(fixture) { $0["addedByANewerDaemon"] = ["nested": 1, "list": [1, 2]] as [String: Any] }
     }

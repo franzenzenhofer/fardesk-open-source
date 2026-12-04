@@ -6,6 +6,7 @@ struct APIRequest {
     enum Method: String {
         case get = "GET"
         case post = "POST"
+        case delete = "DELETE"
     }
 
     let method: Method
@@ -17,6 +18,8 @@ struct APIRequest {
     var headers: [String: String] = [:]
     /// Overrides the client's timeout for calls that legitimately take long (see `FardeskAPI.slowTimeout`).
     var timeout: TimeInterval?
+    /// Hears the bytes of `body` sent so far (an attachment upload); nil for every other call.
+    var progress: (@Sendable (Int64) -> Void)?
 }
 
 /// The HTTP client for one machine. One generic request core, one method per daemon route.
@@ -25,6 +28,8 @@ public struct FardeskAPI: Sendable {
     /// Starting a Claude session (new, fork, resume, take over) waits for Claude to come up, and an
     /// upload can be 20 MB: on a busy machine both take longer than `defaultTimeout`.
     public static let slowTimeout: TimeInterval = 120
+    /// Sending a message: a lost answer makes the outbox resend, so the call is given long enough to come back on a weak link.
+    public static let sendTimeout: TimeInterval = 30
     /// `/compact` answers once Claude wrote the summary: up to 180 s on the machine, 240 s through the hub.
     public static let compactTimeout: TimeInterval = 300
 
@@ -42,7 +47,7 @@ public struct FardeskAPI: Sendable {
 
     /// The body of a 2xx answer as it came, for routes that return bytes instead of JSON.
     func sendRaw(_ request: APIRequest) async throws -> Data {
-        let (data, response) = try await transfer(urlRequest(for: request))
+        let (data, response) = try await transfer(urlRequest(for: request), progress: request.progress)
         guard let http = response as? HTTPURLResponse else {
             throw FardeskAPIError.decoding("not an HTTP response")
         }
@@ -72,9 +77,16 @@ public struct FardeskAPI: Sendable {
         try FardeskJSON.makeEncoder().encode(body)
     }
 
-    private func transfer(_ request: URLRequest) async throws -> (Data, URLResponse) {
+    private func transfer(_ request: URLRequest, progress: (@Sendable (Int64) -> Void)?) async throws -> (Data, URLResponse) {
         do {
-            return try await session.data(for: request)
+            // A refusal before the connection (the tunnel is coming back) is tried again: nothing was sent.
+            return try await TunnelRefusal.retrying { [session] in
+                guard let progress, let body = request.httpBody else { return try await session.data(for: request) }
+                // An upload task, so the system reports each step of the body; the same bytes, the same request otherwise.
+                var upload = request
+                upload.httpBody = nil
+                return try await session.upload(for: upload, from: body, delegate: UploadCounter(progress))
+            }
         } catch let error as URLError {
             if error.code == .cancelled { throw error }
             throw FardeskAPIError.transport(error)
@@ -88,11 +100,11 @@ public struct FardeskAPI: Sendable {
         return .server(status: status, response: response)
     }
 
-    private func urlRequest(for request: APIRequest) throws -> URLRequest {
+    func urlRequest(for request: APIRequest) throws -> URLRequest {
         var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-        let encoded = request.segments.map(Self.encode).joined(separator: "/")
+        let encoded = request.segments.map(URLEncoding.segment).joined(separator: "/")
         components?.percentEncodedPath = pathPrefix + "/" + encoded
-        components?.queryItems = request.query.isEmpty ? nil : request.query
+        components?.percentEncodedQuery = request.query.isEmpty ? nil : URLEncoding.query(request.query)
         guard let url = components?.url else { throw FardeskAPIError.decoding("bad URL for \(baseURL)") }
         // The one network gate: whatever built this API value, only an http address on the tailnet is ever asked.
         guard MachineAddress.isAllowed(url) else { throw FardeskAPIError.insecureAddress(baseURL) }
@@ -103,15 +115,5 @@ public struct FardeskAPI: Sendable {
         request.headers.forEach { urlRequest.setValue($1, forHTTPHeaderField: $0) }
         if let token { urlRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         return urlRequest
-    }
-
-    private static let segmentAllowed: CharacterSet = {
-        var allowed = CharacterSet.urlPathAllowed
-        allowed.remove(charactersIn: "/")
-        return allowed
-    }()
-
-    private static func encode(_ segment: String) -> String {
-        segment.addingPercentEncoding(withAllowedCharacters: segmentAllowed) ?? segment
     }
 }

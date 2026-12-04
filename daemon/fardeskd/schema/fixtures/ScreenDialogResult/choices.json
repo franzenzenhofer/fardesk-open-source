@@ -1,0 +1,19 @@
+{
+  "shown": true,
+  "dialog": {
+    "id": "3d9a5e1c3d9a5e1c3d9a5e1c3d9a5e1c3d9a5e1c3d9a5e1c3d9a5e1c3d9a5e1c",
+    "text": "Select model\nYour pick is the default for new sessions. For other models, use --model.\n\n  1. Default (recommended)  Sonnet 5.5 · Efficient for routine tasks\n❯ 2. Haiku ✔                Haiku 5.5 · Fastest for quick answers\n\ns to use this session only · Enter to save · Esc to cancel",
+    "choices": [
+      {
+        "digit": "1",
+        "label": "Default (recommended) Sonnet 5.5 · Efficient for routine tasks"
+      },
+      {
+        "digit": "2",
+        "label": "Haiku ✔ Haiku 5.5 · Fastest for quick answers"
+      }
+    ],
+    "cut": false,
+    "readAt": "2026-12-02T09:40:12.000Z"
+  }
+}

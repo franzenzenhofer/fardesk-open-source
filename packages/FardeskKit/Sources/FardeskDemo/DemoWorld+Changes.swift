@@ -4,7 +4,7 @@ import Foundation
 /// How the demo changes a session: rows are added or replaced, the summary is patched, and the app is told the way a real
 /// machine's stream would tell it (rows first, then the session).
 extension DemoWorld {
-    static let replyText = "This is a demo session: nothing leaves this device, and no computer runs Claude here. Pair a machine to work on real sessions."
+    static let replyText = "This is a demo chat. Nothing leaves this device, and no computer runs Claude. Pair a machine to work on real chats."
 
     func newID(_ prefix: String) -> String {
         state.withLock {
@@ -46,12 +46,15 @@ extension DemoWorld {
     }
 
     /// The canned answer a pretend Claude gives a moment after the user wrote or decided something.
-    func scheduleReply(sessionID: String, on key: String) {
-        let delay = replyDelay
+    func scheduleReply(sessionID: String, on key: String, reply: DemoReply = .standard) {
+        let delay = reply.delay(standard: replyDelay)
+        let text = reply.text
         Task { [self] in
             try? await Task.sleep(for: delay)
-            guard let reply = try? row("assistant", id: newID("demo-reply"), ["text": Self.replyText]) else { return }
-            let patch: [String: Any] = ["status": "idle", "waitingFor": NSNull(), "summary": Self.replyText, "canStop": false]
+            // A chat that was killed while the pretend Claude "thought" does not come back to life.
+            guard let current = try? record(sessionID, on: key).summary, current.status != .ended else { return }
+            guard let reply = try? row("assistant", id: newID("demo-reply"), ["text": text]) else { return }
+            let patch: [String: Any] = ["status": "idle", "waitingFor": NSNull(), "summary": text, "canStop": false]
             _ = try? change(sessionID, on: key, patch: patch, adding: [reply])
         }
     }
@@ -68,9 +71,12 @@ extension DemoWorld {
         }
     }
 
-    func working(_ sessionID: String, on key: String, adding rows: [Activity] = [], replacing: Activity? = nil) throws {
-        let patch: [String: Any] = ["status": "working", "waitingFor": NSNull(), "canStop": true, "summary": "Working on it"]
+    func working(_ sessionID: String, on key: String, adding rows: [Activity] = [], replacing: Activity? = nil, reply: DemoReply = .standard) throws {
+        // The wait is over: its id and its dismissal go with it, as on a real computer.
+        let patch: [String: Any] = [
+            "status": "working", "waitingFor": NSNull(), "canStop": true, "summary": "Working on it", "attentionId": NSNull(), "attentionDismissed": false,
+        ]
         try change(sessionID, on: key, patch: patch, adding: rows, replacing: replacing)
-        scheduleReply(sessionID: sessionID, on: key)
+        scheduleReply(sessionID: sessionID, on: key, reply: reply)
     }
 }

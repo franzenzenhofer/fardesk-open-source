@@ -1,3 +1,5 @@
 // What this daemon can do, as names an app checks instead of comparing version numbers (public/docs/VERSIONING.md).
 // Names are only ever added: inside one contract major a name is never removed, renamed or reused for something else.
-export const FEATURES: readonly string[] = ["chat-image", "self-update", "cold-last-turn", "claude-dialogs", "plan-approval"];
+export const FEATURES: readonly string[] = ["chat-image", "self-update", "cold-last-turn", "claude-dialogs", "plan-approval", "stalled", "question-parts", "machine-health", "label-source", "auto-image", "chat-names", "question-previews", "ended-while", "question-notes", "generate-name", "chat-emoji", "tasklist", "machine-display-name", "pair-other-device", "codex-sessions", "push-relay", "agent-capabilities", "start-empty", "change-model", "coordinator-status", "picture-preview", "cold-resume-ask", "folder-browse", "message-outcome", "chat-family", "failure-records", "signed-update", "plan-at-terminal", "bug-reports", "screen-dialogs", "dismiss-attention", "os-distro"];
+/** What a daemon adds only while it is a hub, after the names above: "hub-message-queue" (#261) = it keeps a message for an away computer when the app asks (contract/hubMessages.ts). */
+export const HUB_FEATURES: readonly string[] = ["hub-message-queue"];

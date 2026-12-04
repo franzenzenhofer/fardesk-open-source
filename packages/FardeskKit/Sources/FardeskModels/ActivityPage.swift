@@ -67,6 +67,14 @@ public struct ActivityDetail: Codable, Sendable, Hashable {
 public struct RecentFolder: Codable, Sendable, Hashable {
     public let path: String
     public let lastUsedAt: Date
+    /// Feature `folder-browse`: a usual place or a used folder; nil from an older daemon, which sends no group.
+    public let group: FolderGroup?
+
+    public init(path: String, lastUsedAt: Date, group: FolderGroup? = nil) {
+        self.path = path
+        self.lastUsedAt = lastUsedAt
+        self.group = group
+    }
 }
 
 public struct RecentFolders: Codable, Sendable, Hashable {

@@ -21,13 +21,17 @@ enum AtomicFile {
         try manager.createDirectory(at: directory, withIntermediateDirectories: true)
         let temporary = directory.appending(path: ".\(url.lastPathComponent).\(UUID().uuidString).tmp")
         _ = manager.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: fileMode])
-        let handle = try FileHandle(forWritingTo: temporary)
-        try handle.write(contentsOf: data)
-        try handle.close()
-        guard rename(temporary.path, url.path) == 0 else {
-            let code = errno
-            try manager.removeItem(at: temporary)
-            throw AtomicFileError.replaceFailed(path: url.path, errno: code)
+        do {
+            let handle = try FileHandle(forWritingTo: temporary)
+            try handle.write(contentsOf: data)
+            try handle.close()
+            guard rename(temporary.path, url.path) == 0 else {
+                throw AtomicFileError.replaceFailed(path: url.path, errno: errno)
+            }
+        } catch {
+            // Whatever failed (disk full, a closed handle, the rename), the half-written sibling does not stay behind.
+            try? manager.removeItem(at: temporary)
+            throw error
         }
     }
 }

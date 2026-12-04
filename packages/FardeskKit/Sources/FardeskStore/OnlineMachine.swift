@@ -8,7 +8,7 @@ public struct OnlineMachine: Equatable, Sendable, Identifiable {
     public let models: [String]
     /// The daemon accepts sessions in bypassPermissions (config `owned.allowBypass`).
     public let allowBypass: Bool
-    /// The daemon runs a Coordinator (config `coordinator.enabled`).
+    /// The daemon runs the Coordinator (the hub, or a computer without a hub; `coordinator.enabled: false` turns it off).
     public let coordinatorEnabled: Bool
     /// The names of the daemon's Claude homes; the New Session sheet asks which one when there are several.
     public let homes: [String]
@@ -26,7 +26,7 @@ public struct OnlineMachine: Equatable, Sendable, Identifiable {
 extension OnlineMachine {
     init(state: MachineState) {
         self.init(
-            id: state.id, name: state.endpoint.name, models: state.machine?.models ?? [],
+            id: state.id, name: state.shownName, models: state.machine?.models ?? [],
             allowBypass: state.machine?.allowBypass ?? true, coordinatorEnabled: state.machine?.coordinatorEnabled ?? true,
             homes: state.machine?.homes ?? [])
     }

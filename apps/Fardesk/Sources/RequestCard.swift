@@ -2,50 +2,45 @@ import FardeskModels
 import FardeskStore
 import SwiftUI
 
-/// The sticky card above the composer for a pending permission or question (mockup 03).
+/// The sticky card above the composer for a pending permission, plan, question or dialog (mockup 03), in the one card
+/// frame (`CardFrame`).
 struct RequestCard: View {
     @Environment(AppModel.self) private var model
     let activity: Activity
     let ref: SessionRef
     @State private var pendingAllow: PermissionDecision?
+    @State private var gate = PendingChoice()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        Group {
             switch activity {
-            case .permission(let permission): permissionBody(permission)
-            case .question(let question): questionBody(question)
-            case .dialog(let dialog): dialogBody(dialog)
+            case .permission(let permission): permissionCard(permission)
+            case .question(let question): questionCard(question)
+            case .dialog(let dialog): dialogCard(dialog)
             default: EmptyView()
             }
         }
-        .padding()
-        .background(.regularMaterial, in: .rect(cornerRadius: 20))
         .disabledInDemo(.sessionActions)
     }
 
-    private func permissionBody(_ permission: PermissionActivity) -> some View {
+    private func permissionCard(_ permission: PermissionActivity) -> some View {
         let presentation = PermissionPresentation(permission: permission)
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: FeedSymbol.shield).font(.title).foregroundStyle(StateColor.needsYou)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(presentation.cardTitle).font(.title3.bold())
-                    Text(presentation.cwdLabel).font(.body).foregroundStyle(.secondary)
+        let plan = PlanPresentation(permission: permission)
+        return CardFrame(face: .permission(permission), ref: ref, gate: gate, perform: { kind in
+            if kind == .allow { request(.allow, permission, presentation) } else { send(kind, permission.requestId) }
+        }) {
+            if plan?.offersChoices != true {
+                Menu("More", systemImage: "ellipsis") {
+                    Button(CardWords.alwaysAllow) { request(.allowAlways, permission, presentation) }
                 }
-                Spacer(minLength: 0)
-                if PlanPresentation(permission: permission)?.offersChoices != true {
-                    Menu("More", systemImage: "ellipsis") {
-                        Button("Always allow") { request(.allowAlways, permission, presentation) }
-                    }
-                    .labelStyle(.iconOnly)
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                }
+                .labelStyle(.iconOnly)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
             }
-            if let plan = PlanPresentation(permission: permission) {
+        } content: {
+            if let plan {
                 PlanText(plan: plan.plan)
-                if plan.offersChoices { PlanChoices(plan: plan, requestID: permission.requestId, ref: ref) } else { allowDenyButtons(permission, presentation) }
             } else {
                 Text(presentation.summary)
                     .font(.system(.body, design: .monospaced))
@@ -53,7 +48,6 @@ struct RequestCard: View {
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(.secondary.opacity(0.12), in: .rect(cornerRadius: 12))
-                allowDenyButtons(permission, presentation)
             }
         }
         .confirmationDialog(
@@ -61,63 +55,60 @@ struct RequestCard: View {
             isPresented: Binding(get: { pendingAllow != nil }, set: { if !$0 { pendingAllow = nil } }),
             titleVisibility: .visible
         ) {
-            Button("Allow", role: .destructive) { confirmAllow(permission) }
+            Button(CardWords.allow, role: .destructive) { confirmAllow(permission) }
             Button("Cancel", role: .cancel) { pendingAllow = nil }
         }
     }
 
-    private func allowDenyButtons(_ permission: PermissionActivity, _ presentation: PermissionPresentation) -> some View {
-        HStack(spacing: 12) {
-            Button { decide(.deny, permission) } label: { Text("Deny").frame(maxWidth: .infinity) }
-                .buttonStyle(.fardeskSecondary)
-            Button { request(.allow, permission, presentation) } label: { Text("Allow").frame(maxWidth: .infinity) }
-                .buttonStyle(.fardeskPrimary)
-        }
-        .controlSize(.large)
-    }
-
-    private func questionBody(_ question: QuestionActivity) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(question.text, systemImage: FardeskSymbol.question).font(.headline)
-            ForEach(question.options, id: \.self) { option in
-                Button(option) { Task { await model.answer(option, requestID: question.requestId, in: ref) } }
-                    .buttonStyle(.fardeskSecondary)
-            }
-        }
-    }
-
-    /// A dialog Claude Code asks itself: its title and words, one button per choice it offers.
-    private func dialogBody(_ dialog: DialogActivity) -> some View {
-        let shown = DialogPresentation(dialog, now: Date())
-        return VStack(alignment: .leading, spacing: 12) {
-            Label(shown.title, systemImage: FardeskSymbol.question).font(.headline)
-            if !shown.text.isEmpty { Text(shown.text).font(.body) }
-            ForEach(shown.buttons) { button in
-                Button { Task { await model.answerDialog(ref, requestID: dialog.requestId, answer: button.answer) } } label: {
-                    Text(button.title).frame(maxWidth: .infinity)
+    @ViewBuilder
+    private func questionCard(_ question: QuestionActivity) -> some View {
+        if let parts = QuestionAnswers(question: question, support: model.questionSupport(on: ref.machineID)) {
+            QuestionPartsCard(question: question, ref: ref, chosen: parts)
+        } else {
+            CardFrame(face: .question(question, answers: nil), ref: ref, gate: gate) {
+                QuestionDetailsView(details: QuestionDetails(question: question)) { option in
+                    CardChoiceButton(text: option, isBusy: gate.isChosen(option)) { send(.option(option), question.requestId) }
                 }
-                .buttonStyle(button.isFocused ? .fardeskPrimary : .fardeskSecondary)
-                .accessibilityIdentifier("dialog-\(button.answer)")
             }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("dialog-card")
     }
 
+    /// A dialog Claude Code asks itself: its title and words; its choices are the card's buttons.
+    private func dialogCard(_ dialog: DialogActivity) -> some View {
+        let shown = DialogPresentation(dialog, now: Date())
+        return CardFrame(face: .dialog(shown), ref: ref, gate: gate, perform: { send($0, dialog.requestId) }) {
+            if !shown.text.isEmpty { Text(shown.text).font(.body) }
+            // What an answer sends (L-6): the held messages' own words, plain and wrapped to the card's width.
+            ForEach(Array(shown.heldTexts.enumerated()), id: \.offset) { _, words in
+                Text(words)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(8)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("dialog-held-text")
+            }
+        }
+    }
+
+    private func send(_ kind: CardButton.Kind, _ requestID: String) {
+        $gate.send(kind, requestID: requestID, in: ref, model: model)
+    }
+
+    /// Allow and Always allow: a risky one asks first ("This looks destructive."), then the stronger lock.
     private func request(_ decision: PermissionDecision, _ permission: PermissionActivity, _ presentation: PermissionPresentation) {
-        if presentation.requiresConfirmation { pendingAllow = decision } else { decide(decision, permission) }
+        if presentation.requiresConfirmation { pendingAllow = decision } else { decide(decision, permission, lock: .allow) }
     }
 
     private func confirmAllow(_ permission: PermissionActivity) {
         guard let decision = pendingAllow else { return }
         pendingAllow = nil
-        Task {
-            guard await BiometricGate.confirm(reason: "Allow this action") else { return }
-            await model.decide(decision, requestID: permission.requestId, in: ref)
-        }
+        decide(decision, permission, lock: .allowRisky)
     }
 
-    private func decide(_ decision: PermissionDecision, _ permission: PermissionActivity) {
-        Task { await model.decide(decision, requestID: permission.requestId, in: ref) }
+    private func decide(_ decision: PermissionDecision, _ permission: PermissionActivity, lock: LockedAction) {
+        $gate.run(CardButton.pendingKey(decision)) {
+            guard await BiometricGate.confirm(lock) else { return false }
+            return await model.decide(decision, requestID: permission.requestId, in: ref)
+        }
     }
 }

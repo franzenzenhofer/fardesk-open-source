@@ -28,7 +28,7 @@ function withFirstKeyWrongType(value: Record<string, unknown>): Record<string, u
 }
 
 /** Patch bodies: every key is optional, so leaving one out is valid by design. */
-const PATCH_CONTRACTS: readonly ContractName[] = ["LabelRequest"];
+const PATCH_CONTRACTS: readonly ContractName[] = ["LabelRequest", "ChatRequest"];
 
 
 
@@ -112,6 +112,8 @@ describe("invalid values are rejected by zod and ajv", () => {
     ["PermissionRequest", { decision: "maybe" }],
     ["DeviceRequest", { ...firstFixture("DeviceRequest"), environment: "staging" }],
     ["DeviceRequest", { ...firstFixture("DeviceRequest"), apnsToken: "not-hex" }],
+    ["PushRelayRequest", { ...firstFixture("PushRelayRequest"), key: "short" }],
+    ["Machine", { ...firstFixture("Machine"), pushMode: "carrier-pigeon" }],
     ["ErrorResponse", { error: { code: "teapot", message: "x" } }],
     ["Activity", { ...firstFixture("Activity"), kind: "video" }],
     ["StreamEvent", { type: "goodbye" }],

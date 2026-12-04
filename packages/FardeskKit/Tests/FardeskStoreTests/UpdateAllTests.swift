@@ -26,38 +26,12 @@ struct SemanticVersionTests {
 /// **Update all** against real local HTTP servers that play the lifeline routes of several machines.
 @MainActor
 struct UpdateAllTests {
-    private func hello(_ version: String, contract: Int = 4) throws -> StreamEvent {
-        let json = #"""
-        {"type":"hello","sessions":[],"machine":{"contractVersion":\#(contract),"name":"Box","hostname":"box.example.com","os":"linux",
-         "version":"\#(version)","claudeVersion":null,"sessionsCount":0,"models":[],"ghosttyAutomation":"unknown",
-         "allowBypass":true,"coordinatorEnabled":false,"homes":["main"],"tailscale":{"state":"running"}}}
-        """#
-        return try FardeskJSON.makeDecoder().decode(StreamEvent.self, from: Data(json.utf8))
-    }
-
-    private struct Rig {
-        let model: AppModel
-        let ids: [String: UUID]
-    }
-
     /// A model with one machine per server (name -> server, reported version), already stopped so only the test acts.
     private func rig(
         _ sandbox: StoreSandbox, _ machines: [(String, UpdateServer, String)], configuration: AppModelConfiguration? = nil
-    ) async throws -> Rig {
-        var list = MachineList()
-        var ids: [String: UUID] = [:]
-        for (name, server, _) in machines {
-            let endpoint = MachineEndpoint(name: name, url: try #require(URL(string: "http://127.0.0.1:\(server.port)")))
-            list.add(endpoint)
-            try sandbox.keychainTokens.save("t0k", endpoint.id)
-            ids[name] = endpoint.id
-        }
-        try sandbox.machinesFile.save(list)
-        let model = AppModel(configuration: configuration ?? sandbox.configuration())
-        await model.start()
-        model.stop()
-        for (name, _, version) in machines { model.apply(try hello(version), from: try #require(ids[name])) }
-        return Rig(model: model, ids: ids)
+    ) async throws -> (model: AppModel, ids: [String: UUID]) {
+        let rigged = machines.map { name, server, version in UpdateRigMachine(name: name, url: server.url, version: version) }
+        return try await makeUpdateRig(sandbox, rigged, configuration: configuration)
     }
 
     private func started(_ servers: [UpdateServer]) async throws {
@@ -73,6 +47,11 @@ struct UpdateAllTests {
             let plan = rig.model.updatePlan
             #expect(plan.source?.versionText == "4.3.0")
             #expect(plan.targets.map(\.name) == ["Older"])
+            #expect(plan.headline == "1 machine can be updated to 4.3.0")
+            #expect(plan.machineLines == ["Older: 4.2.0 to 4.3.0"])
+            #expect(plan.explanation?.contains("restarts once") == true)
+            let prompt = try #require(plan.coordinatorPrompt)
+            #expect(prompt.contains("Older (4.2.0)") && prompt.contains("Do not update anything until I say so"))
             #expect(plan.needsUpdate(try #require(rig.ids["Older"])))
             #expect(!plan.needsUpdate(try #require(rig.ids["Same"])))
             #expect(plan.summary == "1 machine can be updated")
@@ -99,7 +78,7 @@ struct UpdateAllTests {
             try await started([newest, odd])
             defer { [newest, odd].forEach { $0.stop() } }
             let rig = try await rig(sandbox, [("Newest", newest, "4.3.0"), ("Odd", odd, "4.3.0")])
-            rig.model.apply(try hello("4.0.0", contract: 5), from: try #require(rig.ids["Odd"]))
+            rig.model.apply(try updateHello("4.0.0", contract: 5), from: try #require(rig.ids["Odd"]))
             #expect(rig.model.runsDifferentVersion(try #require(rig.ids["Odd"])))
             #expect(!rig.model.runsDifferentVersion(try #require(rig.ids["Newest"])))
             #expect(rig.model.updatePlan.needsUpdate(try #require(rig.ids["Odd"])))
@@ -120,11 +99,14 @@ struct UpdateAllTests {
             await rig.model.updateAll()
 
             #expect(newest.requestedPaths.contains("GET /v1/update/package"))
+            // A holder older than signed-update answers the signature route with "no route": the package goes without one.
+            #expect(newest.requestedPaths.contains("GET /v1/update/signature"))
             #expect(newest.posted.isEmpty)
             let sent = try #require(good.posted.first)
             #expect(sent.body == package)
             #expect(sent.sha256 == expected)
             #expect(sent.contentType == "application/gzip")
+            #expect(sent.signature == nil)
             let updates = rig.model.machineUpdates
             #expect(updates[try #require(rig.ids["Good"])] == .updated(version: "4.3.0"))
             #expect(updates[try #require(rig.ids["Bad"])] == .failed(message: "not enough disk space"))

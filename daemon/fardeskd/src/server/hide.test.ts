@@ -7,6 +7,7 @@ import type { TestDaemon } from "../../test/support/daemon.js";
 import { waitUntil } from "../../test/support/env.js";
 import { SELF_ADDRESS, createFakeTailscale } from "../../test/support/fakeTailscale.js";
 import { hiddenSessionListSchema, machineSchema } from "../contract/schema.js";
+import type { StreamEvent } from "../contract/schema.js";
 
 let daemon: TestDaemon;
 
@@ -48,6 +49,19 @@ describe("hiding a stopped session", () => {
     expect(hiddenFile()).toEqual({ hidden: [] });
   });
 
+  it("shows a hide and an unhide in the next sessions list and machine count at once, inside the memo window", async () => {
+    const id = await seedStopped();
+    const count = async (): Promise<number> => machineSchema.parse((await daemon.call("GET", "/v1/machine")).json).sessionsCount;
+    const before = await count();
+    expect(listedIds()).toContain(id);
+    await expectApiOk(daemon, `/v1/sessions/${id}/hide`);
+    expect(listedIds()).not.toContain(id);
+    expect(await count()).toBe(before - 1);
+    await expectApiOk(daemon, `/v1/sessions/${id}/unhide`);
+    expect(listedIds()).toContain(id);
+    expect(await count()).toBe(before);
+  });
+
   it("hides a pinned stopped session too", async () => {
     const id = await seedStopped();
     await expectApiOk(daemon, `/v1/sessions/${id}/label`, { pinned: true });
@@ -81,6 +95,31 @@ describe("hiding a stopped session", () => {
     expect((await daemon.call("POST", `/v1/sessions/${id}/hide`, undefined, null)).status).toBe(401);
     expect((await daemon.call("GET", "/v1/sessions/hidden", undefined, null)).status).toBe(401);
     expect(daemon.services.sessions().map((session) => session.id)).toContain(id);
+  });
+});
+
+describe("hiding tells every open stream the new list", () => {
+  const MAX_HELLO_MS = 500;
+  const helloLists = (events: StreamEvent[]): string[][] =>
+    events.flatMap((event) => (event.type === "hello" ? [event.sessions.map((session) => session.id)] : []));
+
+  it("sends a hello without the chat to both clients at once, and one with it again on unhide", async () => {
+    const id = await seedStopped();
+    const first = await daemon.openStream();
+    const second = await daemon.openStream();
+    await waitUntil(() => helloLists(first.events).length === 1 && helloLists(second.events).length === 1);
+    expect(helloLists(second.events)[0]).toContain(id);
+    const startedAt = performance.now();
+    await expectApiOk(daemon, `/v1/sessions/${id}/hide`);
+    await waitUntil(() => helloLists(first.events).length === 2 && helloLists(second.events).length === 2);
+    const elapsedMs = performance.now() - startedAt;
+    expect(elapsedMs).toBeLessThan(MAX_HELLO_MS);
+    expect(helloLists(first.events)[1]).not.toContain(id);
+    expect(helloLists(second.events)[1]).not.toContain(id);
+    await expectApiOk(daemon, `/v1/sessions/${id}/unhide`);
+    await waitUntil(() => helloLists(first.events).length === 3 && helloLists(second.events).length === 3);
+    expect(helloLists(first.events)[2]).toContain(id);
+    expect(helloLists(second.events)[2]).toContain(id);
   });
 });
 

@@ -63,6 +63,17 @@
               "null"
             ]
           },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "slow",
+              "not-reachable",
+              "not-on-tailscale",
+              "daemon-not-running",
+              "refused",
+              "unknown"
+            ]
+          },
           "sessions": {
             "type": "integer",
             "minimum": 0,
@@ -84,6 +95,15 @@
               "macos",
               "linux"
             ]
+          },
+          "distro": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,39}$"
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
           }
         },
         "required": [

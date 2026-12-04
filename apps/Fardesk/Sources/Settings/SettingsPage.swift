@@ -14,6 +14,7 @@ enum SettingsPage: Hashable {
     case security
     case data
     case about
+    case licences
 }
 
 /// One row of the Settings list: a small black symbol and a plain title, like the iOS Settings app.
@@ -34,6 +35,17 @@ struct SettingsRow: View {
                 Text(detail).foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+extension View {
+    /// The title every Settings screen has: inline on iOS.
+    func settingsTitle(_ title: String) -> some View {
+        #if os(iOS)
+        navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+        #else
+        navigationTitle(title)
+        #endif
     }
 }
 
@@ -63,6 +75,7 @@ extension SettingsPage {
         case .security: SecuritySettings()
         case .data: DataSettings()
         case .about: AboutSettings()
+        case .licences: LicencesView()
         }
     }
 }

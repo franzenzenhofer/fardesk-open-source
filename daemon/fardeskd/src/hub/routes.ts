@@ -3,32 +3,43 @@ import type { Context } from "hono";
 import { MAX_ATTACHMENT_BYTES } from "../attachments/store.js";
 import { MAX_IMAGE_BYTES } from "../service/imageStore.js";
 import { MAX_UPDATE_PACKAGE_BYTES } from "../update/updater.js";
+import { MACHINE_UPDATE_PATH } from "../update/lifeline.js";
+import { MS_PER_SECOND } from "../core/time.js";
 import { MASTER_DEVICE_ID } from "../auth/deviceRegistry.js";
-import type { AuthService } from "../auth/service.js";
-import { FardeskError } from "../core/errors.js";
-import { rememberPeer } from "../server/authRoutes.js";
-import { PAIR_PATH, clientIp } from "../server/context.js";
+import { ACTING_DEVICE_HEADER } from "../server/context.js";
 import { MAX_JSON_BYTES, readBoundedBody } from "../server/boundedBody.js";
+import { errorBody } from "../server/errorBody.js";
 import type { Config } from "../config/config.js";
+import type { Logger } from "../core/log.js";
 import type { App, AppEnv } from "../server/context.js";
+import { answerLimitFor, readBoundedAnswer } from "./boundedAnswer.js";
 import { serveFromCache } from "./cached.js";
-import { decodeMachine, knownPeer, requireOnline } from "./guard.js";
+import { watchForward } from "./forwardLog.js";
+import { DEVICES_PATH } from "./devices.js";
+import { assertForwardable } from "./forwardRules.js";
+import { ATTACHMENT_UPLOAD_SEGMENT, IMAGE_SEGMENT, isLongAction, isSessionRoute } from "./transferRoutes.js";
+import { decodeMachine, knownPeer, requireOnline, requireReachable } from "./guard.js";
+import { HUB_QUEUE_HEADER } from "../contract/hubMessages.js";
+import { keep, keepable } from "./keepMessage.js";
+import { isNoAnswer } from "./presence.js";
 import type { Hub } from "./hub.js";
+import { RENAME_PATH, checkMachineRename, rememberRenamed } from "./renameCheck.js";
 import type { PeerMonitor } from "./monitor.js";
+import type { HeldMessage } from "./heldMessages.js";
 
-const SHORT_TIMEOUT_MS = 15_000;
-const LONG_TIMEOUT_MS = 120_000;
+const SHORT_TIMEOUT_MS = 30 * MS_PER_SECOND;
+const LONG_TIMEOUT_MS = 120 * MS_PER_SECOND;
 // /compact waits up to 180 s for the compact boundary, plus a resume of an ended session first.
-const COMPACT_TIMEOUT_MS = 240_000;
-// A release package (about 2 MB) goes up and down through the hub: machine/update and update/package.
-const LONG_ACTIONS = /\/(new|resume|takeover|fork|clear|attachments|image|machine\/update|update\/package)$/;
+const COMPACT_TIMEOUT_MS = 240 * MS_PER_SECOND;
+const COMPACT_SEGMENT = "compact";
 // Logout is about the caller's session with the hub itself (the peer token belongs to the hub, not to the
 // phone); the other /v1/auth/* routes (devices, revoke) are about the machine that is addressed.
 const HUB_OWN_AUTH = new Set(["/v1/auth/logout"]);
-// Device callers may only forward peer auth operations available to ordinary devices.
-const DEVICE_PEER_AUTH = new Set([PAIR_PATH, "/v1/auth/devices", "/v1/auth/revoke"]);
-const DEVICES_PATH = "/v1/devices";
-const DROPPED_HEADERS = new Set(["authorization", "host", "content-length", "connection", "transfer-encoding", "accept-encoding"]);
+// The acting-device header is the hub's to set: a caller's own copy never reaches a member. The ask to keep a message is
+// the hub's to read.
+const DROPPED_HEADERS = new Set(["authorization", "host", "content-length", "connection", "transfer-encoding", "accept-encoding", ACTING_DEVICE_HEADER, HUB_QUEUE_HEADER]);
+const BAD_GATEWAY = 502;
+const READS = new Set(["GET", "HEAD"]);
 
 type Target = { name: string; path: string; search: string; body: Uint8Array<ArrayBuffer> | undefined };
 type Ctx = Context<AppEnv>;
@@ -40,9 +51,9 @@ function parseTarget(url: URL): Omit<Target, "body"> {
 
 async function bodyOf(c: Ctx, path: string): Promise<Uint8Array<ArrayBuffer> | undefined> {
   if (c.req.method === "GET" || c.req.method === "HEAD") return undefined;
-  const attachment = c.req.method === "POST" && /^\/v1\/sessions\/[^/]+\/attachments$/.test(path);
-  const image = c.req.method === "POST" && /^\/v1\/sessions\/[^/]+\/image$/.test(path);
-  const update = c.req.method === "POST" && path === "/v1/machine/update";
+  const attachment = c.req.method === "POST" && isSessionRoute(path, ATTACHMENT_UPLOAD_SEGMENT);
+  const image = c.req.method === "POST" && isSessionRoute(path, IMAGE_SEGMENT);
+  const update = c.req.method === "POST" && path === MACHINE_UPDATE_PATH;
   const limit = update ? MAX_UPDATE_PACKAGE_BYTES : attachment ? MAX_ATTACHMENT_BYTES : image ? MAX_IMAGE_BYTES : MAX_JSON_BYTES;
   return readBoundedBody(c.req.raw, limit, attachment || image || update);
 }
@@ -56,66 +67,92 @@ async function local(app: App, c: Ctx, target: Target): Promise<Response> {
   return app.fetch(request, c.env);
 }
 
+/** The caller's headers for the member, plus the acting device when a paired device (not the master token) made the request. */
 function forwardHeaders(c: Ctx): Record<string, string> {
   const headers: Record<string, string> = {};
   c.req.raw.headers.forEach((value, key) => { if (!DROPPED_HEADERS.has(key)) headers[key] = value; });
+  const caller = c.get("deviceId");
+  if (caller !== MASTER_DEVICE_ID) headers[ACTING_DEVICE_HEADER] = caller;
   return headers;
 }
 
 function timeoutFor(path: string): number {
-  if (path.endsWith("/compact")) return COMPACT_TIMEOUT_MS;
-  return LONG_ACTIONS.test(path) ? LONG_TIMEOUT_MS : SHORT_TIMEOUT_MS;
+  if (isSessionRoute(path, COMPACT_SEGMENT)) return COMPACT_TIMEOUT_MS;
+  return isLongAction(path) ? LONG_TIMEOUT_MS : SHORT_TIMEOUT_MS;
 }
 
 async function forward(peer: PeerMonitor, c: Ctx, target: Target): Promise<Response> {
   const timeoutMs = timeoutFor(target.path);
   const response = await peer.call({ method: c.req.method, path: `${target.path}${target.search}`, headers: forwardHeaders(c), body: target.body, timeoutMs });
+  const limit = answerLimitFor(target.path);
+  const answer = await readBoundedAnswer(response, limit);
+  if (answer === null) return c.json(errorBody("internal", `${peer.name} answered with more than ${limit / 1_000_000} MB`), BAD_GATEWAY);
   const contentType = response.headers.get("content-type");
-  return new Response(await response.arrayBuffer(), { status: response.status, headers: contentType === null ? {} : { "content-type": contentType } });
+  return new Response(answer, { status: response.status, headers: contentType === null ? {} : { "content-type": contentType } });
 }
 
-type Handler = { app: App; hub: Hub; config: Config; auth: AuthService };
+type Handler = { app: App; hub: Hub; config: Config; log: Logger };
 
-/** The peer behind a public (bearer-less) pairing request: unknown and offline machines answer without naming any machine. */
-function anonymousPeer(hub: Hub, name: string): PeerMonitor {
+/** The forward itself is watched: when it fails, the hub logs why, how big the body was and how long it all took. */
+async function watched(handler: Handler, c: Ctx, peer: PeerMonitor, target: Target & { startedAt: number }): Promise<Response> {
+  const request = { peer: peer.name, method: c.req.method, path: target.path, bytes: target.body?.byteLength ?? null, startedAt: target.startedAt };
+  const watch = watchForward(handler.log, request);
   try {
-    const peer = knownPeer(hub, name);
-    requireOnline(peer);
-    return peer;
+    const answer = await forward(peer, c, target);
+    watch.answered(answer.status);
+    return answer;
   } catch (error) {
-    if (error instanceof FardeskError) throw new FardeskError(error.code, "no such machine is available");
+    watch.failed(error);
     throw error;
   }
 }
 
-async function viaPeer({ app, hub, config, auth }: Handler, c: Ctx, target: Target): Promise<Response> {
-  const caller = c.get("deviceId") as string | undefined;
-  if (caller !== MASTER_DEVICE_ID && /^\/+v1\/+auth(?:\/|$)/i.test(decodeMachine(target.path)) && !DEVICE_PEER_AUTH.has(target.path)) {
-    throw new FardeskError("unauthorized", "the hub master token is required for this peer operation");
+/** The forward; one that got no answer at all (the member went away meanwhile) is kept when the app asked for it. */
+async function watchedOrKept(handler: Handler, c: Ctx, peer: PeerMonitor, target: Target & { startedAt: number; kept: HeldMessage | null }): Promise<Response> {
+  try {
+    return await watched(handler, c, peer, target);
+  } catch (error) {
+    if (target.kept === null || !isNoAnswer(error)) throw error;
+    return keep(c, handler.hub, peer, target.kept);
   }
-  if (caller === undefined && target.path === PAIR_PATH) await auth.verifyPairingCaller(clientIp(c)).catch(rememberPeer(c));
-  const peer = caller === undefined ? anonymousPeer(hub, target.name) : knownPeer(hub, target.name);
+}
+
+async function viaPeer(handler: Handler, c: Ctx, target: Target & { startedAt: number }): Promise<Response> {
+  const { app, hub, config } = handler;
+  assertForwardable(c.get("deviceId"), target.path);
+  const peer = knownPeer(hub, target.name);
   if (c.req.method === "POST" && target.path === DEVICES_PATH) {
     const own = await local(app, c, target);
     if (!own.ok) return own;
   }
-  requireOnline(peer);
+  // Feature "hub-message-queue": a message the app asked the hub to keep waits on the hub while the member is away, and
+  // behind one that already waits for the same chat (the order holds).
+  const kept = keepable(c, target.path, target.body, forwardHeaders(c));
+  if (kept !== null && (!peer.status().online || hub.held.waits(peer.name, kept.sessionId))) return keep(c, hub, peer, kept);
+  // A read is answered from the last probe; an owner action asks a peer that probe counted away once more first.
+  if (READS.has(c.req.method)) requireOnline(peer);
+  else await requireReachable(peer);
   const search = new URL(c.req.url).searchParams;
   if (c.req.method === "GET") {
     const cached = await serveFromCache(peer, target.path, search, config.activityPageLimit);
     if (cached !== null) return cached;
   }
-  return forward(peer, c, target);
+  const answer = await watchedOrKept(handler, c, peer, { ...target, kept });
+  return c.req.method === "POST" && target.path === RENAME_PATH ? rememberRenamed(peer, answer) : answer;
 }
 
 async function handle(handler: Handler, c: Ctx): Promise<Response> {
+  const startedAt = Date.now();
   const route = parseTarget(new URL(c.req.url));
-  const target = { ...route, body: await bodyOf(c, route.path) };
+  const target = { ...route, body: await bodyOf(c, route.path), startedAt };
+  if (c.req.method === "POST" && target.path === RENAME_PATH) checkMachineRename(handler.hub, target.name, target.body);
   if (target.name === handler.config.name || HUB_OWN_AUTH.has(target.path)) return local(handler.app, c, target);
   return viaPeer(handler, c, target);
 }
 
-export function registerHubRoutes(app: App, hub: Hub, config: Config, auth: AuthService): void {
+export function registerHubRoutes(app: App, hub: Hub, config: Config, log: Logger): void {
   app.get("/v1/hub", (c) => c.json(hub.state()));
-  app.all("/m/:machine/*", async (c) => handle({ app, hub, config, auth }, c));
+  // Feature "hub-message-queue": what became of the messages this device asked the hub to keep (contract/hubMessages.ts).
+  app.get("/v1/hub/messages", (c) => c.json({ messages: hub.held.outcomes(c.get("deviceId")) }));
+  app.all("/m/:machine/*", async (c) => handle({ app, hub, config, log }, c));
 }

@@ -1,13 +1,18 @@
-// "Update all": find the newest version in the fleet, take that machine's release package and hand it to every older machine.
+// "Update all": find the newest version in the fleet that a machine can prove with a package that passes this machine's
+// check, take that package and hand it to every older machine. A holder that cannot is skipped and named in its row.
 // The machine that runs this (the hub) is updated last, because its own restart ends the request.
 import type { UpdateAllMachine, UpdateAllResult } from "../contract/schema.js";
 import type { Machine as FleetMember } from "../coordinator/local.js";
 import { FardeskError } from "../core/errors.js";
 import { compareVersions, isOlder } from "../core/semver.js";
-import { sha256Hex } from "./ownPackage.js";
+import { sha256Hex } from "../auth/tokenCrypto.js";
+import type { MachineEndpoint } from "../coordinator/types.js";
+import type { ReleaseSignature } from "./signature.js";
 
 type Seen = { name: string; endpoint: FleetMember["endpoint"]; version: string | null; problem: string | null };
-type Package = { bytes: Uint8Array; sha256: string };
+type Package = { bytes: Uint8Array; sha256: string; signature: string | null };
+/** This machine's signature check (Services.verifyUpdatePackage): the signed statement, null when it trusts no key, 403 when the check fails. */
+export type PackageCheck = (bytes: Uint8Array, signature: string | null) => ReleaseSignature | null;
 
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : "request failed");
 
@@ -23,31 +28,63 @@ async function inspect(member: FleetMember): Promise<Seen> {
   }
 }
 
-function newestOf(seen: Seen[]): { version: string; holders: Seen[] } {
-  const versions = seen.flatMap((entry) => (entry.version === null ? [] : [entry.version]));
-  const [first, ...rest] = versions;
-  if (first === undefined) throw new FardeskError("unsupported", "no machine of this fleet could be read, so there is nothing to update from");
-  const version = rest.reduce((best, candidate) => (compareVersions(candidate, best) > 0 ? candidate : best), first);
-  return { version, holders: seen.filter((entry) => entry.version === version) };
+type Readable = Seen & { version: string; endpoint: MachineEndpoint };
+
+/** Every machine that told its version, newest first (the given order among equals): the holders to take a package from. */
+function ranked(seen: Seen[]): Readable[] {
+  const readable = seen.filter((entry): entry is Readable => entry.version !== null && entry.endpoint !== null);
+  if (readable.length === 0) throw new FardeskError("unsupported", "no machine could be read, so there is nothing to update from");
+  return [...readable].sort((a, b) => compareVersions(b.version, a.version));
 }
 
-async function fetchPackage(holders: Seen[]): Promise<{ source: string; pack: Package }> {
-  const reasons: string[] = [];
+/** The package of one holder with its signature (null: none, or the holder is older than `signed-update`), checked by this machine. */
+async function packageOf(endpoint: MachineEndpoint, version: string, check: PackageCheck): Promise<Package> {
+  const bytes = await endpoint.updatePackage();
+  const signature = await endpoint.updateSignature();
+  // While this machine trusts a key, a package that fails the check reaches no machine, also no older one that checks nothing itself.
+  const signed = check(bytes, signature);
+  // Stops a holder that reports the newest version but hands over a package signed for another one.
+  if (signed !== null && signed.version !== version) throw new FardeskError("forbidden", `it reports version ${version}, but its package is signed for version ${signed.version}`);
+  return { bytes, sha256: sha256Hex(bytes), signature };
+}
+
+type Source = { holder: Readable; pack: Package | null; skipped: Map<string, string> };
+
+/**
+ * The newest holder whose package verifies (L-5). A holder that reports a version it cannot prove (no package, no
+ * signature, a package signed for another version) is skipped, and the next one is asked, also one of an older version.
+ * A holder that no other machine is older than needs no package. The run fails only when every holder that was needed
+ * failed; a machine that tells a version it cannot prove then blocks nothing but its own row.
+ */
+async function findSource(holders: Readable[], check: PackageCheck): Promise<Source> {
+  const skipped = new Map<string, string>();
   for (const holder of holders) {
+    if (skipped.has(holder.name)) continue;
+    const behind = holders.some((other) => !skipped.has(other.name) && isOlder(other.version, holder.version));
+    if (!behind) {
+      if (skipped.size === 0) return { holder, pack: null, skipped };
+      continue;
+    }
     try {
-      const bytes = await holder.endpoint?.updatePackage();
-      if (bytes !== undefined) return { source: holder.name, pack: { bytes, sha256: sha256Hex(bytes) } };
+      return { holder, pack: await packageOf(holder.endpoint, holder.version, check), skipped };
     } catch (error) {
-      reasons.push(`${holder.name}: ${reasonOf(error)}`);
+      skipped.set(holder.name, reasonOf(error));
     }
   }
-  throw new FardeskError("not_found", `no machine with the newest version can give its release package (${reasons.join("; ")})`);
+  const reasons = [...skipped].map(([name, reason]) => `${name}: ${reason}`);
+  throw new FardeskError("not_found", `no machine can give a release package that verifies, so no machine was updated (${reasons.join("; ")})`);
+}
+
+function skippedRow(entry: Seen, version: string, reason: string): UpdateAllMachine {
+  const base = { name: entry.name, from: entry.version };
+  if (entry.version === version) return { ...base, result: "current", message: `already on ${version}; its package was skipped as the source of the update: ${reason}` };
+  return { ...base, result: "failed", message: `${entry.name} was skipped as the source of the update: ${reason}` };
 }
 
 async function push(target: Seen, version: string, pack: Package): Promise<UpdateAllMachine> {
   const base = { name: target.name, from: target.version };
   try {
-    await target.endpoint?.startUpdate(pack.bytes, pack.sha256);
+    await target.endpoint?.startUpdate(pack.bytes, pack.sha256, pack.signature);
     return { ...base, result: "started", message: `installing ${version}, restarts when done` };
   } catch (error) {
     return { ...base, result: "failed", message: `${target.name} refused the update: ${reasonOf(error)}` };
@@ -60,26 +97,26 @@ function settled(entry: Seen, version: string): UpdateAllMachine | null {
   return null;
 }
 
-/** The machines come with this machine first; `localName` is the one that restarts itself, so it goes last. */
-export async function updateAll(fleet: FleetMember[], localName: string): Promise<UpdateAllResult> {
+/**
+ * The machines come with this machine first; `localName` is the one that restarts itself, so it goes last. `check` is
+ * this machine's signature check: the package is checked here once, and again by every receiver that trusts a key.
+ */
+export async function updateAll(fleet: FleetMember[], localName: string, check: PackageCheck): Promise<UpdateAllResult> {
   const seen = await Promise.all(fleet.map(inspect));
-  const { version, holders } = newestOf(seen);
+  const { holder, pack, skipped } = await findSource(ranked(seen), check);
+  const version = holder.version;
   const results = new Map<string, UpdateAllMachine>();
   const outdated: Seen[] = [];
   for (const entry of seen) {
-    const done = settled(entry, version);
+    const reason = skipped.get(entry.name);
+    const done = reason === undefined ? settled(entry, version) : skippedRow(entry, version, reason);
     if (done === null) outdated.push(entry);
     else results.set(entry.name, done);
   }
-  const first = holders[0];
-  if (first === undefined) throw new FardeskError("internal", "no machine holds the newest version");
-  let source = first.name;
-  if (outdated.length > 0) {
-    const fetched = await fetchPackage(holders);
-    source = fetched.source;
+  if (pack !== null) {
     const peers = outdated.filter((entry) => entry.name !== localName);
-    for (const result of await Promise.all(peers.map(async (entry) => push(entry, version, fetched.pack)))) results.set(result.name, result);
-    for (const entry of outdated.filter((candidate) => candidate.name === localName)) results.set(entry.name, await push(entry, version, fetched.pack));
+    for (const result of await Promise.all(peers.map(async (entry) => push(entry, version, pack)))) results.set(result.name, result);
+    for (const entry of outdated.filter((candidate) => candidate.name === localName)) results.set(entry.name, await push(entry, version, pack));
   }
-  return { source, version, machines: fleet.flatMap((member) => results.get(member.name) ?? []) };
+  return { source: holder.name, version, machines: fleet.flatMap((member) => results.get(member.name) ?? []) };
 }

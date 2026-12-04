@@ -1,96 +1,168 @@
-// The session store: live processes (registry) + transcripts -> contract SessionSummary, kept current
-// by a poll cycle, per-session transcript tailers and overlay readers (owned, busy, pending, muted).
-import type { Activity, RecentFolders, SessionStatus, SessionSummary } from "../contract/schema.js";
+// The session store: one list over the sources of every agent (PLAN-AGENT-ADAPTERS). Each source knows its sessions as
+// facts; the store adds the overlays the core owns (agent, label, mute, automatic colour, family), publishes what changed and
+// answers lists, finds, feeds and details by routing to the source that owns the session.
+import { AGENT_ADAPTERS } from "../agents/registry.js";
+import type { AgentSource, SessionFacts, SessionSource, SourceEvents, SourceRecord } from "../agents/types.js";
+import type { Activity, ActivityDetail, RecentFolders, SessionStatus, SessionSummary } from "../contract/schema.js";
 import { FardeskError } from "../core/errors.js";
-import type { TranscriptLine } from "../transcript/index.js";
-import type { LiveProcess } from "./claudeRegistry.js";
-import type { PendingKind } from "./status.js";
-import { createEndedCache } from "./endedCache.js";
-import { publishEntry, refreshStore, stopTailer } from "./storeCycle.js";
-import type { StoreContext, StoreDeps, StoreEntry } from "./storeEntry.js";
+import { decorate } from "./decorate.js";
+import { commonFolders, startFolders, tidyHere } from "./startFolders.js";
+import type { PendingKind, StoreDeps } from "./storeDeps.js";
 
 const STATUS_ORDER: Record<SessionStatus, number> = { waiting: 0, working: 1, idle: 2, ended: 3 };
 
 export type { PendingKind, StoreDeps };
 
-export type SessionRecord = {
-  summary: SessionSummary;
-  transcriptPath: string | null;
-  process: LiveProcess | null;
-  permissionMode: string | null;
-  /** The Claude home folder (path) the session was found in. */
-  home: string | null;
-};
+/** What the store knows about a session: its summary, the agent it belongs to, and the agent's own facts about it (null where it has none). */
+export type SessionRecord = SourceRecord & { summary: SessionSummary; agent: string };
+
+export type DetailLimits = { maxOutputLines: number; maxDiffLines: number };
 
 export type SessionStore = {
   list(): SessionSummary[];
   find(sessionId: string): SessionRecord | undefined;
   get(sessionId: string): SessionRecord;
   activities(sessionId: string): Activity[];
-  lines(sessionId: string): TranscriptLine[];
+  /** The raw rows the detail of a session is built from; empty for an agent without such rows. */
+  lines(sessionId: string): readonly unknown[];
+  /** The detail of one feed row; `not_found` for a session or row the agent has no detail for. */
+  detail(sessionId: string, activityId: string, limits: DetailLimits): ActivityDetail;
   recentFolders(): RecentFolders;
+  /** How many live sessions the last refresh could not read (a registry file that is not valid): they are missing from the list. */
+  unreadable(): number;
+  /** The facts of the session depend on something that changed: its source builds them again, then they are published. */
   recompute(sessionId: string): void;
+  /** The source already has new facts for the session: publish them. */
+  changed(sessionId: string): void;
   refresh(): void;
+  /** What the timer tick does, run now: no full transcript scan. Errors are logged, never thrown. */
+  poll(): void;
   close(): void;
 };
 
-type Visible = StoreEntry & { current: SessionSummary };
+type Shown = { agent: string; source: SessionSource; summary: SessionSummary };
+
+type Context = {
+  deps: StoreDeps;
+  /** Set once, right after the context exists: a source made by the default path reports back into it. */
+  sources: readonly AgentSource[];
+  shown: Map<string, Shown>;
+  /** What clients were last told about each session, as JSON. */
+  published: Map<string, string>;
+};
 
 const byNewest = (a: SessionSummary, b: SessionSummary): number => Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
 const byOrder = (a: SessionSummary, b: SessionSummary): number => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || byNewest(a, b);
-const isVisible = (entry: StoreEntry | undefined): entry is Visible => entry?.current != null;
 
-function recordOf(entry: Visible): SessionRecord {
-  const { current: summary, ref, process } = entry;
-  return { summary, transcriptPath: ref?.path ?? null, process, permissionMode: entry.summary?.permissionMode ?? null, home: entry.home };
+function shownOf(ctx: Context, sessionId: string): Shown {
+  const shown = ctx.shown.get(sessionId);
+  if (shown === undefined) throw new FardeskError("not_found", `no session ${sessionId}`);
+  return shown;
 }
 
-function visible(ctx: StoreContext, sessionId: string): Visible {
-  const entry = ctx.entries.get(sessionId);
-  if (!isVisible(entry)) throw new FardeskError("not_found", `no session ${sessionId}`);
-  return entry;
+function recordOf({ agent, source, summary }: Shown): SessionRecord {
+  return { transcriptPath: null, process: null, permissionMode: null, home: null, ...source.record?.(summary.id), summary, agent };
 }
 
-function linesOf(ctx: StoreContext, entry: Visible): TranscriptLine[] {
-  if (entry.tailer !== null) return entry.tailer.lines();
-  return entry.ref === null ? [] : ctx.ended.read(entry.ref, entry.current.cwd).lines;
+function recentFoldersOf(ctx: Context): RecentFolders {
+  const sessions = [...ctx.shown.values()].map((shown) => shown.summary);
+  const nowMs = (ctx.deps.now ?? Date.now)();
+  const tidy = ctx.deps.tidyFolders === true ? tidyHere(nowMs) : null;
+  return startFolders(sessions, { limit: ctx.deps.limits.maxFolders, common: ctx.deps.commonFolders?.() ?? commonFolders(), now: new Date(nowMs).toISOString(), tidy });
 }
 
-function summaries(ctx: StoreContext): SessionSummary[] {
-  return [...ctx.entries.values()].flatMap((entry) => (entry.current === null ? [] : [entry.current]));
-}
+type Listed = { agent: string; source: SessionSource; facts: SessionFacts };
 
-function activitiesOf(ctx: StoreContext, sessionId: string): Activity[] {
-  const entry = visible(ctx, sessionId);
-  if (entry.tailer !== null) return entry.activities;
-  return entry.ref === null ? [] : ctx.ended.read(entry.ref, entry.current.cwd).activities;
-}
-
-function recentFoldersOf(ctx: StoreContext): RecentFolders {
-  const seen = new Set<string>();
-  const folders = summaries(ctx)
-    .sort(byNewest)
-    .filter((session) => !seen.has(session.cwd) && seen.add(session.cwd))
-    .slice(0, ctx.deps.limits.maxFolders)
-    .map((session) => ({ path: session.cwd, lastUsedAt: session.updatedAt }));
-  return { folders };
-}
-
-function startPolling(ctx: StoreContext): () => void {
-  const { deps } = ctx;
-  const refresh = (): void => {
-    try {
-      refreshStore(ctx);
-    } catch (error) {
-      deps.log.error("session_refresh_failed", { error: String(error) });
+/** Every listed session once: when two sources list one id the first source wins, and the clash is logged. */
+function mergedFacts(ctx: Context): Map<string, Listed> {
+  const merged = new Map<string, Listed>();
+  for (const { agent, source } of ctx.sources) {
+    for (const facts of source.list()) {
+      const known = merged.get(facts.id);
+      if (known === undefined) merged.set(facts.id, { agent, source, facts });
+      else ctx.deps.log.warn("session_id_collision", { sessionId: facts.id, kept: known.agent, ignored: agent });
     }
-  };
+  }
+  return merged;
+}
+
+/** Every session that exists, read or not. */
+const presentIds = (ctx: Context, merged: ReadonlyMap<string, Listed>): string[] => [...new Set([...merged.keys(), ...ctx.sources.flatMap(({ source }) => source.present?.() ?? [])])];
+
+/** Every read session gets its family (sessions/familyStore.ts), then its automatic colour, oldest first (colour/autoColourStore.ts). */
+function assignAutoColours(ctx: Context, merged: ReadonlyMap<string, Listed>): void {
+  const present = presentIds(ctx, merged);
+  ctx.deps.families?.assign([...merged.values()].map(({ facts }) => ({ id: facts.id, cwd: facts.cwd })), present);
+  const { families } = ctx.deps;
+  const read = [...merged.values()].map(({ facts }) => ({ id: facts.id, startedAtMs: Date.parse(facts.startedAt), userColor: ctx.deps.labelOf(facts.id).color, family: families?.familyOf(facts.id) ?? null }));
+  ctx.deps.autoColors.assign(read, present, families);
+}
+
+/** Remembers `next` and tells the bus when it differs from what was published last. */
+function publishIfChanged(ctx: Context, next: Shown): void {
+  const { summary } = next;
+  ctx.shown.set(summary.id, next);
+  const json = JSON.stringify(summary);
+  if (ctx.published.get(summary.id) === json) return;
+  ctx.published.set(summary.id, json);
+  ctx.deps.bus.publish({ type: "session", session: summary });
+}
+
+function summaryOf(ctx: Context, agent: string, facts: SessionFacts): SessionSummary {
+  const { deps } = ctx;
+  const family = deps.families?.familyOf(facts.id) ?? null;
+  const dismissed = facts.attentionId !== undefined && deps.dismissals?.isDismissed(facts.id, facts.attentionId) === true;
+  return decorate(facts, agent, { label: deps.labelOf(facts.id), muted: deps.isMuted(facts.id), autoColor: deps.autoColors.get(facts.id), family, dismissed });
+}
+
+function publishAll(ctx: Context): void {
+  const merged = mergedFacts(ctx);
+  assignAutoColours(ctx, merged);
+  ctx.shown.clear();
+  for (const { agent, source, facts } of merged.values()) publishIfChanged(ctx, { agent, source, summary: summaryOf(ctx, agent, facts) });
+  // A dismissed wait that is over is forgotten (#260): the chat's next wait shows as normal.
+  ctx.deps.dismissals?.keepCurrent(new Map([...merged.values()].map(({ facts }) => [facts.id, facts.attentionId])));
+  const present = new Set(presentIds(ctx, merged));
+  for (const id of ctx.published.keys()) if (!present.has(id)) ctx.published.delete(id);
+}
+
+/** Refreshes every source; one that fails is logged and never keeps the others from being read. Returns the failures. */
+function refreshSources(ctx: Context, full: boolean): Error[] {
+  const failures: Error[] = [];
+  for (const { agent, source } of ctx.sources) {
+    try {
+      source.refresh(full);
+    } catch (error) {
+      ctx.deps.log.error("session_refresh_failed", { agent, error: String(error) });
+      failures.push(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+  publishAll(ctx);
+  for (const { source } of ctx.sources) source.afterPublish?.();
+  return failures;
+}
+
+/** An asked-for refresh follows an event (a session started or ended, an action ran): everything is looked at. */
+function refreshNow(ctx: Context, full: boolean): void {
+  const [first] = refreshSources(ctx, full);
+  if (first !== undefined) throw first;
+}
+
+function republish(ctx: Context, sessionId: string, rebuild: boolean): void {
+  const shown = ctx.shown.get(sessionId);
+  if (shown === undefined) return;
+  if (rebuild) shown.source.recompute?.(sessionId);
+  const facts = shown.source.find(sessionId);
+  if (facts !== undefined) publishIfChanged(ctx, { ...shown, summary: summaryOf(ctx, shown.agent, facts) });
+}
+
+function startPolling(ctx: Context): () => void {
+  const { deps } = ctx;
   const unsubscribe = deps.bus.subscribe((event) => {
     if (event.type !== "activity" || (event.activity.kind !== "permission" && event.activity.kind !== "question" && event.activity.kind !== "dialog")) return;
-    const entry = ctx.entries.get(event.sessionId);
-    if (entry !== undefined) publishEntry(ctx, entry);
+    republish(ctx, event.sessionId, true);
   });
-  const timer = setInterval(refresh, deps.registryPollMs);
+  const timer = setInterval(() => { pollOnce(ctx); }, deps.registryPollMs);
   timer.unref();
   return (): void => {
     clearInterval(timer);
@@ -98,30 +170,53 @@ function startPolling(ctx: StoreContext): () => void {
   };
 }
 
-export function createSessionStore(deps: StoreDeps): SessionStore {
-  const ctx: StoreContext = { deps, entries: new Map(), acceptingHomes: new Set(), ended: createEndedCache() };
-  refreshStore(ctx);
-  const stopPolling = startPolling(ctx);
+// One timer tick, also callable on demand ("something just changed": a Stop hook, a delivered message): reads the
+// registries and the known transcripts, no full scan.
+function pollOnce(ctx: Context): void {
+  refreshSources(ctx, false);
+}
+
+/** The sources every agent adapter lists on this machine, for a store that is not handed its own (tests, a bare store). */
+function defaultSources(deps: StoreDeps, events: SourceEvents): AgentSource[] {
+  return AGENT_ADAPTERS.flatMap((adapter) => {
+    const source = adapter.createSource(deps, events);
+    return source === null ? [] : [{ agent: adapter.descriptor.id, source }];
+  });
+}
+
+function storeOf(ctx: Context, stopPolling: () => void): SessionStore {
+  const sourceOf = (sessionId: string): SessionSource => shownOf(ctx, sessionId).source;
   return {
-    list: (): SessionSummary[] => summaries(ctx).sort(byOrder),
-    find(sessionId): SessionRecord | undefined {
-      const entry = ctx.entries.get(sessionId);
-      return isVisible(entry) ? recordOf(entry) : undefined;
+    list: (): SessionSummary[] => [...ctx.shown.values()].map((shown) => shown.summary).sort(byOrder),
+    find: (sessionId): SessionRecord | undefined => {
+      const shown = ctx.shown.get(sessionId);
+      return shown === undefined ? undefined : recordOf(shown);
     },
-    get: (sessionId): SessionRecord => recordOf(visible(ctx, sessionId)),
-    activities: (sessionId): Activity[] => activitiesOf(ctx, sessionId),
-    lines: (sessionId): TranscriptLine[] => linesOf(ctx, visible(ctx, sessionId)),
+    get: (sessionId): SessionRecord => recordOf(shownOf(ctx, sessionId)),
+    activities: (sessionId): Activity[] => [...sourceOf(sessionId).activities(sessionId)],
+    lines: (sessionId): readonly unknown[] => sourceOf(sessionId).lines?.(sessionId) ?? [],
+    detail(sessionId, activityId, limits): ActivityDetail {
+      const source = sourceOf(sessionId);
+      if (source.detail === undefined) throw new FardeskError("not_found", `No activity ${activityId}`);
+      return source.detail(sessionId, activityId, limits);
+    },
     recentFolders: (): RecentFolders => recentFoldersOf(ctx),
-    recompute(sessionId): void {
-      const entry = ctx.entries.get(sessionId);
-      if (entry !== undefined) publishEntry(ctx, entry);
-    },
-    refresh: (): void => {
-      refreshStore(ctx);
-    },
+    unreadable: (): number => ctx.sources.reduce((total, { source }) => total + source.unreadable(), 0),
+    recompute: (sessionId): void => { republish(ctx, sessionId, true); },
+    changed: (sessionId): void => { republish(ctx, sessionId, false); },
+    refresh: (): void => { refreshNow(ctx, true); },
+    poll: (): void => { pollOnce(ctx); },
     close(): void {
       stopPolling();
-      for (const entry of ctx.entries.values()) stopTailer(entry);
+      for (const { source } of ctx.sources) source.close();
     },
   };
+}
+
+/** `sources`: what the agents of this machine list; absent, the store lists what every known agent adapter finds in `deps`. */
+export function createSessionStore(deps: StoreDeps, sources?: readonly AgentSource[]): SessionStore {
+  const ctx: Context = { deps, sources: [], shown: new Map(), published: new Map() };
+  ctx.sources = sources ?? defaultSources(deps, { changed: (sessionId) => { republish(ctx, sessionId, false); } });
+  refreshNow(ctx, false);
+  return storeOf(ctx, startPolling(ctx));
 }

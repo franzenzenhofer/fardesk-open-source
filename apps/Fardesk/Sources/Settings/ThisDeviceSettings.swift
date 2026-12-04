@@ -7,6 +7,7 @@ struct ThisDeviceSettings: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @State private var registration: Registration?
+    @State private var pairedSince: [(machine: String, since: Date)] = []
 
     /// Where notifications stand on this device, in words a non-specialist can act on.
     enum Registration: Equatable {
@@ -14,9 +15,12 @@ struct ThisDeviceSettings: View {
         case waiting
         case blocked
         case notAsked
+        /// The Mac app registers for no push at all: it has no notification state to show.
+        case notOnThisMac
 
         var text: String {
             switch self {
+            case .notOnThisMac: "Not on this Mac"
             case .on: "On"
             case .waiting: "Waiting for Apple"
             case .blocked: "Off in System Settings"
@@ -26,10 +30,11 @@ struct ThisDeviceSettings: View {
 
         var explanation: String {
             switch self {
+            case .notOnThisMac: "Fardesk on the Mac gets no notifications. They go to your iPhone or iPad."
             case .on: "Notifications can reach this device."
-            case .waiting: "Allowed. Apple has not given this device its address yet; this usually takes a moment."
-            case .blocked: "Fardesk is not allowed to send notifications. Turn them on in System Settings."
-            case .notAsked: "Fardesk has not asked for permission yet. It asks when you first pair a machine."
+            case .waiting: "Allowed. Apple has not sent this device its address yet. Wait a moment."
+            case .blocked: "Notifications are off. Turn them on in System Settings."
+            case .notAsked: "Fardesk asks for permission when you first pair a machine."
             }
         }
 
@@ -50,17 +55,39 @@ struct ThisDeviceSettings: View {
             } footer: {
                 SettingsFooter(registration?.explanation ?? "The name is how your machines list this device.")
             }
+            if !pairedSince.isEmpty {
+                Section {
+                    ForEach(pairedSince, id: \.machine) { item in
+                        LabeledContent(item.machine, value: item.since.formatted(date: .abbreviated, time: .omitted))
+                    }
+                } header: {
+                    Text("Paired since")
+                }
+            }
             if registration == .blocked, let url = Self.systemSettingsURL {
                 Section { Button("Open System Settings") { openURL(url) } }
             }
         }
-        .navigationTitle("This device")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .settingsTitle("This device")
         .task {
+            #if os(macOS)
+            registration = .notOnThisMac
+            #else
             let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
             registration = .from(status, hasToken: AppServices.shared.apnsToken != nil)
+            #endif
+        }
+        .task(id: model.isDemo) { await readPairedSince() }
+    }
+
+    /// When each machine first knew this device: the machine's own list of signed-in devices, this device's row.
+    private func readPairedSince() async {
+        guard !model.isDemo else { return }
+        for await machine in model.deviceUpdates() {
+            guard let own = machine.devices.first(where: \.current) else { continue }
+            pairedSince.removeAll { $0.machine == machine.machineName }
+            pairedSince.append((machine: machine.machineName, since: own.createdAt))
+            pairedSince.sort { $0.machine < $1.machine }
         }
     }
 

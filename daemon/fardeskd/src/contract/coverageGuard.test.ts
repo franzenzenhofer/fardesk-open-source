@@ -71,6 +71,8 @@ function shownKeys(value: Json, tag: string, prop: string, out: Set<string>): vo
   else if (Array.isArray(value)) {
     for (const item of value as readonly Json[]) shownKeys(item, tag, prop, out);
   } else if (isObject(value)) {
+    // A nullable object field shows its value shape with any object (the emoji pair of a label).
+    out.add(keyOf(tag, prop, ":value"));
     for (const childTag of instanceTags(value)) {
       for (const [childProp, child] of Object.entries(value)) shownKeys(child, childTag, childProp, out);
     }
@@ -106,6 +108,7 @@ describe("fixture coverage guard", () => {
       valueKey("", "decision", "approve_bypass"),
       valueKey("", "decision", "approve_manual"),
       valueKey("", "decision", "revise"),
+      valueKey("", "decision", "approve_auto"),
     ]);
   });
 });

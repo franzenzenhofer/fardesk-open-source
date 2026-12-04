@@ -28,7 +28,8 @@ struct StateToneTests {
         #expect(StateTone(outbox: .queued(waitingFor: nil)) == .inactive)
         #expect(StateTone(outbox: .queued(waitingFor: "Mac")) == .inactive)
         #expect(StateTone(outbox: .sending) == .inactive)
-        #expect(StateTone(outbox: .sent) == .ok)
+        #expect(StateTone(outbox: .sent) == .inactive, "the computer has it: one grey check, not green")
+        #expect(StateTone(outbox: .delivered) == .inactive)
         #expect(StateTone(outbox: .failed("offline")) == .broken)
     }
 

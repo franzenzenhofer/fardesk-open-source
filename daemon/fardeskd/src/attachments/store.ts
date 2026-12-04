@@ -7,6 +7,9 @@ import { attachmentResultSchema } from "../contract/schema.js";
 import type { AttachmentResult } from "../contract/schema.js";
 import { FardeskError } from "../core/errors.js";
 import { readJsonState, writeJsonState } from "../core/jsonState.js";
+import { measurePicture, type MeasuredPicture } from "./measure.js";
+import { createLateMeasure, type LateMeasure } from "./lateMeasure.js";
+import { createPictureIndex, type PictureIndex } from "./pictureIndex.js";
 
 export const MAX_ATTACHMENT_BYTES = 20_000_000;
 /** All attachments of one session together. */
@@ -45,6 +48,17 @@ export type AttachmentStore = {
   resolve(sessionId: string, ids: string[]): StoredAttachment[];
   /** The stored file at exactly this path, uploaded to this session; `not_found` for any other path. */
   readByPath(sessionId: string, path: string): { mediaType: string; bytes: Uint8Array<ArrayBuffer> };
+  /** Size and preview of the picture at this path of this session; null for no such picture or one that cannot be measured. */
+  picture: (sessionId: string, path: string) => MeasuredPicture | null;
+};
+
+// Other extensions that name the same type as the daemon's own: a name ending in one of them gets the daemon's
+// extension instead of a second one ("picture-1.jpeg" is stored as "picture-1.jpg", not "picture-1.jpeg.jpg").
+const EXTENSION_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  ".jpg": [".jpeg", ".jpe"],
+  ".heic": [".heif"],
+  ".m4a": [".mp4"],
+  ".wav": [".wave"],
 };
 
 export function mediaInfo(mediaType: string): MediaInfo {
@@ -54,7 +68,10 @@ export function mediaInfo(mediaType: string): MediaInfo {
 export function safeName(filename: string | null, extension: string): string {
   const base = basename((filename ?? "").replaceAll("\\", "/")).replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "");
   const stem = (base.length === 0 ? FALLBACK_NAME : base).slice(0, MAX_NAME_LENGTH);
-  return extension === "" || extname(stem).toLowerCase() === extension ? stem : `${stem}${extension}`;
+  const own = extname(stem);
+  if (extension === "" || own.toLowerCase() === extension) return stem;
+  const alias = EXTENSION_ALIASES[extension]?.includes(own.toLowerCase()) ?? false;
+  return `${alias ? stem.slice(0, -own.length) : stem}${extension}`;
 }
 
 const stamp = (now: Date): string => now.toISOString().replace(/[-:.]/g, "");
@@ -96,6 +113,17 @@ function checkUpload(mediaType: string, bytes: Uint8Array): MediaInfo {
   return info;
 }
 
+/** Throws when `.fardesk` or `.fardesk/attachments` in the chat's folder is a symbolic link: a cloned repository could aim uploads at a folder of its choice (SEC-16). */
+function refuseSymlinkedParts(cwd: string): void {
+  for (const part of [FARDESK_DIR, CWD_DIR]) {
+    try {
+      if (lstatSync(join(cwd, part)).isSymbolicLink()) throw new FardeskError("internal", `${part} in the chat's folder is a symbolic link`);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+}
+
 // A `*` .gitignore in the .fardesk folder keeps a `git add -A` of the user's project from picking uploads up.
 function ensureGitignore(cwd: string): void {
   const dir = join(cwd, FARDESK_DIR);
@@ -111,6 +139,7 @@ function ensureGitignore(cwd: string): void {
 function place(stateDir: string, target: { sessionId: string; cwd: string }, fileName: string, bytes: Uint8Array): string {
   if (isDirectory(target.cwd)) {
     try {
+      refuseSymlinkedParts(target.cwd);
       ensureGitignore(target.cwd);
       return writeUnique(join(target.cwd, CWD_DIR), fileName, bytes);
     } catch {
@@ -124,6 +153,8 @@ export function createAttachmentStore(options: AttachmentStoreOptions): Attachme
   const indexPath = join(options.stateDir, INDEX_FILE);
   const now = options.now ?? ((): Date => new Date());
   const index: Index = readJsonState(indexPath, indexSchema, "attachment index", { attachments: {} });
+  const pictures = createPictureIndex(options.stateDir);
+  const late = createLateMeasure(pictures, (stored) => readStored(index, stored.sessionId, stored.path).bytes);
   return {
     save({ sessionId, cwd, mediaType, filename, bytes }): AttachmentResult {
       const info = checkUpload(mediaType, bytes);
@@ -133,6 +164,7 @@ export function createAttachmentStore(options: AttachmentStoreOptions): Attachme
       const result: AttachmentResult = { attachmentId: randomUUID(), path, mediaType: mediaType.split(";")[0]?.trim().toLowerCase() ?? mediaType, bytes: bytes.byteLength };
       index.attachments[result.attachmentId] = { ...result, sessionId };
       writeJsonState(indexPath, index);
+      if (info.kind === "image") pictures.set(result.attachmentId, measurePicture(result.mediaType, bytes));
       return result;
     },
     resolve(sessionId, ids): StoredAttachment[] {
@@ -143,11 +175,24 @@ export function createAttachmentStore(options: AttachmentStoreOptions): Attachme
       });
     },
     readByPath: (sessionId, path) => readStored(index, sessionId, path),
+    picture: (sessionId, path) => pictureOf(index, { index: pictures, late }, sessionId, path),
   };
 }
 
+const findStored = (index: Index, sessionId: string, path: string): StoredAttachment | undefined =>
+  Object.values(index.attachments).find((entry) => entry.sessionId === sessionId && entry.path === path);
+
+/** The kept facts of a picture; a picture stored before the daemon measured pictures is measured soon after this first ask. */
+function pictureOf(index: Index, pictures: { index: PictureIndex; late: LateMeasure }, sessionId: string, path: string): MeasuredPicture | null {
+  const found = findStored(index, sessionId, path);
+  if (found === undefined || mediaInfo(found.mediaType).kind !== "image") return null;
+  const known = pictures.index.get(found.attachmentId);
+  if (known === undefined) pictures.late.ask(found);
+  return known ?? null;
+}
+
 function readStored(index: Index, sessionId: string, path: string): { mediaType: string; bytes: Uint8Array<ArrayBuffer> } {
-  const found = Object.values(index.attachments).find((entry) => entry.sessionId === sessionId && entry.path === path);
+  const found = findStored(index, sessionId, path);
   if (found === undefined) throw new FardeskError("not_found", `no attachment ${path} in session ${sessionId}`);
   try {
     if (!lstatSync(found.path).isFile()) throw new Error("not a regular file");

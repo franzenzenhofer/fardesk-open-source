@@ -24,6 +24,7 @@ enum FixtureCatalog {
     /// Contract name to a decode-then-encode round trip through the Swift type.
     static let registry: [String: Codec] = [
         "Machine": roundTrip(Machine.self),
+        "MachineHealth": roundTrip(MachineHealth.self),
         "SessionSummary": roundTrip(SessionSummary.self),
         "Activity": roundTrip(Activity.self),
         "ActivityPage": roundTrip(ActivityPage.self),
@@ -32,15 +33,22 @@ enum FixtureCatalog {
         "MessageRequest": roundTrip(MessageRequest.self),
         "PermissionRequest": roundTrip(PermissionDecisionRequest.self),
         "AnswerRequest": roundTrip(AnswerRequest.self),
+        "ChatRequest": roundTrip(ChatRequest.self),
         "DialogAnswerRequest": roundTrip(DialogAnswerRequest.self),
+        "ScreenDialogResult": roundTrip(ScreenDialogResult.self),
+        "ScreenDialogAnswerRequest": roundTrip(ScreenDialogAnswerRequest.self),
         "MuteRequest": roundTrip(MuteRequest.self),
+        "DismissAttentionRequest": roundTrip(DismissAttentionRequest.self),
+        "SetModelRequest": roundTrip(SetModelRequest.self),
         "LabelRequest": roundTrip(LabelRequest.self),
+        "MachineNameRequest": roundTrip(MachineNameRequest.self),
         "LabelPalette": roundTrip([LabelPreset].self),
         "CoordinatorRequest": roundTrip(CoordinatorRequest.self),
         "FolderSearch": roundTrip(FolderSearch.self),
         "CoordinatorState": roundTrip(CoordinatorState.self),
         "NewSessionRequest": roundTrip(NewSessionRequest.self),
         "DeviceRequest": roundTrip(DeviceRequest.self),
+        "PushRelayRequest": roundTrip(PushRelayRequest.self),
         "ActionResult": roundTrip(ActionResult.self),
         "OkResult": roundTrip(OkResult.self),
         "MessageResult": roundTrip(MessageResult.self),
@@ -61,6 +69,7 @@ enum FixtureCatalog {
         "GhosttyProbeResult": roundTrip(GhosttyProbeResult.self),
         "AttachmentResult": roundTrip(AttachmentResult.self),
         "ImageResult": roundTrip(ImageResult.self),
+        "NameResult": roundTrip(NameResult.self),
         "KillRequest": roundTrip(KillRequest.self),
         "KillResult": roundTrip(KillResult.self),
         "HubMachine": roundTrip(HubMachine.self),
@@ -70,6 +79,7 @@ enum FixtureCatalog {
         "HiddenSessionList": roundTrip(HiddenSessionList.self),
         "MachineUpdateResult": roundTrip(MachineUpdateResult.self),
         "UpdateAllResult": roundTrip(HubUpdateResult.self),
+        "HubMessageList": roundTrip(HubMessageList.self),
     ]
 
     static func contractDirectories() throws -> [URL] {

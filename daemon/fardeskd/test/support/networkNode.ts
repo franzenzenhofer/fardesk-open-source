@@ -43,10 +43,15 @@ export async function callFromNetwork(rig: NetworkRig, method: string, path: str
   return send(rig, path, { method, headers: { authorization: `Bearer ${token}` } });
 }
 
+/** Redeems a pairing code from the network address (the node the fake whois names for it). */
+export async function redeemFromNetwork(rig: NetworkRig, code: string, deviceName = "Test iPhone"): Promise<Answer> {
+  return send(rig, "/v1/auth/pair", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, deviceName }) });
+}
+
 /** Pairs a device the one way there is: a code minted with the master token (from loopback), redeemed from the network address. */
 export async function pairFromNetwork(rig: NetworkRig, deviceName = "Test iPhone"): Promise<{ status: number; json: unknown }> {
   const code = pairCodeResultSchema.parse((await rig.daemon.call("POST", "/v1/auth/pair-code", undefined, TEST_TOKEN)).json).code;
-  return send(rig, "/v1/auth/pair", { method: "POST", body: JSON.stringify({ code, deviceName }) });
+  return redeemFromNetwork(rig, code, deviceName);
 }
 
 export async function pairedTokenFromNetwork(rig: NetworkRig): Promise<LoginResult> {

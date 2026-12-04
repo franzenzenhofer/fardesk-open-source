@@ -11,24 +11,44 @@ import SwiftUI
 struct ScanPairingPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
+    /// Set when the panel sits in a sheet: called after a pairing succeeded, and a failure is shown here (onboarding
+    /// shows the error in its own line and needs nothing).
+    var inSheet: (() -> Void)?
     @State private var access: CameraAccess = .checking
     @State private var isPairing = false
+    @State private var showsLinkPairing = false
+    @State private var failure: String?
+    /// Counts successful pairings: the success haptic fires only for a code that really paired (the scan itself has its
+    /// own, lighter one).
+    @State private var pairedCount = 0
     @State private var photoMessage: String?
     @State private var handle = ScannerHandle()
 
     var body: some View {
         TailscaleGate {
             VStack(spacing: 12) {
-                Label(TailscaleRequirement.onLine, systemImage: "checkmark.circle.fill")
-                    .font(.body.weight(.semibold))
-                    .accessibilityIdentifier("tailscale-on")
                 scannerArea
-                Text(TailscaleRequirement.scanInstruction)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                if isPairing {
+                    SpinnerLine {
+                        Text("Pairing...").font(.body.weight(.semibold))
+                    }
+                    .accessibilityIdentifier("scanner-pairing")
+                } else if inSheet != nil, let failure {
+                    Text(failure)
+                        .font(.body)
+                        .foregroundStyle(StateColor.broken)
+                        .multilineTextAlignment(.center)
+                        .accessibilityIdentifier("scanner-failure")
+                } else if access.hasCamera {
+                    Text(TailscaleRequirement.scanInstruction)
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
             }
         }
+        .sheet(isPresented: $showsLinkPairing) { PairingSheet(way: .link) }
+        .haptic(Haptics.succeeded, trigger: pairedCount)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("onboarding-scan")
         .task {
@@ -53,7 +73,7 @@ struct ScanPairingPanel: View {
     private func frame(side: CGFloat) -> some View {
         switch access {
         case .checking:
-            ProgressView().frame(width: side, height: side)
+            Spinner().frame(width: side, height: side)
         case .allowed:
             ZStack(alignment: .bottomTrailing) {
                 QRScannerView(onCode: scanned, handle: handle)
@@ -65,13 +85,29 @@ struct ScanPairingPanel: View {
             .overlay(alignment: .bottomLeading) { photoNote.padding(.leading, 10).padding(.bottom, 10).padding(.trailing, 76) }
             .frame(width: side, height: side)
         case .refused:
-            notice(
-                "The camera is off for Fardesk. To scan the code: open Settings, tap Fardesk, and switch on Camera.",
-                action: { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
-            )
+            noScanner(line: "The camera is off for Fardesk", symbol: "camera.fill") {
+                PairingNextStep(
+                    text: "Open Settings, tap Fardesk, and switch on Camera.", buttonTitle: "Open Settings",
+                    identifier: "scanner-open-settings"
+                ) { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
+            }
             .frame(width: side)
         case .unsupported:
-            notice("This device cannot scan codes.", action: nil).frame(width: side)
+            noScanner(line: "This device cannot scan codes", symbol: "qrcode.viewfinder") {
+                PairingNextStep(
+                    text: "Run `fardeskd pair` on your computer and paste its link.", buttonTitle: "Pair with a link",
+                    identifier: "scanner-pair-with-link"
+                ) { showsLinkPairing = true }
+            }
+            .frame(width: side)
+        }
+    }
+
+    /// No scanner: the same state line and next step as every other pairing state, no box.
+    private func noScanner<Step: View>(line: String, symbol: String, @ViewBuilder step: () -> Step) -> some View {
+        VStack(spacing: 12) {
+            PairingStateLine(text: line, symbol: symbol, identifier: "scanner-unavailable")
+            step()
         }
     }
 
@@ -101,18 +137,6 @@ struct ScanPairingPanel: View {
         }
     }
 
-    private func notice(_ text: String, action: (() -> Void)?) -> some View {
-        VStack(spacing: 12) {
-            Text(text).font(.body).multilineTextAlignment(.center)
-            if let action {
-                Button("Open Settings", action: action).buttonStyle(.fardeskSecondary)
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity)
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(.primary, lineWidth: 2))
-    }
-
     private func takePhoto() async {
         photoMessage = nil
         guard let photo = await handle.capturePhoto(), let image = photo.cgImage,
@@ -125,10 +149,16 @@ struct ScanPairingPanel: View {
 
     private func scanned(_ text: String) {
         guard !isPairing else { return }
+        Haptics.pairingCodeScanned()
         isPairing = true
+        failure = nil
         Task {
-            await model.pair(link: text)
+            let outcome = await PairingOutcome.run(link: text, on: model)
             isPairing = false
+            failure = outcome.failure
+            guard outcome == .paired else { return }
+            pairedCount += 1
+            inSheet?()
         }
     }
 }
@@ -177,6 +207,9 @@ private struct TargetFrame: View {
 /// Whether the camera may be used: asked once, remembered by the system.
 enum CameraAccess {
     case checking, allowed, refused, unsupported
+
+    /// False on a device with no camera: the screen then never talks about pointing one at a code.
+    var hasCamera: Bool { self != .unsupported }
 
     @MainActor
     static func resolve() async -> CameraAccess {

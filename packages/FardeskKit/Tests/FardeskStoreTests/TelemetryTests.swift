@@ -85,13 +85,20 @@ struct TelemetryFlowTests {
                 let (model, _) = try await readyModel(daemon, sandbox)
                 let unknown = SessionRef(machineID: try #require(model.machines.endpoints.first).id, sessionID: "nope")
                 await model.openSession(unknown)
-                let queued = try #require(model.configuration.telemetry.pending.first)
-                #expect(queued.area == "load activity" && queued.machine == "box")
+                // Other reports (a slow load under a busy machine) may be queued too: this one is found by its area.
+                let queued = try #require(model.configuration.telemetry.pending.first { $0.area == "load activity" && $0.code != nil })
+                #expect(queued.machine == "box")
                 #expect(queued.appVersion == "9.9" && queued.build == "99" && queued.platform == "test")
                 #expect(queued.code == "not_found" || queued.code == "invalid_request")
 
+                // A flush already in flight (the failure itself starts one) makes this call only queue another one,
+                // so on a busy machine the report goes out a moment later: wait for it, up to 10 s.
                 await model.flushTelemetry()
-                #expect(model.configuration.telemetry.isEmpty)
+                for _ in 0..<200 where model.configuration.telemetry.pending.contains(where: { $0.id == queued.id }) {
+                    try await Task.sleep(for: .milliseconds(50))
+                    await model.flushTelemetry()
+                }
+                #expect(!model.configuration.telemetry.pending.contains { $0.id == queued.id })
                 let stored = try await api(daemon).telemetry().reports
                 #expect(stored.contains { $0.id == queued.id })
                 model.stop()

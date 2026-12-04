@@ -1,20 +1,26 @@
 // The Hono app: bearer auth for everything but pairing, the audit log, the routes, one error handler, JSON 404.
 import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { errorFields } from "../core/errorFields.js";
 import { FardeskError, HTTP_STATUS } from "../core/errors.js";
 import type { Config } from "../config/config.js";
 import { createLogger, stderrSink } from "../core/log.js";
 import type { Hub } from "../hub/hub.js";
 import { hubRouteHooks } from "../hub/devices.js";
+import { forgetOnPeers } from "../hub/forget.js";
 import { registerHubRoutes } from "../hub/routes.js";
 import { registerUpdateAllRoute } from "../hub/updateRoute.js";
 import type { Logger } from "../core/log.js";
 import type { Services } from "../service/types.js";
 import { requireCaller } from "./auth.js";
 import { auditMiddleware } from "./auditMiddleware.js";
-import { clientIp, isPublicAuthPath } from "./context.js";
+import { MASTER_DEVICE_ID } from "../auth/deviceRegistry.js";
+import { ACTING_DEVICE_HEADER, clientIp, isPublicAuthPath } from "./context.js";
 import type { App, AppEnv } from "./context.js";
-import { errorBody } from "./errorBody.js";
+import { UploadBrokeOff } from "./boundedBody.js";
+import { errorBody, errorBodyOf } from "./errorBody.js";
+import { asksTailscaleAfresh } from "./freshRoutes.js";
+import { recordFailedRequest } from "./failureRecord.js";
 import { registerRoutes } from "./routes.js";
 
 export type HubWiring = { hub: Hub; config: Config };
@@ -25,19 +31,30 @@ export function createApp(services: Services, log?: Logger, hub?: HubWiring | nu
   app.use("*", auditMiddleware(services.audit));
   app.use("*", async (c, next) => {
     if (c.req.method === "POST" && isPublicAuthPath(c.req.path)) return next();
-    c.set("deviceId", await requireCaller(services.auth, c.req.header("authorization"), clientIp(c)));
+    const deviceId = await requireCaller(services.auth, c.req.header("authorization"), clientIp(c), asksTailscaleAfresh(c.req.method, c.req.path));
+    c.set("deviceId", deviceId);
+    const acting = c.req.header(ACTING_DEVICE_HEADER);
+    if (deviceId === MASTER_DEVICE_ID && acting !== undefined && acting !== "") c.set("actingDevice", acting);
     return next();
   });
-  registerRoutes(app, services, hub === undefined || hub === null ? {} : hubRouteHooks(hub.hub));
+  registerRoutes(app, services, hub === undefined || hub === null ? {} : hubRouteHooks(hub.hub), logger);
   if (hub !== undefined && hub !== null) {
-    registerHubRoutes(app, hub.hub, hub.config, services.auth);
+    services.auth.onRetired((retired) => { void forgetOnPeers(hub.hub, retired, logger); });
+    registerHubRoutes(app, hub.hub, hub.config, logger);
     registerUpdateAllRoute(app, services, hub.config);
   }
   app.notFound((c) => c.json(errorBody("not_found", `no route ${c.req.method} ${c.req.path}`), 404));
   app.onError((error, c) => {
-    if (error instanceof FardeskError) return c.json(errorBody(error.code, error.message), HTTP_STATUS[error.code] as ContentfulStatusCode);
-    logger.error("request_failed", { path: c.req.path, error: error.name });
-    return c.json(errorBody("internal", "internal error"), 500);
+    // An upload the sender cut off is the link, not a bug: one line with how far it came and how long it took (#231).
+    if (error instanceof UploadBrokeOff) logger.warn("upload_broke_off", { path: c.req.path, received: error.received, declared: error.declared, ms: error.ms, ...errorFields(error.cause) });
+    const known = error instanceof FardeskError;
+    const answer = known ? { code: error.code, message: error.message } : { code: "internal" as const, message: "internal error" };
+    const status = HTTP_STATUS[answer.code];
+    // A failure the owner sees gets a record on this computer, and the answer names it (feature "failure-records", #218).
+    const failureId = recordFailedRequest(services, c, error, { ...answer, status });
+    // The message, code and cause too: "Error" alone could not tell an upload cut off by a weak link from a bug (#231).
+    if (!known) logger.error("request_failed", { path: c.req.path, ...errorFields(error), failureId });
+    return c.json(errorBodyOf(error, answer, failureId), status as ContentfulStatusCode);
   });
   return app;
 }

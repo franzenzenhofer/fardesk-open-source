@@ -1,0 +1,13 @@
+{
+  "name": "Laptop",
+  "online": false,
+  "hub": false,
+  "lastSeen": "2026-11-16T07:18:00.000Z",
+  "latencyMs": null,
+  "problem": "This computer did not answer in time. It may be asleep or without Tailscale.",
+  "detail": "no answer within 5 s",
+  "sessions": 3,
+  "waiting": 0,
+  "working": 0,
+  "reason": "not-reachable"
+}

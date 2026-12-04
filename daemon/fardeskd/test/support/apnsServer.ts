@@ -10,7 +10,8 @@ import { fixturePath } from "./env.js";
 export const APNS_TEST_CERT = readFileSync(fixturePath("apns", "localhost-test-only.crt.pem"), "utf8");
 const APNS_TEST_KEY = readFileSync(fixturePath("apns", "localhost-test-only.key.pem"), "utf8");
 
-export type Scripted = { status: number; body: string; closeSession?: boolean };
+/** `dropSession`: tear the connection down without an answer (a stale session). `hang`: read the request and never answer. */
+export type Scripted = { status: number; body: string; closeSession?: boolean; dropSession?: boolean; hang?: boolean };
 export type Recorded = { path: string; headers: IncomingHttpHeaders; body: string };
 export type ApnsTestServer = {
   host: string;
@@ -31,6 +32,18 @@ export function createTestApnsClient(server: ApnsTestServer): ApnsClient {
   });
 }
 
+/** Answers one request as scripted: the answer, no answer at all (hang), or the whole session torn down. */
+function play(stream: ServerHttp2Stream, scripted: Scripted): void {
+  if (scripted.hang === true) return;
+  if (scripted.dropSession === true) {
+    stream.session?.destroy();
+    return;
+  }
+  stream.respond({ ":status": scripted.status });
+  stream.end(scripted.body);
+  if (scripted.closeSession === true) stream.session?.close();
+}
+
 export async function startApnsServer(): Promise<ApnsTestServer> {
   const server: Http2SecureServer = createSecureServer({ cert: APNS_TEST_CERT, key: APNS_TEST_KEY });
   const state = { requests: [] as Recorded[], sessions: 0, closed: 0, script: [] as Scripted[] };
@@ -48,10 +61,7 @@ export async function startApnsServer(): Promise<ApnsTestServer> {
     });
     stream.on("end", () => {
       state.requests.push({ path: String(headers[":path"]), headers, body });
-      const scripted = state.script.shift() ?? { status: 200, body: "" };
-      stream.respond({ ":status": scripted.status });
-      stream.end(scripted.body);
-      if (scripted.closeSession === true) stream.session?.close();
+      play(stream, state.script.shift() ?? { status: 200, body: "" });
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

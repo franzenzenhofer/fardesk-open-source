@@ -1,0 +1,49 @@
+import XCTest
+
+/// #215: New floats over the chat rows, so a thumb on its rim must open New and never the chat behind it. A test tap goes
+/// to the centre of an element; this one taps where a thumb lands. Every check fails the test.
+extension FlowTourUITests {
+    /// The tap area of New reaches this far beyond the visible capsule (`FloatingButtonStyle.reach` in the app).
+    private static let newReach: CGFloat = 8
+
+    private func tapScreen(_ point: CGPoint) {
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
+    }
+
+    private var chatIsOpen: Bool { element("session-actions").exists || element("composer-field").exists }
+
+    func testN15NewButtonRim() {
+        defer { failOnFailedChecks() }
+        launchDemo(["-FardeskWidth", "320"])
+        let button = element("new-session-button")
+        guard button.waitForExistence(timeout: 8) else { return check(false, "N15: the New button") }
+        let capsule = button.frame.insetBy(dx: Self.newReach, dy: Self.newReach)
+        note("N15 New: tap area \(button.frame), visible capsule \(capsule)")
+        check(capsule.height >= 56 && capsule.width >= 112, "N15: New is at least 56 by 112 pt, is \(capsule.size)")
+        shot("N15-01 New at 320 pt over the rows")
+        let points = [
+            ("centre", CGPoint(x: capsule.midX, y: capsule.midY)),
+            ("left rim", CGPoint(x: capsule.minX + 6, y: capsule.midY)),
+            ("right rim", CGPoint(x: capsule.maxX - 6, y: capsule.midY)),
+            ("top rim", CGPoint(x: capsule.midX, y: capsule.minY + 6)),
+            ("bottom rim", CGPoint(x: capsule.midX, y: capsule.maxY - 6)),
+        ]
+        for (name, point) in points {
+            tapScreen(point)
+            check(element("start-session-button").waitForExistence(timeout: 4), "N15: a tap on the \(name) of New opens New")
+            check(!chatIsOpen, "N15: a tap on the \(name) of New opens no chat")
+            close()
+            _ = element("new-session-button").waitForExistence(timeout: 4)
+        }
+        // Just outside the capsule, in the strip New floats in: New (its reach) or nothing, never the chat behind it.
+        tapScreen(CGPoint(x: capsule.minX - 6, y: capsule.midY))
+        Thread.sleep(forTimeInterval: 1)
+        check(!chatIsOpen, "N15: a tap 6 pt left of New opens no chat")
+        shot("N15-02 after a tap 6 pt outside New")
+        if element("start-session-button").exists { close() }
+        // Far left in the same strip: the strip takes the tap, the row behind it does not open.
+        tapScreen(CGPoint(x: app.windows.firstMatch.frame.minX + 40, y: capsule.midY))
+        Thread.sleep(forTimeInterval: 1)
+        check(!chatIsOpen, "N15: a tap in the strip left of New opens no chat")
+    }
+}

@@ -1,0 +1,57 @@
+{
+  "type": "session",
+  "session": {
+    "id": "sess_tasks01",
+    "title": "Idle terminal session",
+    "cwd": "/Users/dev/crawler",
+    "status": "idle",
+    "waitingFor": null,
+    "owned": false,
+    "agent": "claude",
+    "background": 0,
+    "replyMode": "composer",
+    "canStop": false,
+    "summary": "Running the tests",
+    "model": "claude-sonnet-5-5",
+    "pid": 52100,
+    "home": ".claude",
+    "muted": false,
+    "label": {
+      "name": null,
+      "color": null,
+      "pinned": false,
+      "image": null
+    },
+    "autoColor": null,
+    "permissionMode": "default",
+    "contextTokens": 187432,
+    "cacheExpiresAt": "2026-11-14T07:30:00.000Z",
+    "lastTurnAt": "2026-11-14T06:30:00.000Z",
+    "startedAt": "2026-11-14T06:00:00.000Z",
+    "updatedAt": "2026-11-14T06:30:00.000Z",
+    "tasks": [
+      {
+        "id": "1",
+        "subject": "Read the ticket",
+        "status": "completed"
+      },
+      {
+        "id": "2",
+        "subject": "Write the parser",
+        "status": "completed",
+        "activeForm": "Writing the parser"
+      },
+      {
+        "id": "3",
+        "subject": "Run the tests",
+        "status": "in_progress",
+        "activeForm": "Running the tests"
+      },
+      {
+        "id": "4",
+        "subject": "Update the docs",
+        "status": "pending"
+      }
+    ]
+  }
+}

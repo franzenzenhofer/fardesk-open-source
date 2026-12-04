@@ -4,87 +4,6 @@ import FardeskModels
 import Foundation
 import Observation
 
-/// Everything the app needs injected: where things are stored and how this device calls itself.
-public struct AppModelConfiguration: Sendable {
-    public let machinesFile: MachineListFile
-    public let tokens: TokenStore
-    public let cache: OfflineCache
-    public let deviceName: String
-    public let requestTimeout: TimeInterval
-    public let backoff: BackoffPolicy
-    /// Whether this device is on Tailscale; read only when no machine answers.
-    public let tailscaleIsOn: @Sendable () -> Bool
-    /// Errors waiting to be reported to the machines.
-    public let telemetry: TelemetryQueue
-    public let telemetryIdentity: TelemetryIdentity
-    /// The hub to go through, or nil to talk to every machine itself.
-    public let hub: HubLink?
-    public let hubPollInterval: TimeInterval
-    /// A hub that does not answer within this is reported unreachable (the normal timeout is 15 s).
-    public let hubPollTimeout: TimeInterval
-    /// How long cache writes wait for more changes.
-    public let cacheWriteDelay: TimeInterval
-    /// Requests go to this address while the app stays logged in to `hub` (DEBUG: simulates a hub that is down).
-    public let hubTransport: URL?
-    public let telemetryInterval: TimeInterval
-    /// Where the order the user chose in the app is kept (nil = alphabetical, nothing kept).
-    public let machineOrderFile: MachineOrderFile?
-    /// How often an update is followed, and when it is given up (docs/VERSIONING.md: every 3 s, after 5 minutes).
-    public let updatePollInterval: TimeInterval
-    public let updateGiveUpAfter: TimeInterval
-
-    public init(
-        machinesFile: MachineListFile,
-        tokens: TokenStore,
-        cache: OfflineCache,
-        deviceName: String,
-        requestTimeout: TimeInterval = FardeskAPI.defaultTimeout,
-        backoff: BackoffPolicy = .standard,
-        tailscaleIsOn: @escaping @Sendable () -> Bool = TailscaleInterface.isUp,
-        telemetryFile: URL? = nil,
-        telemetryIdentity: TelemetryIdentity = .current,
-        telemetryInterval: TimeInterval = 60,
-        hub: HubLink? = nil,
-        hubPollInterval: TimeInterval = 5,
-        hubPollTimeout: TimeInterval = 4,
-        hubTransport: URL? = nil,
-        cacheWriteDelay: TimeInterval = CacheWriter.delay,
-        machineOrderFile: MachineOrderFile? = nil,
-        updatePollInterval: TimeInterval = 3,
-        updateGiveUpAfter: TimeInterval = 300
-    ) {
-        self.cacheWriteDelay = cacheWriteDelay
-        self.updatePollInterval = updatePollInterval
-        self.updateGiveUpAfter = updateGiveUpAfter
-        self.machineOrderFile = machineOrderFile
-        self.hubTransport = hubTransport
-        self.hubPollTimeout = hubPollTimeout
-        self.hub = hub
-        self.hubPollInterval = hubPollInterval
-        telemetry = TelemetryQueue(file: telemetryFile)
-        self.telemetryIdentity = telemetryIdentity
-        self.telemetryInterval = telemetryInterval
-        self.tailscaleIsOn = tailscaleIsOn
-        self.machinesFile = machinesFile
-        self.tokens = tokens
-        self.cache = cache
-        self.deviceName = deviceName
-        self.requestTimeout = requestTimeout
-        self.backoff = backoff
-    }
-}
-
-/// A session on one machine.
-public struct SessionRef: Hashable, Sendable {
-    public let machineID: UUID
-    public let sessionID: String
-
-    public init(machineID: UUID, sessionID: String) {
-        self.machineID = machineID
-        self.sessionID = sessionID
-    }
-}
-
 /// The app's single observable model: login phase, machines, sessions, feeds and every action.
 /// SwiftUI reads it; the pure reducer (`AppState`) and the clients do the work.
 @MainActor
@@ -98,7 +17,16 @@ public final class AppModel {
         case ready
     }
 
-    public internal(set) var state = AppState()
+    public internal(set) var state = AppState() {
+        didSet {
+            refreshUpdatePlan()
+            onChatsChange?()
+        }
+    }
+    /// Which machines are older than the newest one, and where the package comes from. Kept here and recomputed only
+    /// when a machine's name, connection or version changes, never on every read by a view.
+    public internal(set) var updatePlan = UpdatePlan(machines: [])
+    @ObservationIgnored var updatePlanInputs: [UpdatePlanInput] = []
     /// Every session's feed, outside `state`: an activity row wakes only the screen that shows that session.
     public let feeds = FeedStore()
     /// The latest end of any machine's notification pause (nil = none); set only when it changes, so the bell
@@ -106,6 +34,11 @@ public final class AppModel {
     public internal(set) var pausedUntil: Date?
     /// Called when a session's feed changed through a stream row (the pinned Live Activity follows one feed).
     @ObservationIgnored public var onFeedChange: ((SessionRef, SessionFeed) -> Void)?
+    /// Called with the id of a request a live stream row has resolved (answered, allowed, denied, expired): the app takes
+    /// its delivered notification off the screen (#112, `PushWithdrawal`).
+    @ObservationIgnored public var onRequestResolved: ((String) -> Void)?
+    /// Told about every picture this device uploaded: chat id, the path of the stored copy, the bytes (see `keepSentPictures`).
+    @ObservationIgnored var onAttachmentStored: ((String, String, Data) -> Void)?
     public internal(set) var phase = Phase.launching
     /// The pretend machines this model shows instead of real ones (nil = a normal model). See `AppModel+Demo.swift`.
     public internal(set) var demo: DemoWorld?
@@ -114,15 +47,34 @@ public final class AppModel {
     public internal(set) var loginError: String?
     /// The one alert on screen (nil = none). Set only through `raise`.
     public internal(set) var lastError: String?
+    /// The failure of a computer behind the alert, for its Try again and Report (nil: the alert is about this device).
+    public internal(set) var lastErrorFailure: FailureContext?
+    /// What became of each "Report to the Coordinator", and the reports kept for later (AppModel+Report.swift).
+    public internal(set) var failureReports = FailureReports()
+    /// The failure behind the card of each new chat whose start failed.
+    public internal(set) var newChatFailureContexts: [SessionRef: FailureContext] = [:]
+    /// A chat a Try again started (a resume, a fork): the screen opens it once, then sets this back to nil.
+    public var chatToOpen: SessionRef?
+    @ObservationIgnored var failureRetries = FailureRetries()
+    @ObservationIgnored var sendingKeptReports = false
     public internal(set) var machines = MachineList()
     /// How the hub answers (nil without a hub): drives the line at the top of the Machines screen.
     public internal(set) var hubStatus: HubStatus?
     /// Messages on their way: shown in the feed the moment they are tapped.
-    public internal(set) var outbox = Outbox()
+    public internal(set) var outbox = Outbox() {
+        didSet {
+            listNewChats()
+            outboxKeeper.keep(outbox.messages)
+        }
+    }
     /// What is happening for a session (starting, opening, resuming...), step by step.
     public internal(set) var stepLogs: [SessionRef: StepLog] = [:]
     /// A session that was being started and now exists (the screen switches to it).
     public internal(set) var startedSessions: [SessionRef: SessionRef] = [:]
+    /// A chat whose held message the computer sent into the conversation that took its place (its cold question was
+    /// answered "New conversation", #246): the screen that shows the old chat right then follows. Opening the old chat
+    /// later shows the old chat.
+    public internal(set) var continuedChats: [SessionRef: SessionRef] = [:]
     /// The latest action result per place: inside its session's feed, or at the top of the list.
     public internal(set) var notices: [NoticeScope: ActionFeedback] = [:]
     /// Counts failures the user should feel (one error haptic each).
@@ -136,30 +88,81 @@ public final class AppModel {
     public internal(set) var onlineMachines: [OnlineMachine] = []
     /// Chats whose image the coordinator is making: the Image section shows it and does not offer the button again.
     public internal(set) var pendingImageRequests = PendingImageRequests()
+    /// Debug flow tour only (`-FardeskDemoActions`): the demo acts on its pretend machines instead of greying actions.
+    public var demoActionsAllowed = false
+    /// Chats this app created that may not be listed yet (AppModel+NewChat.swift): waiting for the first message,
+    /// creating, created or failed.
+    public internal(set) var newChats: [SessionRef: NewChatState] = [:] {
+        didSet { listNewChats() }
+    }
+    /// What each new chat was asked for: Try again and Change something start from it. Changes with `newChats`.
+    @ObservationIgnored public internal(set) var newChatOrigins: [SessionRef: NewChatOrigin] = [:]
+    /// The creation of each new chat while it runs: a message or the first load of its feed waits for it.
+    @ObservationIgnored var chatCreations: [SessionRef: Task<Bool, Never>] = [:]
+    /// The sessions the "Older chats" screen read last, so a chat opened from there has its summary.
+    public internal(set) var browsed: [SessionRef: SessionSummary] = [:] {
+        didSet { onChatsChange?() }
+    }
+    /// Called whenever the chats on this device may have changed (`state` or `browsed`): the chat search follows them.
+    /// Cheap to call often; the receiver coalesces. A chat's activity rows never call it (they live in `feeds`).
+    @ObservationIgnored public var onChatsChange: (@MainActor () -> Void)?
+    /// The last answer of each machine to "recent folders", so the New Session sheet shows folders in its first frame.
+    @ObservationIgnored var recentFolderAnswers: [UUID: RecentFolders] = [:]
+    /// The helper chat "Fix it" started for each stuck chat, until it reports back (see `FixItReport`).
+    var fixHelpers: [SessionRef: FixItWatch] = [:]
     /// The coordinator's session on the hub machine; nil until it exists. Cached on disk.
     public internal(set) var coordinatorSessionID: String?
+    /// The update time of the newest Coordinator answer the owner has seen; nil = never opened. Cached on disk.
+    public internal(set) var coordinatorSeenAt: Date?
+    /// When the hub last said the Coordinator's session had ended (`GET /v1/coordinator`, feature `coordinator-status`);
+    /// nil while it runs or is not known. The list hides an ended Coordinator, so this is how its screen learns it stopped.
+    public internal(set) var coordinatorEndedSeenAt: Date?
     /// How the update of each machine stands while **Update all** runs, and after it.
     public internal(set) var machineUpdates: [UUID: MachineUpdateProgress] = [:]
+    /// Machines whose missing hooks are being installed right now.
+    public internal(set) var repairingHooks: Set<UUID> = []
     @ObservationIgnored var updateRun: Task<Void, Never>?
     /// Called after every state change with the new state (cheap: a value copy); the app hands it to the ExtensionWriter.
     @ObservationIgnored public var onStateChange: ((AppState) -> Void)?
     @ObservationIgnored var startInFlight = false
+    /// `stop()` ran and `start()` has not run since: the in-memory state is still good (see `StartKind`).
+    @ObservationIgnored var pausedInBackground = false
+    /// What each place says and until when (`NoticeClock`); `notices` holds what is on screen now.
+    @ObservationIgnored var noticeClocks: [NoticeScope: NoticeClock] = [:]
+    /// Looks at a place's notice again when its clock says it changes next.
     @ObservationIgnored var noticeClears: [NoticeScope: Task<Void, Never>] = [:]
     @ObservationIgnored var knownHubName: String?
+    /// The hub's current run of failed polls (nil while it answers); see `HubFailureRun`.
+    @ObservationIgnored var hubFailureRun: HubFailureRun?
     @ObservationIgnored var alertGate = AlertGate()
 
     /// Why nothing answers, when nothing does.
     public internal(set) var connectivityBanner: ConnectivityBanner?
     @ObservationIgnored var bannerConnections: [ConnectionState] = []
+    /// When the connectivity banner appeared, for the duration in the "machines answer again" report.
+    @ObservationIgnored var bannerShownAt: Date?
+    /// When the banner may show: after a quiet time, for a minimum time (AppModel+ConnectivityBanner.swift).
+    @ObservationIgnored var bannerClock = ConnectivityBannerClock()
+    /// Looks at the banner again when its clock says it changes next.
+    @ObservationIgnored var bannerTick: Task<Void, Never>?
 
     /// Shows an alert unless one is already showing or the same text was just shown.
-    func raise(_ message: String) {
+    func raise(_ message: String, failure: FailureContext? = nil) {
         guard alertGate.admit(message, showing: lastError, now: Date()) else { return }
         lastError = message
+        lastErrorFailure = failure
+    }
+
+    /// An internal failure that belongs to one machine: reported, and said in words naming the machine and the action.
+    func raiseFailure(_ error: any Error, machineID: UUID, action: String) {
+        raise(
+            ErrorText.message(machine: machineName(machineID), action: action, error: error),
+            area: action, error: error, machineID: machineID
+        )
     }
 
     func machineName(_ machineID: UUID) -> String {
-        machines.endpoints.first { $0.id == machineID }?.name ?? "Unknown machine"
+        state.machines.first { $0.id == machineID }?.shownName ?? machines.endpoints.first { $0.id == machineID }?.name ?? "Unknown machine"
     }
 
     let configuration: AppModelConfiguration
@@ -168,12 +171,41 @@ public final class AppModel {
     let localWipe: LocalWipe
     /// Every cache write goes through here: off the main thread, coalesced, only when something changed.
     public let cacheWriter: CacheWriter
+    /// The unsent text, pictures and files of every composer, per chat (AppModel+Drafts.swift).
+    public let drafts: DraftStore
+    /// The outbox on disk: what no computer took yet survives a killed app (#261, OutboxKeeper.swift).
+    public let outboxKeeper: OutboxKeeper
     @ObservationIgnored var streams: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored var hubPoll: Task<Void, Never>?
     @ObservationIgnored var telemetryLoop: Task<Void, Never>?
+    /// Hub mode: the one registration with the hub, once per token and choices.
     @ObservationIgnored var pushRegistrationKey: String?
+    /// Direct mode: what this device registers on every machine, and which machines took it (AppModel+Push.swift).
+    @ObservationIgnored var pushRequest: PushRegistration?
+    @ObservationIgnored var pushRegisteredMachines: Set<UUID> = []
+    @ObservationIgnored var pushRegistering: Set<UUID> = []
+    @ObservationIgnored var pairInFlight = false
+    /// One chain of deliveries per chat: a message goes out after the one sent before it (AppModel+Outbox.swift).
+    @ObservationIgnored var deliveryChains: [SessionRef: Task<Void, Never>] = [:]
+    /// Chats a `/clear` typed here runs on right now: a message typed meanwhile waits and goes to the new conversation (#246).
+    @ObservationIgnored var clearingChats: Set<SessionRef> = []
+    /// The timer that sends a chat's messages again after a transport failure, and how often it fired in a row.
+    @ObservationIgnored var resendTimers: [SessionRef: Task<Void, Never>] = [:]
+    @ObservationIgnored var resendAttempts: [SessionRef: Int] = [:]
+    /// The HTTP work of each message that goes out now, so Cancel on a picture's ring can stop it (AppModel+SendFailure.swift).
+    @ObservationIgnored var sendingWork: [UUID: Task<SendAnswer, any Error>] = [:]
+    /// How far the files of each message on its way have gone up; only the ring on the picture reads it.
+    public let uploads = UploadProgress()
+    /// How often the app went to the background: a send that sees it change ran while the app slept (its time says so).
+    @ObservationIgnored var backgroundEntries = 0
+    /// Counts the live updates of a chat's feed and of a machine's state; an HTTP answer that was asked for before the
+    /// count moved is older than what the stream said since and must not put it back (AppModel+Generations.swift).
+    @ObservationIgnored var feedGenerations: [SessionRef: Int] = [:]
+    @ObservationIgnored var machineGenerations: [UUID: Int] = [:]
     @ObservationIgnored var streamTokens: [UUID: UUID] = [:]
     @ObservationIgnored var dirtyFeeds: Set<SessionRef> = []
+    /// How often a session's cached rows were read from disk (a chat already in memory is not read again).
+    @ObservationIgnored var feedCacheReads = 0
     @ObservationIgnored var feedFlush: Task<Void, Never>?
     @ObservationIgnored var flushingTelemetry = false
     /// A flush was asked for while another ran: it runs once more right after, so no report waits for the next interval.
@@ -185,192 +217,30 @@ public final class AppModel {
         access = initialAccess
         auth = AuthSession(access: initialAccess)
         localWipe = LocalWipe(tokens: configuration.tokens, cache: configuration.cache)
+        bannerClock = ConnectivityBannerClock(timing: configuration.connectivityBannerTiming)
         let telemetry = configuration.telemetry
         let identity = configuration.telemetryIdentity
-        cacheWriter = CacheWriter(
-            cache: configuration.cache, machinesFile: configuration.machinesFile, delay: configuration.cacheWriteDelay
-        ) { what, error in
-            telemetry.enqueue(TelemetryReport(
-                at: Date(), message: error.localizedDescription, area: what,
-                appVersion: identity.appVersion, build: identity.build, platform: identity.platform
-            ))
+        let report: @Sendable (String, any Error) -> Void = { what, error in
+            telemetry.enqueue(identity.report(error.localizedDescription, area: what))
         }
+        cacheWriter = CacheWriter(
+            cache: configuration.cache, machinesFile: configuration.machinesFile, delay: configuration.cacheWriteDelay,
+            onFailure: report
+        )
+        drafts = DraftStore(files: configuration.drafts, onFailure: report)
+        outboxKeeper = OutboxKeeper(files: configuration.outbox, onFailure: report)
+        let saved = try? configuration.machinesFile.load()
+        looksPaired = configuration.hub != nil || saved.map { !$0.endpoints.isEmpty || $0.hub != nil } == true
         loadMachineOrder()
     }
+
+    /// The saved machine list names a machine or a hub: the launch screen already has the shape of the list. Only a
+    /// hint for the first frame; `start()` reads the file again and reports a file it cannot read.
+    public let looksPaired: Bool
 
     public var isLoggedIn: Bool { phase == .ready }
 
     /// A clean start: nothing is paired and there is no hub, so a password has nothing to log in to. The app shows
     /// the onboarding (pair a machine) instead of the password form.
     public var needsOnboarding: Bool { phase == .loggedOut && machines.endpoints.isEmpty && !isHubMode }
-
-    /// Loads the machine list and tokens; when logged in, shows the cached sessions at once and
-    /// connects a live stream per machine.
-    public func start() async {
-        if demo != nil { return startDemo() }
-        guard !startInFlight else { return }
-        startInFlight = true
-        defer { startInFlight = false }
-        Breadcrumbs.mark("start")
-        defer { Breadcrumbs.mark("idle") }
-        do {
-            machines = try loadMachines()
-            if machines.hub != access.hub { rebuildAccess() }
-            hubStatus = isHubMode ? .connecting : nil
-            state.sync(endpoints: machines.endpoints)
-            guard try auth.isLoggedIn() else { return phase = .loggedOut }
-            coordinatorSessionID = configuration.cache.loadCoordinatorID()
-            await restoreCache()
-            phase = .ready
-            recordEvent("app", "start (launch or foreground)")
-            connectAll()
-            startTelemetryLoop()
-        } catch is MachineAddressError {
-            // Machines saved by an older version (https, with a pin): start clean once and say why.
-            wipeEverything(reason: Self.repairReason)
-        } catch {
-            phase = .loggedOut
-            raise("Fardesk: could not read the saved machines: \(ErrorText.detail(error))", area: "start", error: error)
-        }
-    }
-
-    static let repairReason =
-        "Fardesk 4 works only over Tailscale, which encrypts the link; it has no certificate of its own any more. Pair once more: run `fardeskd pair` on your computer (with a hub: on the hub) and scan the code."
-
-    /// Stops every live stream (the app goes to the background or the model goes away).
-    public func stop() {
-        if demo != nil { return }
-        streams.values.forEach { $0.cancel() }
-        streams = [:]
-        hubPoll?.cancel()
-        hubPoll = nil
-        configuration.telemetry.flushToDisk()
-        // Feeds first: flushFeeds only queues them on the cache writer, and flush() then writes the queue to disk.
-        flushFeeds()
-        cacheWriter.flush()
-        Task { await flushTelemetry() }
-    }
-
-    /// The app became active or went away. The session list order is held during active use; coming back after a
-    /// pause of `ReturnAfterPause.refreshAfterAbsence` applies the moves held meanwhile. `now` is injected.
-    public func noteActivity(_ activity: AppActivity, at now: Date = Date()) {
-        state.noteActivity(activity, at: now)
-    }
-
-    /// Re-reads machines and sessions over HTTP, for pull to refresh; held row moves are applied after it.
-    public func refresh() async {
-        defer { state.releaseHeldOrder() }
-        if isHubMode { await pollHub() }
-        let endpoints = machines.endpoints
-        let answers = await withTaskGroup(of: (MachineEndpoint, Result<StreamEvent, any Error>).self) { group in
-            for endpoint in endpoints {
-                group.addTask { (endpoint, await self.overview(of: endpoint)) }
-            }
-            var all: [(MachineEndpoint, Result<StreamEvent, any Error>)] = []
-            for await answer in group { all.append(answer) }
-            return all
-        }
-        for (endpoint, answer) in answers {
-            switch answer {
-            case .success(let hello): apply(hello, from: endpoint.id)
-            case .failure(let error):
-                handleFailure(error, machineID: endpoint.id, action: "refresh the sessions", origin: .background)
-            }
-        }
-    }
-
-    // MARK: Shared with the extensions
-
-    func apply(_ event: StreamEvent, from machineID: UUID) {
-        Breadcrumbs.mark("apply event")
-        defer { Breadcrumbs.mark("idle") }
-        if case .activity(let sessionID, let activity) = event {
-            return applyActivity(activity, sessionID: sessionID, from: machineID)
-        }
-        guard (try? state.machine(id: machineID))?.wouldChange(by: event) ?? true else { return }
-        do {
-            try state.apply(event, from: machineID)
-            stateChanged()
-            releaseAnswerHolds()
-            if case .hello = event { persist(machineID) }
-        } catch {
-            raise(ErrorText.message(machine: machineName(machineID), action: "update the sessions", error: error), area: "update the sessions", error: error, machineID: machineID)
-        }
-    }
-
-    func persist(_ machineID: UUID) {
-        Breadcrumbs.mark("persist snapshot")
-        defer { Breadcrumbs.mark("idle") }
-        if let machine = try? state.machine(id: machineID) { cacheWriter.save(machine.snapshot) }
-    }
-
-    func markOffline(_ machineID: UUID, after error: (any Error)? = nil) {
-        do {
-            let before = try state.machine(id: machineID)
-            var after = before
-            if let error { after.markFailed(by: error, now: Date()) } else { after.markOffline(now: Date()) }
-            guard after != before else { return }
-            if let error {
-                try state.markFailed(machineID: machineID, by: error, now: Date())
-            } else {
-                try state.markOffline(machineID: machineID, now: Date())
-            }
-            stateChanged()
-            persist(machineID)
-        } catch {
-            raise(ErrorText.message(machine: machineName(machineID), action: "update the machine state", error: error), area: "update the machine state", error: error, machineID: machineID)
-        }
-    }
-
-    /// A revoked token wipes everything. A cancelled call is silent. A machine that cannot be
-    /// reached or refuses the token is marked Offline / Logged out, and alerts only when the user
-    /// started the call on a machine that was reachable until now. Any other failure alerts only
-    /// for a user-started call. Every alert names the machine and the action.
-    func handleFailure(_ error: any Error, machineID: UUID, action: String, origin: CallOrigin) {
-        if error.isTokenRevoked { return wipeEverything(reason: "This device was signed out. Log in again.") }
-        if error.isDeviceMoved { return wipeEverything(reason: error.deviceMovedMessage) }
-        if error.isCancellation { return }
-        if let problem = error.machineOfflineMessage { return markMachineOffline(machineID, problem: problem) }
-        report(error, area: action, machineID: machineID)
-        let wasReachable = (try? state.machine(id: machineID))?.isOnline == true
-        let message = ErrorText.message(machine: machineName(machineID), action: action, error: error)
-        if case .transport = error as? FardeskAPIError {
-            markOffline(machineID)
-            if origin == .user, wasReachable { raise(message) }
-            return
-        }
-        if error.meansLoggedOut { return markOffline(machineID, after: error) }
-        if origin == .user { raise(message) }
-    }
-
-    // MARK: Private
-
-    private func overview(of endpoint: MachineEndpoint) async -> Result<StreamEvent, any Error> {
-        do {
-            let api = try service(for: endpoint)
-            async let machine = api.machine()
-            async let sessions = api.sessions()
-            return try await .success(.hello(machine: machine, sessions: sessions))
-        } catch {
-            return .failure(error)
-        }
-    }
-
-    private func loadMachines() throws -> MachineList {
-        var stored = try configuration.machinesFile.load()
-        // Hub mode comes from pairing and is kept on disk; the configuration hub is a debug/test override that wins.
-        if let hub = configuration.hub { stored.setHub(hub) }
-        return stored
-    }
-
-    /// Reads the cached machine snapshots on a background thread (the launch screen shows meanwhile) and puts them in place.
-    private func restoreCache() async {
-        let cache = configuration.cache
-        let ids = machines.endpoints.map(\.id)
-        let snapshots = await Task.detached { ids.compactMap { cache.load(machineID: $0) } }.value
-        Breadcrumbs.mark("restore cache")
-        defer { Breadcrumbs.mark("idle") }
-        for snapshot in snapshots { try? state.restore(snapshot) }
-        stateChanged()
-    }
 }

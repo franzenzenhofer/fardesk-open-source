@@ -6,8 +6,8 @@ import { expectApiError } from "../../test/support/apiAssert.js";
 import { waitUntil } from "../../test/support/env.js";
 import { useRig } from "../../test/support/terminalRig.js";
 import { actionResultSchema } from "../contract/schema.js";
-import { CLEAR_WAIT_MS } from "../service/clear.js";
-import { COMPACT_SUBTYPE } from "../transcript/lineTypes.js";
+import { CLEAR_WAIT_MS } from "../agents/claude/service/clear.js";
+import { COMPACT_SUBTYPE } from "../agents/claude/transcript/lineTypes.js";
 
 const TERMINAL_ID = "7C1F0E2A-1111-4000-8000-0000000000AA";
 const NEW_ID = "00000000-0000-4000-8000-00000000c1ea";

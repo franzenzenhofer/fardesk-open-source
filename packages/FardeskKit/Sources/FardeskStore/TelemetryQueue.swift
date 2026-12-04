@@ -31,6 +31,24 @@ public struct TelemetryIdentity: Sendable, Equatable {
     }()
 }
 
+/// What a report says about where it happened; everything is optional.
+struct TelemetryContext {
+    var code: String?
+    var machine: String?
+    var sessionId: String?
+    var durationMs: Int?
+}
+
+extension TelemetryIdentity {
+    /// The one place a report is built: stamped with this app's version, build and platform. An error has no `kind`.
+    func report(_ message: String, area: String, kind: TelemetryKind? = nil, context: TelemetryContext = TelemetryContext()) -> TelemetryReport {
+        TelemetryReport(
+            at: Date(), message: message, area: area, appVersion: appVersion, build: build, platform: platform,
+            code: context.code, machine: context.machine, sessionId: context.sessionId, kind: kind, durationMs: context.durationMs
+        )
+    }
+}
+
 /// Reports waiting to be sent: in memory and in one small JSON file, so they survive a restart.
 /// The same (area, message) is not queued twice within `repeatWindow`; at most `capacity` are kept.
 public final class TelemetryQueue: Sendable {
@@ -71,12 +89,24 @@ public final class TelemetryQueue: Sendable {
             if report.kind != .event {
                 if let last = state.lastQueued[key], report.at.timeIntervalSince(last) < Self.repeatWindow { return false }
                 state.lastQueued[key] = report.at
+                Self.pruneExpired(&state.lastQueued, now: report.at)
             }
             state.reports = Array((state.reports + [report]).suffix(Self.capacity))
             return true
         }
         if queued { schedulePersist() }
         return queued
+    }
+
+    /// How many (area, message) pairs the repeat check remembers right now.
+    var rememberedKeys: Int { state.withLock { $0.lastQueued.count } }
+
+    /// A pair older than `repeatWindow` can no longer block anything: forgetting it keeps the map as small as the
+    /// window is long, not as long as the app has run. Checked only once the map holds `capacity` pairs, so a busy
+    /// queue does not scan on every report.
+    private static func pruneExpired(_ lastQueued: inout [String: Date], now: Date) {
+        guard lastQueued.count >= capacity else { return }
+        lastQueued = lastQueued.filter { now.timeIntervalSince($0.value) < repeatWindow }
     }
 
     /// Drops the reports a machine has taken.

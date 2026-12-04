@@ -1,0 +1,100 @@
+{
+  "items": [
+    {
+      "id": "req-req_d5",
+      "ts": "2026-11-22T09:16:00.000Z",
+      "kind": "dialog",
+      "requestId": "req_d5",
+      "dialogKind": "cold_resume_quota",
+      "payload": {
+        "inactiveSince": 1795338000000,
+        "contextTokens": 150000,
+        "trigger": "send",
+        "focusedAction": "none",
+        "offersLookUp": false,
+        "offersSummary": true,
+        "askedBy": "fardesk"
+      },
+      "choices": [
+        "resume",
+        "new_conversation",
+        "compact",
+        "discard"
+      ],
+      "state": "pending",
+      "messages": [
+        {
+          "clientMessageId": "5b0c8e1a-7d2f-4a63-9e14-3c8f6a2d9b70",
+          "state": "held",
+          "text": "Run the tests again and fix what fails."
+        },
+        {
+          "clientMessageId": "9e2d4c1b-3a5f-4e87-b6d0-1f7c8a9e2b34",
+          "state": "held",
+          "text": "Then write a short summary."
+        }
+      ]
+    },
+    {
+      "id": "req-req_d6",
+      "ts": "2026-11-22T09:17:00.000Z",
+      "kind": "dialog",
+      "requestId": "req_d6",
+      "dialogKind": "cold_resume_quota",
+      "payload": {
+        "inactiveSince": 1795338000000,
+        "contextTokens": 150000,
+        "trigger": "send",
+        "focusedAction": "none",
+        "offersLookUp": false,
+        "offersSummary": true,
+        "askedBy": "fardesk"
+      },
+      "choices": [
+        "resume",
+        "new_conversation",
+        "compact",
+        "discard"
+      ],
+      "state": "answered",
+      "messages": [
+        {
+          "clientMessageId": "5b0c8e1a-7d2f-4a63-9e14-3c8f6a2d9b70",
+          "state": "not_sent",
+          "reason": "You chose not to send it: the chat was idle for 3 h and sending it would read 150k tokens again."
+        }
+      ]
+    },
+    {
+      "id": "req-req_d7",
+      "ts": "2026-11-22T09:18:00.000Z",
+      "kind": "dialog",
+      "requestId": "req_d7",
+      "dialogKind": "cold_resume_quota",
+      "payload": {
+        "inactiveSince": 1795338000000,
+        "contextTokens": 150000,
+        "trigger": "send",
+        "focusedAction": "none",
+        "offersLookUp": false,
+        "offersSummary": true,
+        "askedBy": "fardesk"
+      },
+      "choices": [
+        "resume",
+        "new_conversation",
+        "compact",
+        "discard"
+      ],
+      "state": "answered",
+      "messages": [
+        {
+          "clientMessageId": "5b0c8e1a-7d2f-4a63-9e14-3c8f6a2d9b70",
+          "state": "sent",
+          "sessionId": "7c3e9a14-2b6d-4f80-a1c5-9d2e4b7f6a03"
+        }
+      ]
+    }
+  ],
+  "nextBefore": null
+}

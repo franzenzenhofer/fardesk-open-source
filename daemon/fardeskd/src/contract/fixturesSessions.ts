@@ -1,5 +1,7 @@
+import { MAIN_AGENT_ID, READ_ONLY_AGENT_ID } from "../agents/ids.js";
 import { type PermissionMode, type SessionLabel, type SessionSummary } from "./schema.js";
 import type { FixtureCase, FixtureCases } from "./fixtureTypes.js";
+import { WAIT_ATTENTION_ID } from "./fixturesAttention.js";
 
 /** A made-up SHA-256: built from a pattern so no 64-hex literal sits in the source (export gate). */
 const PACKAGE_SHA = "0123456789abcdef".repeat(4);
@@ -41,17 +43,39 @@ export const linuxMachine: FixtureCase<"Machine"> = {
 };
 
 export const deniedMachine: FixtureCase<"Machine"> = { ...macosMachine, ghosttyAutomation: "denied" };
+/** The macOS consent dialog waits for Allow (#157). */
+export const pendingMachine: FixtureCase<"Machine"> = { ...macosMachine, ghosttyAutomation: "pending" };
+
+export const machineHealthFixtures: FixtureCases<"MachineHealth"> = {
+  healthy: { homesWithoutHooks: [], unreadableSessions: 0 },
+  problems: { homesWithoutHooks: ["team"], unreadableSessions: 2 },
+};
 
 export const machineFixtures: FixtureCases<"Machine"> = {
   macosWithClaude: macosMachine,
   linuxWithoutClaude: linuxMachine,
   macosAutomationDenied: deniedMachine,
+  macosAutomationPending: pendingMachine,
   tailscaleStopped: { ...macosMachine, tailscale: { state: "stopped" } },
   tailscaleNeedsLogin: { ...linuxMachine, tailscale: { state: "needs-login" } },
   tailscaleNotInstalled: { ...linuxMachine, tailscale: { state: "not-installed" } },
   tailscaleUnknown: { ...macosMachine, tailscale: { state: "unknown" } },
   updateRunning: { ...macosMachine, update: { state: "running", message: null, version: "4.3.0", packageSha256: PACKAGE_SHA, at: "2026-11-22T11:00:00.000Z" } },
   updateFailed: { ...linuxMachine, update: { state: "failed", message: "npm ci failed: network unreachable", version: "4.3.0", packageSha256: null, at: "2026-11-22T11:02:00.000Z" } },
+  healthy: { ...macosMachine, health: machineHealthFixtures["healthy"] },
+  hooksMissing: { ...macosMachine, health: machineHealthFixtures["problems"] },
+  withDisplayName: { ...macosMachine, displayName: "Office Mac", features: [...macosMachine.features, "machine-display-name"] },
+  withPushRelay: { ...macosMachine, pushMode: "relay", features: [...macosMachine.features, "push-relay"] },
+  withPushDirect: { ...macosMachine, pushMode: "direct", features: [...macosMachine.features, "push-relay"] },
+  withAgents: {
+    ...macosMachine,
+    features: [...macosMachine.features, "agent-capabilities"],
+    agents: [
+      { id: MAIN_AGENT_ID, displayName: "Claude", capabilities: ["list", "read", "message", "start", "name"], version: "2.4.1", homes: [".claude", "team"], resumeCommand: "claude --resume {id}" },
+      { id: "future", displayName: "Future", capabilities: ["list", "read", "live", "time-travel"], version: null, homes: [".future"], resumeCommand: "future resume {id}", symbol: "terminal" },
+    ],
+  },
+  withPushOff: { ...macosMachine, pushMode: "off", features: [...macosMachine.features, "push-relay"] },
 };
 
 const NO_LABEL: SessionLabel = { name: null, color: null, pinned: false, image: null };
@@ -63,7 +87,7 @@ const idleIn = (id: string, permissionMode: PermissionMode): SessionSummary => (
   status: "idle",
   waitingFor: null,
   owned: false,
-  agent: "claude",
+  agent: MAIN_AGENT_ID,
   background: 0,
   replyMode: "composer",
   canStop: false,
@@ -82,6 +106,40 @@ const idleIn = (id: string, permissionMode: PermissionMode): SessionSummary => (
   updatedAt: "2026-11-14T06:30:00.000Z",
 });
 
+/** A session whose process is gone; the fixtures add what it was doing when that happened. */
+const endedBase = (): SessionSummary => ({ ...idleIn("sess_ended_w1", "default"), status: "ended", replyMode: "resume", canStop: false, pid: null, summary: "Running the build" });
+
+/** A working session of a terminal; the stalled fixture adds since when it has not moved. */
+const stalledBase = (): SessionSummary => ({ ...idleIn("sess_stalled1", "default"), status: "working", summary: "Running the build" });
+
+/** A chat that waits at a dialog open at the computer (feature "dismiss-attention": it carries the id of that wait). */
+const waitingTerminalBase = (): SessionSummary => ({
+  id: "sess_7a31f2",
+  title: "Round coordinator",
+  cwd: "/Users/dev/smear-studio",
+  status: "waiting",
+  waitingFor: "terminal",
+  owned: false,
+  agent: MAIN_AGENT_ID,
+  background: 0,
+  replyMode: "composer",
+  canStop: false,
+  summary: "Needs you at the computer: permission prompt",
+  model: "claude-opus-5-5",
+  pid: 51840,
+  home: null,
+  muted: false,
+  label: NO_LABEL,
+  autoColor: "#0B9371",
+  permissionMode: "bypassPermissions",
+  contextTokens: null,
+  cacheExpiresAt: null,
+  lastTurnAt: null,
+  attentionId: WAIT_ATTENTION_ID,
+  startedAt: "2026-11-14T08:00:00.000Z",
+  updatedAt: "2026-11-14T09:20:00.000Z",
+});
+
 export const sessionSummaryFixtures: FixtureCases<"SessionSummary"> = {
   working: {
     id: "sess_7f3a91",
@@ -90,7 +148,7 @@ export const sessionSummaryFixtures: FixtureCases<"SessionSummary"> = {
     status: "working",
     waitingFor: null,
     owned: true,
-    agent: "claude",
+    agent: MAIN_AGENT_ID,
     background: 0,
     replyMode: "composer",
     canStop: true,
@@ -115,7 +173,7 @@ export const sessionSummaryFixtures: FixtureCases<"SessionSummary"> = {
     status: "waiting",
     waitingFor: "permission",
     owned: true,
-    agent: "claude",
+    agent: MAIN_AGENT_ID,
     background: 0,
     replyMode: "composer",
     canStop: true,
@@ -140,7 +198,7 @@ export const sessionSummaryFixtures: FixtureCases<"SessionSummary"> = {
     status: "waiting",
     waitingFor: "question",
     owned: true,
-    agent: "claude",
+    agent: MAIN_AGENT_ID,
     background: 0,
     replyMode: "composer",
     canStop: true,
@@ -165,7 +223,7 @@ export const sessionSummaryFixtures: FixtureCases<"SessionSummary"> = {
     status: "waiting",
     waitingFor: "dialog",
     owned: true,
-    agent: "claude",
+    agent: MAIN_AGENT_ID,
     background: 0,
     replyMode: "composer",
     canStop: true,
@@ -183,31 +241,7 @@ export const sessionSummaryFixtures: FixtureCases<"SessionSummary"> = {
     startedAt: "2026-11-22T07:45:00.000Z",
     updatedAt: "2026-11-22T09:12:00.000Z",
   },
-  waitingTerminal: {
-    id: "sess_7a31f2",
-    title: "Round coordinator",
-    cwd: "/Users/dev/smear-studio",
-    status: "waiting",
-    waitingFor: "terminal",
-    owned: false,
-    agent: "claude",
-    background: 0,
-    replyMode: "composer",
-    canStop: false,
-    summary: "Needs you at the computer: permission prompt",
-    model: "claude-opus-5-5",
-    pid: 51840,
-    home: null,
-    muted: false,
-    label: NO_LABEL,
-    autoColor: "#0B9371",
-    permissionMode: "bypassPermissions",
-    contextTokens: null,
-    cacheExpiresAt: null,
-    lastTurnAt: null,
-    startedAt: "2026-11-14T08:00:00.000Z",
-    updatedAt: "2026-11-14T09:20:00.000Z",
-  },
+  waitingTerminal: waitingTerminalBase(),
   idleResume: {
     id: "sess_e5517c",
     title: "Docs cleanup",
@@ -215,7 +249,7 @@ export const sessionSummaryFixtures: FixtureCases<"SessionSummary"> = {
     status: "idle",
     waitingFor: null,
     owned: false,
-    agent: "claude",
+    agent: MAIN_AGENT_ID,
     background: 0,
     replyMode: "resume",
     canStop: false,
@@ -240,7 +274,7 @@ export const sessionSummaryFixtures: FixtureCases<"SessionSummary"> = {
     status: "ended",
     waitingFor: null,
     owned: false,
-    agent: "claude",
+    agent: MAIN_AGENT_ID,
     background: 0,
     replyMode: "takeover",
     canStop: false,
@@ -262,11 +296,45 @@ export const sessionSummaryFixtures: FixtureCases<"SessionSummary"> = {
   idleDontAsk: idleIn("sess_5d90aa", "dontAsk"),
   idleAuto: idleIn("sess_8e41cc", "auto"),
   idleBackground: { ...idleIn("sess_bg0001", "default"), background: 2, summary: "Started the test run in the background" },
-  codexIdle: { ...idleIn("sess_codex1", "default"), agent: "codex", title: "Codex: fix the crawler", model: null },
+  codexIdle: { ...idleIn("sess_codex1", "default"), agent: READ_ONLY_AGENT_ID, title: "Codex: fix the crawler", model: null },
+  /** A daemon with feature "agent-capabilities": a terminal chat the app can reply to, stop and end. */
+  claudeWithCapabilities: {
+    ...idleIn("sess_caps_c1", "default"),
+    status: "working",
+    canStop: true,
+    capabilities: ["list", "read", "detail", "live", "message", "attach", "interrupt", "end", "approve", "answer", "question-chat", "dialog", "fork", "open-terminal", "clear", "compact", "name"],
+  },
+  /** A Codex chat that says what it can do: listed, read, live, and the Generate name. */
+  codexWithCapabilities: { ...idleIn("sess_caps_x1", "default"), agent: READ_ONLY_AGENT_ID, title: "Codex: fix the crawler", model: null, capabilities: ["list", "read", "live", "name"] },
+  /** An agent this contract version has never heard of, with a capability name nobody knows yet: shown as a chat the app cannot write to, the unknown name ignored. */
+  futureAgentWithCapabilities: { ...idleIn("sess_caps_f1", "default"), agent: "future", title: "Future: fix the crawler", model: null, capabilities: ["list", "read", "live", "time-travel"] },
   /** The user picked a preset: it wins over the automatic colour. */
   labelledPreset: { ...idleIn("sess_label_0", "default"), label: { name: null, color: "#1AA1FB", pinned: false, image: null }, autoColor: "#B452EF" },
   /** The user picked a colour with the system picker: any #RRGGBB is valid. */
   labelledCustom: { ...idleIn("sess_label_1", "default"), label: { name: null, color: "#1A2B3C", pinned: false, image: null } },
   /** Only the daemon's automatic colour. */
   autoColoured: { ...idleIn("sess_label_2", "default"), autoColor: "#0B9371" },
+  workingStalled: { ...stalledBase(), stalledSince: "2026-11-14T06:30:00.000Z" },
+  endedWhileWorking: { ...endedBase(), endedWhile: "working" },
+  endedWhileWaiting: { ...endedBase(), id: "sess_ended_w2", endedWhile: "waiting" },
+  /** A chat with a tasklist (feature "tasklist"): 2 of 4 done, one in progress. */
+  withTasks: {
+    ...idleIn("sess_tasks01", "default"),
+    summary: "Running the tests",
+    tasks: [
+      { id: "1", subject: "Read the ticket", status: "completed" },
+      { id: "2", subject: "Write the parser", status: "completed", activeForm: "Writing the parser" },
+      { id: "3", subject: "Run the tests", status: "in_progress", activeForm: "Running the tests" },
+      { id: "4", subject: "Update the docs", status: "pending" },
+    ],
+  },
+  /** The daemon named the chat and drew its picture. */
+  labelledAutomatic: { ...idleIn("sess_label_3", "default"), label: { name: "Export bug", color: null, pinned: false, image: "9c1d07be24a683fa", nameSource: "auto", imageSource: "auto", emoji: { main: "🐘", companion: "👖" } } },
+  /** Two chats of one project (feature "chat-family"): the same family key, so the list gives them one family look. */
+  familyFirst: { ...idleIn("sess_fam_01", "default"), family: "5e1f0c9a3b7d2e48" },
+  familySecond: { ...idleIn("sess_fam_02", "default"), title: "Crawler flow test", family: "5e1f0c9a3b7d2e48" },
+  /** A dialog open at the computer that the owner dismissed from the phone (feature "dismiss-attention"): it still waits, but needs nobody. */
+  waitingTerminalDismissed: { ...waitingTerminalBase(), id: "sess_7a31f3", summary: "Needs you at the computer: dialog open", attentionId: WAIT_ATTENTION_ID.replace("5b0e", "6c1f"), attentionDismissed: true },
+  /** The user's own name and picture, said explicitly. */
+  labelledByUser: { ...idleIn("sess_label_4", "default"), label: { name: "Release work", color: null, pinned: true, image: "07be24a683fa9c1d", nameSource: "user", imageSource: "user" } },
 };

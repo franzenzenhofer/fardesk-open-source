@@ -54,4 +54,27 @@ struct FeedBlocksTests {
         let idle = SessionHeaderLine(session: try Fixtures.session("idleResume"), machineName: "Mac", homeTag: nil)
         #expect(idle.tone == .ready)
     }
+
+    /// The owner's phone at 320 pt: "Needs you at the computer" ran under Back and Actions, cut at both ends. Where the
+    /// full words do not fit, the header says the state alone, in a word or two that fit at 320 pt.
+    @Test func theHeaderHasShortStatusWordsForANarrowBar() throws {
+        let cases: [(String, [String: any Sendable], String, String)] = [
+            ("waitingTerminal", [:], "Needs you at the computer", "Needs you"),
+            ("waitingPermission", [:], "Needs your approval", "Needs you"),
+            ("waitingQuestion", [:], "Needs your answer", "Needs you"),
+            ("waitingPermission", ["waitingFor": NSNull()], "Needs you", "Needs you"),
+            ("working", [:], "Working", "Working"),
+            ("idleResume", [:], "Your turn", "Your turn"),
+            ("idleBackground", [:], SessionPresentation.jobsRunning(2), "Your turn"),
+            ("endedWhileWorking", [:], "Stopped while working", "Stopped"),
+            ("endedWhileWaiting", [:], "Stopped while waiting for you", "Stopped"),
+        ]
+        for (name, overrides, full, short) in cases {
+            let session = try Fixtures.session(name, overriding: overrides)
+            let line = SessionHeaderLine(session: session, machineName: "Mac", homeTag: nil)
+            #expect(line.statusLabel == full, "\(name)")
+            #expect(line.shortStatusLabel == short, "\(name)")
+            #expect(line.shortStatusLabel.count <= 9 && line.shortStatusLabel.count <= line.statusLabel.count)
+        }
+    }
 }

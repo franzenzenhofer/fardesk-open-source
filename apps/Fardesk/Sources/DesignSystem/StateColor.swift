@@ -9,6 +9,12 @@ enum StateColor {
     static let ok = Color.green
     static let ready = Color.primary
     static let inactive = Color.secondary
+    /// "Your turn" in a list row: blue words with a blue dot (owner, 2026-11-24). Not a tone: the badge stays as it is.
+    static let yourTurn = Color.blue
+    /// The two blue checks under an own message: Claude got it. The one check of "the computer has it" stays grey.
+    static let delivered = Color.blue
+    /// The pale disc of an outlined badge ("in background"): the green of `StateTone.ok` at its lightest.
+    static let okTint = Color(hex: 0xF3FBF6)
 
     static func color(_ tone: StateTone) -> Color {
         switch tone {
@@ -33,7 +39,8 @@ enum StateColor {
     }
 }
 
-private extension Color {
+extension Color {
+    /// An opaque colour from 0xRRGGBB: the one place hex values become colours.
     init(hex: UInt32) {
         self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
     }

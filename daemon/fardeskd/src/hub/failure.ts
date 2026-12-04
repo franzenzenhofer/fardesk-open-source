@@ -1,26 +1,34 @@
-// Why a peer request failed: a sentence for a person who is not a specialist, and the technical detail for support.
-export type Failure = { problem: string; detail: string };
+// Why a peer request failed: a sentence for a person who is not a specialist, the technical detail for support, and the kind (STATES.md M2-M7).
+import type { HubReason } from "../contract/schema.js";
+import { MS_PER_SECOND } from "../core/time.js";
+
+export type Failure = { problem: string; detail: string; reason: HubReason };
 
 export const REFUSED_TOKEN: Failure = {
-  problem: "This computer does not accept the hub any more: it has to be linked again.",
+  problem: "This computer no longer accepts the hub. Link it again.",
   detail: "refused the hub's token (HTTP 401)",
+  reason: "refused",
 };
 export const NOT_LINKED: Failure = {
   problem: "This computer is not linked to the hub yet.",
   detail: "not linked: no token for it in coordinator.peerTokens",
+  reason: "refused",
 };
-export const SERVICE_NOT_RUNNING = "The Fardesk service on this computer is not running.";
-export const NOT_REACHABLE = "This computer is not reachable over Tailscale (it may be asleep, offline, or Tailscale is off there).";
-export const NO_ANSWER_IN_TIME = "This computer did not answer in time (it may be asleep, or Tailscale is off there).";
+export const SERVICE_NOT_RUNNING = "Fardesk is not running on this computer.";
+export const NOT_REACHABLE = "This computer is not reachable. It may be asleep, offline or without Tailscale.";
+export const NOT_ON_TAILSCALE = "This computer is not on Tailscale or is asleep.";
+export const NO_ANSWER_IN_TIME = "This computer did not answer in time. It may be asleep or without Tailscale.";
 export const SLOW_ANSWER = "This computer is slow to answer, still trying.";
 export const UNREADABLE_MACHINE: Failure = {
-  problem: "The Fardesk service on this computer is a different version: the hub cannot read it.",
+  problem: "Fardesk on this computer is a different version. The hub cannot read it.",
   detail: "sent a machine description the hub cannot read",
+  reason: "unknown",
 };
 
 export const answeredWithError = (status: number): Failure => ({
-  problem: "The Fardesk service on this computer answered with an error.",
+  problem: "Fardesk on this computer answered with an error.",
   detail: `answered HTTP ${status}`,
+  reason: "unknown",
 });
 
 function causeCode(error: unknown): string | null {
@@ -30,9 +38,9 @@ function causeCode(error: unknown): string | null {
 }
 
 export function describeFailure(error: unknown, timeoutMs: number): Failure {
-  if (error instanceof Error && error.name === "TimeoutError") return { problem: NO_ANSWER_IN_TIME, detail: `no answer within ${timeoutMs / 1000} s` };
+  if (error instanceof Error && error.name === "TimeoutError") return { problem: NO_ANSWER_IN_TIME, detail: `no answer within ${timeoutMs / MS_PER_SECOND} s`, reason: "not-reachable" };
   const code = causeCode(error);
-  if (code === "ECONNREFUSED") return { problem: SERVICE_NOT_RUNNING, detail: "connection refused (ECONNREFUSED)" };
-  if (code !== null) return { problem: NOT_REACHABLE, detail: `cannot connect (${code})` };
-  return { problem: NOT_REACHABLE, detail: error instanceof Error ? error.message : "request failed" };
+  if (code === "ECONNREFUSED") return { problem: SERVICE_NOT_RUNNING, detail: "connection refused (ECONNREFUSED)", reason: "daemon-not-running" };
+  if (code !== null) return { problem: NOT_REACHABLE, detail: `cannot connect (${code})`, reason: "not-reachable" };
+  return { problem: NOT_REACHABLE, detail: error instanceof Error ? error.message : "request failed", reason: "not-reachable" };
 }

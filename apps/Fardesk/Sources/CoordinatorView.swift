@@ -1,24 +1,63 @@
 import FardeskStore
 import SwiftUI
 
-/// The pinned first row of the sessions list: a plain row tagged `Route.coordinator`, like every session row.
-/// No button, no disabled state: tapping always selects it.
+/// The Coordinator's row at the end of the sessions list: the same row as "Older chats", with the chat badge on its
+/// icon while an answer waits there unseen.
 struct CoordinatorRow: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: CoordinatorPresentation.symbol)
-                .font(.title3)
-                .foregroundStyle(.tint)
-            Text(CoordinatorPresentation.title).font(.headline)
-            Spacer(minLength: 8)
-            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+        ListLinkRow(title: CoordinatorPresentation.title, route: .coordinator, identifier: "coordinator-row",
+                    symbol: CoordinatorPresentation.symbol, badge: model.coordinatorBadge)
+            .disabledInDemo(.coordinator)
+    }
+}
+
+/// The Coordinator button of the main toolbar (STATES.md K1-K3): black while the coordinator can be used, grey when it
+/// is off on the hub (a sheet says so) or the hub is not online (the hub's reason sheet). The chat badge sits on its
+/// corner while an answer waits there unseen (the same badge as the rows).
+struct CoordinatorToolbarButton: View {
+    @Environment(AppModel.self) private var model
+    @Environment(SessionCoordinator.self) private var coordinator
+    let button: CoordinatorButton
+    @State private var offHub: String?
+    @State private var hubReason: OfflineReason?
+
+    var body: some View {
+        Button(action: tap) {
+            ToolbarIcon(systemName: CoordinatorPresentation.symbol)
+                .foregroundStyle(button.showsDot ? Color.secondary : Color.primary)
+                .stateBadgeCorner(model.coordinatorBadge, size: 18, offset: -6)
         }
-        .contentShape(.rect)
-        .tag(Route.coordinator)
         .disabledInDemo(.coordinator)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier("coordinator-row")
+        .accessibilityLabel(CoordinatorPresentation.title)
+        .accessibilityValue(button.showsDot ? "Not available" : "Available")
+        .accessibilityIdentifier("coordinator-button")
+        .sheet(item: $hubReason) { OfflineReasonSheet(reason: $0) }
+        .sheet(isPresented: Binding(get: { offHub != nil }, set: { if !$0 { offHub = nil } })) {
+            CoordinatorOffSheet(hubName: offHub ?? "")
+        }
+    }
+
+    private func tap() {
+        switch button {
+        case .available:
+            if coordinator.route != .coordinator { TapClock.start("coordinator.open") }
+            coordinator.route = .coordinator
+        case .off(let hubName): offHub = hubName
+        case .hubOffline(let reason): hubReason = reason
+        }
+    }
+}
+
+/// K2: the coordinator is switched off on the hub.
+private struct CoordinatorOffSheet: View {
+    let hubName: String
+
+    var body: some View {
+        InfoSheet(title: CoordinatorPresentation.title, identifier: "coordinator-off-sheet") {
+            Text(CoordinatorPresentation.offSheetText(hubName: hubName)).font(.body)
+        }
     }
 }
 
@@ -26,6 +65,7 @@ struct CoordinatorRow: View {
 /// titled "Coordinator", without one the empty state, suggestions and the composer. It opens without waiting for the network.
 struct CoordinatorScreen: View {
     @Environment(AppModel.self) private var model
+    @Environment(SessionCoordinator.self) private var coordinator
 
     var body: some View {
         let _ = Breadcrumbs.mark("view CoordinatorScreen")
@@ -38,12 +78,15 @@ struct CoordinatorScreen: View {
                 EmptyCoordinator()
             }
         }
+        // A text put into the composer from elsewhere (`openCoordinator(filling:)`) makes the composer again: it starts
+        // with the kept text, which holds the owner's own words and the new text.
+        .id(coordinator.coordinatorFills)
         .onAppear { TapClock.finish("coordinator.open", model: model) }
         .task { await model.refreshCoordinator() }
     }
 }
 
-/// The machine runs no Coordinator (config `coordinator.enabled` is off): said in words instead of a composer that cannot work.
+/// The machine runs no Coordinator (config `coordinator.enabled` is false): said in words instead of a composer that cannot work.
 private struct CoordinatorOff: View {
     let machineName: String
 
@@ -75,7 +118,7 @@ private struct EmptyCoordinator: View {
                 } actions: {
                     VStack(spacing: 8) {
                         ForEach(CoordinatorPresentation.suggestions, id: \.self) { suggestion in
-                            Button(suggestion) { _ = ask(suggestion) }.buttonStyle(.fardeskSecondary)
+                            Button(suggestion) { _ = ask(OutgoingMessage(text: suggestion)) }.buttonStyle(.fardeskSecondary)
                         }
                     }
                 }
@@ -89,10 +132,12 @@ private struct EmptyCoordinator: View {
                 }
             }
             NoticeRow(scope: .list).padding(.horizontal)
-            MessageField { ask($0.text) }
+            // The Coordinator keeps one draft: it is there again in its chat once that exists (#194).
+            MessageField(draftKey: .coordinator) { ask($0.outgoing) }
                 .padding()
                 .background(.bar)
         }
+        .settlesComposerBanner(.coordinator, in: model)
         .navigationTitle(CoordinatorPresentation.title)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -101,12 +146,12 @@ private struct EmptyCoordinator: View {
     }
 
     /// The message shows at once as queued; the screen turns into the feed when the session exists.
-    private func ask(_ prompt: String) -> Bool {
+    private func ask(_ message: OutgoingMessage) -> Bool {
         guard let machine = model.hubMachineID else {
             model.tell("No machine yet - connecting to the hub...", failed: false)
             return false
         }
-        model.askCoordinatorQueued(prompt, on: machine)
+        model.askCoordinatorQueued(message, on: machine)
         return true
     }
 }

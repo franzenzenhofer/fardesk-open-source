@@ -1,22 +1,34 @@
 #!/usr/bin/env bash
-# Sourced by scripts/setup/*.sh. Every setup script is idempotent, prints what it changed and understands --check
+# Sourced by scripts/setup.sh and scripts/setup/*.sh. Every setup script is idempotent, prints what it changed and understands --check
 # (verify only, change nothing, exit 1 when something is not as configured).
 #
 #   . "$(dirname "$0")/../lib/setup-common.sh"
 #   setup_init "$@"          # sets CHECK_ONLY (0|1) and ARGS (the arguments without --check)
 #   ...
 #   setup_finish
+#
+# The steps that scripts/setup.sh (this computer) and scripts/setup/10-daemon.sh (one machine of fardesk.env) share live
+# here once: doctor_* (Node, Claude Code, Tailscale, optional tools), setup_hooks_step and setup_homes_step. They run the
+# installed daemon through DAEMON_RUN (command words) and prefix their messages with SCOPE.
 
 # shellcheck source=fardesk-env.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fardesk-env.sh"
+# shellcheck source=../../deploy/fardesk-config.sh
+. "$FARDESK_REPO_ROOT/deploy/fardesk-config.sh"
 
 export REPO_ROOT="$FARDESK_REPO_ROOT"
 # The remote shell expands the tilde.
 # shellcheck disable=SC2088
 REMOTE_MAIN='~/.local/share/fardeskd/dist/main.js'
+# The daemon config on a machine, as that machine's shell spells it: its own FARDESK_CONFIG, else the default path.
+MACHINE_CONFIG="\"\${FARDESK_CONFIG:-\$HOME/$FARDESK_CONFIG_REL}\""
 CHECK_ONLY=0
 ARGS=()
 FAILED=0
+APPROVE_HOOKS=0
+ADD_HOMES=0
+DAEMON_RUN=()
+SCOPE=""
 
 setup_init() {
   local arg
@@ -24,6 +36,8 @@ setup_init() {
     if [[ "$arg" == "--check" ]]; then CHECK_ONLY=1; else ARGS+=("$arg"); fi
   done
   fardesk_load_env
+  # The helper scripts on a machine (deploy/restart-service.sh) restart the agent of this label; macOS needs it.
+  if [[ -n "${FARDESK_BUNDLE_PREFIX:-}" ]]; then FARDESK_LABEL="$(fardesk_label)"; export FARDESK_LABEL; fi
 }
 
 say() { printf '%s\n' "$*"; }
@@ -41,8 +55,9 @@ setup_finish() {
   say "all good"
 }
 
-# machine_target NAME: the ssh target of a machine of FARDESK_MACHINES; stops when the name is unknown.
-machine_target() { fardesk_machine_target "$1" || exit 1; }
+# machine_target NAME: the ssh target of a machine of FARDESK_MACHINES; prints the problem and fails when the name is
+# unknown. Called as TARGET="$(machine_target NAME)" || exit 1: an exit inside $(...) ends only the subshell.
+machine_target() { fardesk_machine_target "$1"; }
 
 # on_machine TARGET COMMAND: runs a shell command there ("local" = here, else over ssh in a login shell).
 on_machine() {
@@ -53,14 +68,80 @@ on_machine() {
   fi
 }
 
-# fardeskd TARGET ARGS...: runs the installed daemon binary on a machine.
+# fardeskd TARGET ARGS...: runs the installed daemon binary on a machine (the arguments are quoted, a path with a space survives).
 fardeskd() {
   local target="$1"
   shift
-  on_machine "$target" "node $REMOTE_MAIN $*"
+  on_machine "$target" "node $REMOTE_MAIN $(fardesk_quote "$@")"
 }
 
 # daemon_config_value TARGET JQ_FILTER: one value of the machine's config.json ("null" when the key is absent).
 daemon_config_value() {
-  on_machine "$1" "jq -r '$2' ~/.config/fardesk/config.json"
+  on_machine "$1" "jq -r '$2' $MACHINE_CONFIG"
+}
+
+# confirm FLAG QUESTION: yes when the flag is 1, else asks on the terminal; without a terminal the answer is no.
+confirm() {
+  [[ "$1" -eq 1 ]] && return 0
+  [[ -t 0 ]] || return 1
+  local answer
+  read -r -p "$2 [y/N] " answer
+  [[ "$answer" == "y" || "$answer" == "Y" || "$answer" == "yes" ]]
+}
+
+# --- doctor: what this computer needs, shared by scripts/setup.sh and scripts/setup/00-doctor.sh ---
+
+# The oldest Node comes from engines.node of the daemon's package.json (fardesk_min_node), nowhere else.
+doctor_node() {
+  local minimum have
+  minimum="$(fardesk_min_node)" || { problem "the Node minimum of the daemon could not be read"; return; }
+  command -v node > /dev/null 2>&1 || { problem "node $minimum or newer is needed (the daemon runs on it): https://nodejs.org"; return; }
+  have="$(node -p 'process.versions.node')"
+  if fardesk_version_at_least "$have" "$minimum"; then ok "node v$have"; else problem "node v$have is too old, $minimum or newer is needed (the daemon runs on it): https://nodejs.org"; fi
+}
+
+doctor_claude_and_tailscale() {
+  if claude --version > /dev/null 2>&1; then ok "claude $(claude --version 2>&1 | head -1)"; else problem "Claude Code is missing or not working: install it and log in once"; fi
+  if tailscale status > /dev/null 2>&1; then ok "tailscale is up"; else problem "Tailscale is not running or not logged in on this computer"; fi
+}
+
+doctor_ghostty() {
+  [[ "$(uname -s)" == "Darwin" ]] || return 0
+  if [[ -d /Applications/Ghostty.app ]]; then ok "Ghostty found"; else say "skipped  Ghostty not found (optional: needed only to type /clear and /compact into a terminal chat)"; fi
+}
+
+doctor_tmux() {
+  if command -v tmux > /dev/null 2>&1; then ok "tmux found"; else say "skipped  tmux not found (optional: needed only to stop chats started in a terminal)"; fi
+}
+
+# --- hooks and Claude homes of the daemon that DAEMON_RUN reaches ---
+
+setup_hooks_step() {
+  local diff
+  diff="$("${DAEMON_RUN[@]}" install-hooks --dry-run 2>&1)" || { problem "${SCOPE}install-hooks --dry-run failed: $diff"; return; }
+  if ! grep -q "would change" <<< "$diff"; then ok "${SCOPE}the Claude Code hooks are installed"; return; fi
+  say "$diff"
+  if [[ "$CHECK_ONLY" -eq 1 ]]; then would "${SCOPE}the hooks above are not installed"; return; fi
+  if confirm "$APPROVE_HOOKS" "Install exactly this into your Claude settings?"; then
+    if "${DAEMON_RUN[@]}" install-hooks > /dev/null; then changed "${SCOPE}Claude Code hooks installed (fardeskd uninstall-hooks removes them)"; else problem "${SCOPE}installing the hooks failed"; fi
+  else
+    say "The hooks above are not installed: chats are listed but get no live state. Run again with --approve-hooks to install them."
+    FAILED=1
+  fi
+}
+
+# Claude homes the daemon does not read: their sessions are invisible. Adding one edits its settings.json, so it is never silent.
+setup_homes_step() {
+  local listing found line path added
+  listing="$("${DAEMON_RUN[@]}" homes 2>&1)" || { problem "${SCOPE}the Claude homes check failed: $listing"; return; }
+  found="$(grep '^found, not configured' <<< "$listing")" || { ok "${SCOPE}every Claude home on this computer is read"; return; }
+  say "$found"
+  if [[ "$CHECK_ONLY" -eq 1 ]]; then would "${SCOPE}Claude homes found that the daemon does not read (their chats stay invisible)"; return; fi
+  confirm "$ADD_HOMES" "Add these homes (their settings.json gets the hooks, with a backup)?" || { say "Sessions in these homes stay invisible. Run again with --add-homes to add them all, or add one: fardeskd homes add <path>."; return; }
+  # Each line ends with ": fardeskd homes add <path>", so the path is everything after that marker, spaces included.
+  while IFS= read -r line; do
+    path="${line#*: fardeskd homes add }"
+    if [[ "$path" == "$line" || -z "$path" ]]; then problem "${SCOPE}cannot read a Claude home path from: ${line}"; continue; fi
+    if added="$("${DAEMON_RUN[@]}" homes add "$path" 2>&1)"; then changed "${SCOPE}Claude home $path added"; else problem "${SCOPE}Claude home $path could not be added: ${added}"; fi
+  done <<< "$found"
 }

@@ -3,7 +3,9 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import type { InstallerFactory } from "../../src/update/installer.js";
-import { sha256Hex } from "../../src/update/ownPackage.js";
+import { sha256Hex } from "../../src/auth/tokenCrypto.js";
+import { makePublisherKeyPair } from "../../src/update/publisherKey.js";
+import { signRelease } from "../../src/update/signature.js";
 import { makeTempDir, waitUntil } from "./env.js";
 
 export type Release = { bytes: Buffer<ArrayBuffer>; sha256: string; version: string };
@@ -21,11 +23,20 @@ export function makeRelease(version: string, installScript = "#!/bin/sh\n"): Rel
   return { bytes, sha256: sha256Hex(bytes), version };
 }
 
-/** An install folder that holds `release` as release.tgz, like a machine installed by deploy.sh. */
-export function installDirWith(release: Release | null): string {
+/** An install folder that holds `release` as release.tgz, like a machine installed by deploy.sh, and its signature document when given. */
+export function installDirWith(release: Release | null, signature: string | null = null): string {
   const dir = makeTempDir("fdinst-");
   if (release !== null) writeFileSync(join(dir, "release.tgz"), release.bytes);
+  if (signature !== null) writeFileSync(join(dir, "release-signature.json"), signature);
   return dir;
+}
+
+/** A publisher key made at test time (a key in a tracked file would be a finding of the export gates). */
+export type TestPublisher = { publicLine: string; sign(release: Release, version?: string): string };
+
+export function makeTestPublisher(): TestPublisher {
+  const { privatePem, publicLine } = makePublisherKeyPair();
+  return { publicLine, sign: (release, version = release.version) => JSON.stringify(signRelease(release.bytes, version, privatePem)) };
 }
 
 export type ScriptInstaller = {

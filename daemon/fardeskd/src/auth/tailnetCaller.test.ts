@@ -73,6 +73,21 @@ describe("tailnet gate", () => {
     await refusal(gateFor({ allowedUsers: [], allowedTags: ["tag:ci"] }).check(CALLER));
   });
 
+  it("never takes two nodes without a tailnet name for one tailnet (F15)", async () => {
+    tailscale.setDevice(SELF_ADDRESS, { name: "studio", login: "owner@example.com" });
+    tailscale.setDevice(CALLER, { name: "phone", login: "owner@example.com" });
+    await refusal(gateFor().check(CALLER));
+    tailscale.setDevice(CALLER, { name: "server", login: "owner@example.com", tags: ["tag:ci"] });
+    await refusal(gateFor({ allowedUsers: [], allowedTags: ["tag:ci"] }).check(CALLER));
+  });
+
+  it("with a tagged daemon admits only the listed users and tags, never the default same-login rule (F15)", async () => {
+    tailscale.setDevice(SELF_ADDRESS, { name: `studio.${TAILNET}.`, login: "owner@example.com", tags: ["tag:fardesk"] });
+    tailscale.setDevice(CALLER, { name: `phone.${TAILNET}.`, login: "owner@example.com" });
+    await refusal(gateFor().check(CALLER));
+    await expect(gateFor({ allowedUsers: ["owner@example.com"], allowedTags: [] }).check(CALLER)).resolves.toMatchObject({ device: "phone" });
+  });
+
   it("limits parallel checks of slow whois calls so Tailscale processes cannot pile up", async () => {
     tailscale.setDevice(CALLER, { name: `phone.${TAILNET}.`, login: "owner@example.com" });
     tailscale.setWhoisDelay(1);

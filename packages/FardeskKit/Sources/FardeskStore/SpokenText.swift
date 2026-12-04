@@ -5,15 +5,10 @@ import Foundation
 public enum SpokenText {
     public static func from(markdown: String) -> String {
         var kept: [String] = []
-        var inCodeBlock = false
+        var fence = MarkdownFence()
         for line in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                inCodeBlock.toggle()
-                continue
-            }
-            if inCodeBlock || MarkdownBlocks.isTableLine(line) { continue }
-            kept.append(plain(trimmed))
+            if fence.classify(line) != .outside || MarkdownBlocks.isTableLine(line) { continue }
+            kept.append(plain(line.trimmingCharacters(in: .whitespaces)))
         }
         return collapseBlankLines(kept).trimmingCharacters(in: .whitespacesAndNewlines)
     }

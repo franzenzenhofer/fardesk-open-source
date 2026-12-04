@@ -8,7 +8,7 @@ import Testing
 @MainActor
 struct ResetFardeskTests {
     private static let savedKeys: [String] = NotificationPreferences.allTypes.map(NotificationPreferences.key(for:)) + [
-        ColourCoding.key, "voice.readAloud", "voice.handsFree", "voice.attachRecording", "requireFaceID", "apnsToken"
+        ColourCoding.key, "voice.readAloud.v2", "voice.handsFree", "voice.attachRecording", "requireFaceID", "apnsToken"
     ]
 
     private func freshSettings() throws -> (SavedSettings, UserDefaults) {

@@ -1,0 +1,75 @@
+import FardeskClient
+import FardeskModels
+import Foundation
+
+/// How one attempt to send ended: its number, when it started, and whether the app slept in between.
+struct SendAttemptEnd {
+    let attempt: Int
+    let started: Date
+    let wentToBackground: Bool
+}
+
+/// What happens when an attempt to send fails, and Cancel on a picture's upload ring (#185, #230).
+extension AppModel {
+    /// The words of a message whose upload the owner cancelled: it stays in the chat, a tap sends it again.
+    public static let cancelledUpload = "you cancelled the upload"
+
+    /// Runs the HTTP work of one attempt as its own task, so `cancelUpload` can stop exactly this message's upload. A
+    /// cancel of the delivery itself (the machine is forgotten) reaches it too.
+    func sendWork(_ pending: PendingMessage) async throws -> SendAnswer {
+        let work = Task { [self] in try await transmit(pending) }
+        sendingWork[pending.id] = work
+        defer { sendingWork[pending.id] = nil }
+        return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+    }
+
+    /// Cancel on the ring: stops the upload of the message's files. Offered only while they upload, never once the text
+    /// goes, so the text never goes after a cancel. It stays in the chat as not sent ("you cancelled the
+    /// upload"): a tap on it sends it again under the same client message id, its long-press menu discards it.
+    public func cancelUpload(_ id: UUID) {
+        guard uploads.transfer(id) != nil else { return }
+        sendingWork[id]?.cancel()
+    }
+
+    /// True while the chat is in the first minutes after its start (`SendFailure.startWindow`), as its computer lists it.
+    func startedRecently(_ ref: SessionRef, now: Date = Date()) -> Bool {
+        guard let session = (try? state.machine(id: ref.machineID))?.sessions.first(where: { $0.id == ref.sessionID }) else { return false }
+        return now.timeIntervalSince(session.startedAt) < SendFailure.startWindow
+    }
+
+    /// One attempt ended with an error: the rule of `SendFailure` decides between another try and "Not sent", and the
+    /// event says which, in words (#230).
+    func sendFailed(_ error: any Error, _ pending: PendingMessage, _ end: SendAttemptEnd) async {
+        let id = pending.id
+        // A session the coordinator just started may not be listed on its machine yet: its files wait and go again.
+        let startedMoments = (outbox.message(id)?.coordinatorAsked == true && error.isNotFound) || (error.isConflict && startedRecently(pending.ref))
+        let failure = SendFailure(error, sessionStarting: startedMoments)
+        outbox.noteFailure(id, failure)
+        let answers = machineIsReachable(pending.ref.machineID)
+        let toCoordinator = pending.ref == coordinatorRef
+        let outcome: SendAttemptReport.Outcome
+        switch failure.next(afterAttempt: end.attempt) {
+        case .tryAgain:
+            outbox.set(id, .queued(waitingFor: failure.waitReason(machine: machineName(pending.ref.machineID), machineAnswers: answers)))
+            outcome = answers ? .retryQueued : .waitsForComputer
+        case .giveUp where failure == .cancelled:
+            outbox.set(id, .failed(Self.cancelledUpload))
+            outcome = .cancelled
+        case .giveUp:
+            let reason = toCoordinator ? CoordinatorEnd.notSentLine(for: error) : ErrorText.detail(error)
+            let ref = outbox.message(id)?.ref ?? pending.ref
+            let context = failureContext(
+                error, machineID: ref.machineID, action: "send the message", surface: .message, chat: ref, reason: reason,
+                retry: { [weak self] in self?.retry(id) })
+            outbox.set(id, .failed(reason), failure: context)
+            outcome = .notSent
+        }
+        let report = SendAttemptReport(failure: failure, attempt: end.attempt, outcome: outcome, wentToBackground: end.wentToBackground)
+        recordEvent("action", report.text, machineID: pending.ref.machineID, since: end.started)
+        guard outcome != .cancelled else { return }
+        handleFailure(error, machineID: pending.ref.machineID, action: "send the message", origin: .background)
+        if outcome != .notSent { scheduleResend(for: outbox.message(id)?.ref ?? pending.ref) }
+        // The Coordinator refused: learn whether it ended, so the screen says so and Retry goes through the Coordinator.
+        if toCoordinator, outcome == .notSent { await refreshCoordinator() }
+    }
+}

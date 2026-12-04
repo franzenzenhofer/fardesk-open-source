@@ -16,8 +16,8 @@ struct WaitingSnapshotTests {
     @Test func namesTheSessionThatWaitsLongest() throws {
         let linux = Fixtures.endpoint("Linux")
         let snapshot = WaitingSnapshot(state: try helloState(linux), now: t0)
-        #expect(snapshot.count == 3)
-        #expect(snapshot.oldestTitle == "Export dialog")
+        #expect(snapshot.count == 4, "three waiting sessions plus the stalled working one, as in the list")
+        #expect(snapshot.oldestTitle == "Idle terminal session", "the stalled one was last updated longest ago")
         #expect(snapshot.oldestMachine == "Linux")
     }
 
@@ -86,6 +86,14 @@ struct LiveActivityContentTests {
             feed.upsert(try #require(all.first { $0.id == id }))
         }
         return feed
+    }
+
+    @Test func lockedActivityShowsOnlyTheStatus() throws {
+        let feed = try feed(applying: ["act_0001", "act_0004", "act_0014"])
+        let content = try #require(LiveActivityContent.make(state: try helloState(linux), ref: ref("sess_7f3a91"), feed: feed))
+        let redacted = content.redactedForLock()
+        #expect(redacted.projectName == "Fardesk" && redacted.machineName.isEmpty && redacted.lastToolTitle == nil)
+        #expect(redacted.statusLabel == "Working" && redacted.isWaiting == content.isWaiting)
     }
 
     @Test func workingSessionShowsProjectMachineStatusAndNewestToolRow() throws {

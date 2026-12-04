@@ -22,7 +22,7 @@ struct ResponsivenessBatch1Tests {
             configuration = AppModelConfiguration(
                 machinesFile: sandbox.machinesFile, tokens: sandbox.keychainTokens, cache: sandbox.cache,
                 deviceName: "Test Device", requestTimeout: 5, backoff: BackoffPolicy(initial: 0.05, maximum: 0.2, jitter: 0),
-                telemetryFile: sandbox.telemetryFile, hub: hub, hubPollInterval: 0.2, hubTransport: transport
+                telemetryFile: sandbox.telemetryFile, hub: hub, hubPollInterval: 0.2, hubFailureGrace: 0, hubTransport: transport
             )
         }
         return AppModel(configuration: configuration)

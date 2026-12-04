@@ -10,10 +10,24 @@ struct PairCommand: AsyncParsableCommand {
     @Argument(help: "The fardesk://pair?d=... link printed by `fardeskd pair`.")
     var link: String
 
+    /// A failed pairing is also written to the CLI's own telemetry queue (step and error code only, never the link);
+    /// the next command that reaches the hub delivers it.
     func run(context: CLIContext) async throws {
-        guard context.tailscaleIsOn() else { throw CLIError.failed(TailscaleRequirement.offMessage) }
+        var step = PairingStep.tailscale
+        do {
+            guard context.tailscaleIsOn() else { throw CLIError.failed(TailscaleRequirement.offMessage) }
+            step = .readLink
+            try await pair(context: context, step: &step)
+        } catch {
+            CLIEvents.recordPairingFailure(step: step, error: step == .tailscale ? nil : error, context: context)
+            throw error
+        }
+    }
+
+    private func pair(context: CLIContext, step: inout PairingStep) async throws {
         let workspace = try Workspace(context: context, format: output.format)
         let payload = try PairingLink.parse(link)
+        step = .exchange
         if let hub = workspace.access.hubEndpoint, hub.url.sameOrigin(as: payload.url) {
             return try await pairHub(payload, hub: hub, workspace: workspace)
         }
@@ -22,6 +36,7 @@ struct PairCommand: AsyncParsableCommand {
         let known = list.endpoints.first { $0.url == payload.url }
         let endpoint = MachineEndpoint(payload: payload, id: known?.id ?? UUID())
         list.add(endpoint)
+        step = .storeLogin
         try workspace.machinesFile.save(list)
         try workspace.tokens.save(token, endpoint.id)
         workspace.print(try PairingRenderer.render(endpoint, options: workspace.options))

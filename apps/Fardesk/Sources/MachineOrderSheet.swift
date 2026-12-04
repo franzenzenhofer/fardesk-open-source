@@ -24,11 +24,11 @@ struct MachineOrderList: View {
         List {
             Section {
                 ForEach(model.state.machines) { machine in
-                    Text(machine.endpoint.name).font(.body)
+                    Text(machine.shownName).font(.body)
                 }
                 .onMove { model.moveMachines(from: $0, to: $1) }
             } footer: {
-                SettingsFooter("Drag a machine by its handle. The first one comes first on the list page.")
+                SettingsFooter("Drag the handle to reorder. The top machine comes first in the list.")
             }
         }
         #if os(iOS)
@@ -36,33 +36,7 @@ struct MachineOrderList: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .navigationTitle("Order in list")
+        .disabledInDemo(.machineOrder)
         .accessibilityIdentifier("machine-order-list")
-    }
-}
-
-/// The plain reason an offline computer does not answer (`OfflineReason`), shown when its header is tapped.
-struct OfflineReasonSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let reason: OfflineReason
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                Text(reason.reason).font(.body)
-                Text(reason.whatToDo).font(.body).foregroundStyle(.secondary)
-                Spacer()
-            }
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .navigationTitle(reason.title)
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
-        }
-        .presentationDetents([.medium])
-        .accessibilityIdentifier("offline-reason-sheet")
     }
 }

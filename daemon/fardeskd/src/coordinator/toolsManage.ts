@@ -4,10 +4,11 @@ import { z } from "zod";
 import { permissionDecisionSchema } from "../contract/schema.js";
 import { FardeskError } from "../core/errors.js";
 import type { CoordinatorBackend } from "./types.js";
-import { readImageFile } from "./imageFile.js";
+import { labelTools } from "./toolsLabel.js";
 import { answer, machine, sessionId } from "./toolKit.js";
 import type { ToolFactory } from "./toolKit.js";
 import { updateMachines } from "./toolsUpdate.js";
+import { renameMachine } from "./toolsMachine.js";
 
 const DEFAULT_SEARCH_LIMIT = 20;
 const MAX_SEARCH_LIMIT = 100;
@@ -39,7 +40,7 @@ const pendingRequests: ToolFactory = (backend) =>
 const answerRequest: ToolFactory = (backend) =>
   tool(
     "answer_request",
-    "Answer an open request of a session, as the user would on the phone: for a permission request decision allow, deny or allow_always; for a plan request (pending_requests shows the plan) decision approve_bypass, approve_manual or revise, revise with message telling Claude what to change; for a question one of its options as option; for a Claude Code dialog one of its choices as answer.",
+    "Answer an open request of a session, as the user would on the phone: for a permission request decision allow, deny or allow_always; for a plan request (pending_requests shows the plan) decision approve_bypass, approve_manual or revise, revise with message telling the agent what to change; for a question one of its options as option; for a Claude Code dialog one of its choices as answer.",
     { machine, sessionId, requestId: z.string().min(1), decision: permissionDecisionSchema.optional(), message: z.string().min(1).optional(), option: z.string().min(1).optional(), answer: z.string().min(1).optional() },
     async (args) =>
       answer(async () => {
@@ -78,7 +79,7 @@ const clearSession = moveTool(
 );
 const compactSession = moveTool(
   "compact_session",
-  "Run /compact on a session: Claude summarises the conversation and continues from the summary.",
+  "Run /compact on a session: the agent summarises the conversation and continues from the summary.",
   async (backend, on, id) => backend.compactSession(on, id),
   "compacting",
 );
@@ -89,24 +90,4 @@ const endSession = moveTool(
   "ended",
 );
 
-const setSessionImage: ToolFactory = (backend) =>
-  tool(
-    "set_session_image",
-    "Set the picture of a chat: the phone list shows it instead of the agent avatar. path is an absolute path of a JPEG or PNG file on THIS machine (an image you made or downloaded), at most 2 MB; scale a bigger one down first, e.g. `sips -Z 512 <file>` on macOS or ImageMagick `convert -resize 512x512 <file> <out>`. Works on a session of any machine.",
-    { machine, sessionId, path: z.string().min(1).describe("Absolute path of the JPEG or PNG file") },
-    async (args) => answer(async () => `image set (${await backend.setSessionImage(args.machine, args.sessionId, readImageFile(args.path))})`),
-  );
-
-const clearSessionImage: ToolFactory = (backend) =>
-  tool(
-    "clear_session_image",
-    "Remove the picture of a chat: the phone list shows the agent avatar again.",
-    { machine, sessionId },
-    async (args) =>
-      answer(async () => {
-        await backend.clearSessionImage(args.machine, args.sessionId);
-        return "image cleared";
-      }),
-  );
-
-export const manageTools: ToolFactory[] = [searchSessions, pendingRequests, answerRequest, resumeSession, clearSession, compactSession, endSession, setSessionImage, clearSessionImage, updateMachines];
+export const manageTools: ToolFactory[] = [searchSessions, pendingRequests, answerRequest, resumeSession, clearSession, compactSession, endSession, ...labelTools, renameMachine, updateMachines];

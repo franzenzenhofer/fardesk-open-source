@@ -1,0 +1,39 @@
+{
+  "type": "activity",
+  "sessionId": "sess_7f3a91",
+  "activity": {
+    "id": "req-req_d5",
+    "ts": "2026-11-22T09:16:00.000Z",
+    "kind": "dialog",
+    "requestId": "req_d5",
+    "dialogKind": "cold_resume_quota",
+    "payload": {
+      "inactiveSince": 1795338000000,
+      "contextTokens": 150000,
+      "trigger": "send",
+      "focusedAction": "none",
+      "offersLookUp": false,
+      "offersSummary": true,
+      "askedBy": "fardesk"
+    },
+    "choices": [
+      "resume",
+      "new_conversation",
+      "compact",
+      "discard"
+    ],
+    "state": "pending",
+    "messages": [
+      {
+        "clientMessageId": "5b0c8e1a-7d2f-4a63-9e14-3c8f6a2d9b70",
+        "state": "held",
+        "text": "Run the tests again and fix what fails."
+      },
+      {
+        "clientMessageId": "9e2d4c1b-3a5f-4e87-b6d0-1f7c8a9e2b34",
+        "state": "held",
+        "text": "Then write a short summary."
+      }
+    ]
+  }
+}

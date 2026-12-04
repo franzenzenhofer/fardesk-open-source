@@ -52,4 +52,14 @@ export const planActivityFixtures: FixtureCases<"Activity"> = {
     state: "denied",
     planChoices: ["approve_bypass", "approve_manual", "revise"],
   },
+  /** Waits at the computer; the daemon read its dialog and types the choices it shows (feature `plan-at-terminal`, #204). */
+  planAtComputer: {
+    ...PLAN_BASE,
+    id: "req-req_p5",
+    ts: "2026-11-22T10:20:00.000Z",
+    requestId: "req_p5",
+    state: "terminal",
+    typable: true,
+    planChoices: ["approve_auto", "approve_manual", "revise"],
+  },
 };

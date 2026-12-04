@@ -85,13 +85,13 @@ struct EventsCommand: AsyncParsableCommand {
         if !initial.isEmpty || !follow { workspace.print(try EventsRenderer.render(initial, options: workspace.options)) }
         guard follow else { return }
         var seen = Set(shown.map(\.report.id))
-        var newest = shown.first?.report.at ?? start
         let deadline = timeout.map { ContinuousClock.now + .seconds($0) }
         while deadline.map({ ContinuousClock.now < $0 }) ?? true {
             try await Task.sleep(for: Self.pollInterval)
-            shown = visible(try await workspace.collectReports(machine: target.machine, since: newest, limit: limit, kind: nil))
+            // Always from the start time: a report an app queued while offline arrives long after its `at`, and a
+            // moving "newest" cursor would have skipped it. `seen` keeps what was printed from printing twice.
+            shown = visible(try await workspace.collectReports(machine: target.machine, since: start, limit: limit, kind: nil))
             let fresh = shown.filter { seen.insert($0.report.id).inserted }.reversed() as [FoundReport]
-            newest = shown.first?.report.at ?? newest
             if !fresh.isEmpty { workspace.print(try EventsRenderer.renderFollowed(fresh, options: workspace.options)) }
         }
     }

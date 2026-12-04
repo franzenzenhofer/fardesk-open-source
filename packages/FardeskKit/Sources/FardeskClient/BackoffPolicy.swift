@@ -7,11 +7,16 @@ public struct BackoffPolicy: Sendable, Equatable {
     public let initial: TimeInterval
     public let maximum: TimeInterval
     public let jitter: Double
+    /// How long a connection must stay up after its `hello` before the next drop starts the backoff over.
+    public let stableAfter: TimeInterval
 
-    public init(initial: TimeInterval, maximum: TimeInterval, jitter: Double) {
+    public static let defaultStableAfter: TimeInterval = 10
+
+    public init(initial: TimeInterval, maximum: TimeInterval, jitter: Double, stableAfter: TimeInterval = defaultStableAfter) {
         self.initial = initial
         self.maximum = maximum
         self.jitter = jitter
+        self.stableAfter = stableAfter
     }
 
     /// The delay before reconnect attempt `attempt` (0 = first retry). `unit` in 0...1 picks the

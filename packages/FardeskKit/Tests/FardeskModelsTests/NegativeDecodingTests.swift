@@ -84,8 +84,10 @@ struct NegativeDecodingTests {
         #expect(throws: DecodingError.self) { try decode(PairingPayload.self, payload(code: String(repeating: "c", count: 31))) }
     }
 
-    @Test func aPairingPayloadWithAnUnknownKeyThrows() {
-        #expect(throws: DecodingError.self) { try decode(PairingPayload.self, payload(extra: #","token":"t""#)) }
+    @Test func aPairingPayloadWithAnUnknownKeyDecodesAndKeepsEveryOtherCheck() throws {
+        #expect(try decode(PairingPayload.self, payload(extra: #","token":"t","added":{"a":1}"#)).hub == false)
+        #expect(throws: DecodingError.self) { try decode(PairingPayload.self, payload(url: "https://100.64.0.10:4780", extra: #","added":1"#)) }
+        #expect(throws: DecodingError.self) { try decode(PairingPayload.self, payload(code: "short", extra: #","added":1"#)) }
     }
 
     @Test func okResultMustBeTrue() throws {
@@ -97,6 +99,14 @@ struct NegativeDecodingTests {
         #expect(throws: DecodingError.self) { try decode(MessageResult.self, #"{"ok":false}"#) }
         #expect(try !decode(MessageResult.self, #"{"ok":true}"#).isQueued)
         #expect(try decode(MessageResult.self, #"{"ok":true,"queued":true}"#).isQueued)
+        #expect(try decode(MessageResult.self, #"{"ok":true}"#).heldOnHub == nil)
+        let held = try decode(MessageResult.self, #"{"ok":true,"heldOnHub":{"hub":"Linux","machine":"box","sessionId":"s1","clientMessageId":"c1"}}"#)
+        #expect(held.heldOnHub == HubHeldMessage(hub: "Linux", machine: "box", sessionId: "s1", clientMessageId: "c1"))
+    }
+
+    @Test func aHubMessageInAStateThisAppDoesNotKnowIsReadAsUnknown() throws {
+        let list = try decode(HubMessageList.self, #"{"messages":[{"clientMessageId":"c1","machine":"box","sessionId":"s1","state":"bounced","at":"2026-12-03T10:00:00.000Z","extra":1}]}"#)
+        #expect(list.messages.first?.state == .unknown)
     }
 
     @Test func unknownStreamEventTypeIsIgnored() throws {

@@ -21,7 +21,7 @@ final class VoiceReader: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     func speak(_ replies: [SpokenReply], handsFree: Bool) {
-        guard !replies.isEmpty else { return }
+        guard !replies.isEmpty, !AppServices.shared.voiceBlockedByLock else { return }
         configureAudio(handsFree: handsFree)
         wantsListen = handsFree
         for reply in replies {
@@ -58,6 +58,14 @@ final class VoiceReader: NSObject, AVSpeechSynthesizerDelegate {
     private func utteranceEnded() {
         queued = max(0, queued - 1)
         isSpeaking = queued > 0
+        if !isSpeaking { releaseAudio() }
+    }
+
+    /// Nothing more to say: the session is given back, so music and other apps resume (as `Dictation` does).
+    private func releaseAudio() {
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        #endif
     }
 
     private func configureAudio(handsFree: Bool) {

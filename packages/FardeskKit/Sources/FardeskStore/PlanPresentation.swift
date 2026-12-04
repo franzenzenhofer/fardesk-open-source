@@ -4,12 +4,15 @@ import FardeskModels
 public struct PlanPresentation: Equatable, Sendable {
     public enum Choice: String, CaseIterable, Equatable, Sendable {
         case approveBypass = "approve_bypass"
+        /// Only on a plan that waits at the computer, when its dialog offers it ("plan-at-terminal").
+        case approveAuto = "approve_auto"
         case approveManual = "approve_manual"
         case revise
 
         public var title: String {
             switch self {
             case .approveBypass: "Yes, and bypass permissions"
+            case .approveAuto: "Yes, and use auto mode"
             case .approveManual: "Yes, manually approve edits"
             case .revise: "Tell Claude what to change"
             }
@@ -18,13 +21,12 @@ public struct PlanPresentation: Equatable, Sendable {
         public var decision: PermissionDecision {
             switch self {
             case .approveBypass: .approveBypass
+            case .approveAuto: .approveAuto
             case .approveManual: .approveManual
             case .revise: .revise
             }
         }
     }
-
-    public static let title = "Ready to code?"
 
     public let plan: String
     /// Empty when the machine sent no choices (an older daemon): the card then falls back to Allow and Deny.

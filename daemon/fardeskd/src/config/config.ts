@@ -1,23 +1,24 @@
-import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { notificationTypeSchema, peerSchema, permissionModeSchema, type NotificationType, type PermissionMode, type Peer } from "../contract/schema.js";
+import { notificationTypeSchema, peerSchema, permissionModeSchema, pushModeSchema, type NotificationType, type PermissionMode, type Peer } from "../contract/schema.js";
 import { FardeskError } from "../core/errors.js";
 import { writeJsonState } from "../core/jsonState.js";
 import { DEFAULT_SCAN_ROOTS, scanRootSchema } from "../folders/search.js";
+import { CODEX_SANDBOXES, DEFAULT_CLAUDE_BINARY, DEFAULT_CODEX_BINARY, DEFAULT_CODEX_SANDBOX } from "../agents/defaults.js";
+import { newMasterToken } from "../auth/masterToken.js";
 import { claudeHomeSchema, duplicateHomeName } from "./claudeHomes.js";
+import { PUBLIC_REPOSITORY, repositorySchema } from "../bugReport/repository.js";
+import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from "./fileModes.js";
 
 import { bindAddressProblem, peerAddressProblem } from "./tailnetOnly.js";
 import { isTailnetAddress } from "./tailnetAddress.js";
+import { trustedKeysOf } from "../update/publisherKey.js";
 
 export { resolveBindAddress, runCommand, type RunCommand } from "./bind.js";
 
 const MIN_TOKEN_LENGTH = 32;
-const TOKEN_BYTES = 32;
-const DIR_MODE = 0o700;
-const FILE_MODE = 0o600;
 const HOME_PREFIX = "~";
 const CONFIG_ENV_VAR = "FARDESK_CONFIG";
 const DEFAULT_CONFIG_RELATIVE = ".config/fardesk/config.json";
@@ -25,11 +26,14 @@ const DEFAULT_CONFIG_RELATIVE = ".config/fardesk/config.json";
 export const CONFIG_DEFAULTS = {
   bind: { address: "tailscale", port: 4780 },
   claudeHomes: [{ path: "~/.claude", name: ".claude" }],
-  claudeBinary: "claude",
+  claudeBinary: DEFAULT_CLAUDE_BINARY,
+  codex: { enabled: true, start: true, binary: DEFAULT_CODEX_BINARY, sandbox: DEFAULT_CODEX_SANDBOX, appServer: false },
+  agents: {} as Record<string, unknown>,
   stateDir: "~/.local/state/fardesk",
   models: ["default", "fable", "opus", "sonnet", "haiku"],
-  intervals: { registryPollMs: 1000, transcriptPollMs: 500, pingMs: 20000, typablePollMs: 5000 },
-  permissionTimeoutSeconds: 900,
+  intervals: { registryPollMs: 1000, transcriptPollMs: 500, pingMs: 20000, typablePollMs: 5000, transcriptScanMs: 10000 },
+  // 12 hours: a waiting permission stays answerable from the phone (#240). An owner value in the config file wins.
+  permissionTimeoutSeconds: 43_200,
   activityPageLimit: { default: 50, max: 200 },
   detail: { maxOutputLines: 40, maxDiffLines: 400 },
   owned: { permissionMode: "default" as PermissionMode, allowBypass: false, interruptTimeoutMs: 5000 },
@@ -43,19 +47,24 @@ export const CONFIG_DEFAULTS = {
   auth: { maxFailures: 5, windowSeconds: 300 },
   pairing: { allowedUsers: [] as string[], allowedTags: [] as string[] },
   peers: [] as Peer[],
-  sessions: { maxEnded: 200, maxFolders: 20, readsPerPoll: 20, tidyList: true, listEnded: 10, listEndedWithinDays: 24 },
+  sessions: { maxEnded: 200, maxFolders: 20, readsPerPoll: 20, tidyList: true, listEnded: 10, listEndedWithinHours: 28, listQuietAfterHours: 72, stallAfterMinutes: 10, stallToolAfterMinutes: 60, autoImages: true },
   coordinator: {
-    enabled: false,
     permissionMode: "default" as PermissionMode,
     fullTools: false,
     mayApprove: false,
     peerTokens: {} as Record<string, string>,
     model: null as string | null,
+    nameChats: true,
+    nameChatsModel: "haiku",
+    nameChatsEverySeconds: 60,
+    bugReports: { repository: PUBLIC_REPOSITORY as string | null },
   },
-  push: { content: "generic" as PushContent },
+  push: { content: "generic" as PushContent, terminalWaitAfterSeconds: 20 },
+  coldResume: { ask: true, afterMinutes: 60, minTokens: 50_000 },
   hub: { enabled: false, probeMs: 5000 },
   hubAddress: null as string | null,
   folders: { scanRoots: DEFAULT_SCAN_ROOTS },
+  update: { trustedKeys: [] as string[] },
 };
 
 export const pushContentSchema = z.enum(["generic", "full"]);
@@ -71,30 +80,81 @@ const sessionsSchema = z.strictObject({
   maxFolders: z.number().int().positive().default(CONFIG_DEFAULTS.sessions.maxFolders),
   readsPerPoll: z.number().int().positive().default(CONFIG_DEFAULTS.sessions.readsPerPoll),
   /**
-   * Clients get live sessions plus the newest `listEnded` ended ones of the last `listEndedWithinDays` days, without
+   * Clients get the live sessions that work, wait or moved lately, plus the newest `listEnded` ended ones of the last `listEndedWithinHours` hours (owner, 2026-11-24: a chat stopped longer than that belongs under Older chats), without
    * test temp folders, deleted folders and old coordinator sessions (sessions/visible.ts). Test daemons turn it off.
    */
   tidyList: z.boolean().default(CONFIG_DEFAULTS.sessions.tidyList),
   listEnded: z.number().int().positive().default(CONFIG_DEFAULTS.sessions.listEnded),
-  listEndedWithinDays: z.number().int().positive().default(CONFIG_DEFAULTS.sessions.listEndedWithinDays),
+  listEndedWithinHours: z.number().int().positive().default(CONFIG_DEFAULTS.sessions.listEndedWithinHours),
+  /** The older form of the window, in days: still read so an existing config keeps working; `listEndedWithinHours` wins when both are set. */
+  listEndedWithinDays: z.number().int().positive().optional(),
+  /** A live session that is idle with nothing in the background for this many hours leaves the list until it moves again (pinned ones stay). */
+  listQuietAfterHours: z.number().int().positive().default(CONFIG_DEFAULTS.sessions.listQuietAfterHours),
+  /** A working session with no transcript line and no registry change for this long is reported as stalled (`stalledSince`); the longer limit holds while a tool call runs. */
+  stallAfterMinutes: z.number().int().positive().default(CONFIG_DEFAULTS.sessions.stallAfterMinutes),
+  stallToolAfterMinutes: z.number().int().positive().default(CONFIG_DEFAULTS.sessions.stallToolAfterMinutes),
+  /** A chat without a picture of its own shows a generated one (service/autoImage.ts). Test daemons turn it off. */
+  autoImages: z.boolean().default(CONFIG_DEFAULTS.sessions.autoImages),
 });
 
 /**
- * enabled: the Coordinator route answers `unsupported` while false. permissionMode: "bypassPermissions" also needs
+ * enabled: absent, the Coordinator runs where the placement rule puts it (coordinator/placement.ts: on the hub, or on a
+ * computer without a hub; never on a member); false turns it off on purpose; true also names chats.
+ * permissionMode: "bypassPermissions" also needs
  * `owned.allowBypass`. fullTools: Bash, Edit, Write, WebFetch and the other built-in tools (else only Read and Grep plus
  * the fardesk tools). mayApprove: `answer_request` may allow permission requests of other sessions.
  */
 const coordinatorSchema = z.strictObject({
-  enabled: z.boolean().default(CONFIG_DEFAULTS.coordinator.enabled),
+  enabled: z.boolean().optional(),
   permissionMode: permissionModeSchema.default(CONFIG_DEFAULTS.coordinator.permissionMode),
   fullTools: z.boolean().default(CONFIG_DEFAULTS.coordinator.fullTools),
   mayApprove: z.boolean().default(CONFIG_DEFAULTS.coordinator.mayApprove),
   peerTokens: z.record(z.string().min(1), z.string().min(1)).default(CONFIG_DEFAULTS.coordinator.peerTokens),
   model: z.string().min(1).nullable().default(CONFIG_DEFAULTS.coordinator.model),
+  /** Chats that show the same title in the list, or a title that does not say what the chat is about, get a short name of their own: one small call to `nameChatsModel` per batch, checked every `nameChatsEverySeconds`. A name the user chose is never replaced. */
+  nameChats: z.boolean().default(CONFIG_DEFAULTS.coordinator.nameChats),
+  nameChatsModel: z.string().min(1).default(CONFIG_DEFAULTS.coordinator.nameChatsModel),
+  nameChatsEverySeconds: z.number().int().positive().default(CONFIG_DEFAULTS.coordinator.nameChatsEverySeconds),
+  /** Where report_bug files a bug report after the owner's Send (feature "bug-reports"): "owner/name" on GitHub, null for none. */
+  bugReports: z.strictObject({ repository: repositorySchema.nullable().default(CONFIG_DEFAULTS.coordinator.bugReports.repository) }).default(CONFIG_DEFAULTS.coordinator.bugReports),
 });
 
+/**
+ * enabled: Codex sessions of the Codex homes are listed; false hides them all.
+ * start: Fardesk may run Codex chats itself (`codex exec`, one process per turn) when the Codex command answers `--version`; false: every Codex chat is read only.
+ * binary: the Codex command. sandbox: the `-s` value of every turn Fardesk runs (the Codex CLI's own three values).
+ * appServer: the turns of those chats run through `codex app-server`, so Codex can ask the phone for approvals and answers;
+ * only for a Codex version whose exchanges were recorded (agents/codex/appServerVersions.ts), else as before.
+ */
+export const codexSchema = z.strictObject({
+  enabled: z.boolean().default(CONFIG_DEFAULTS.codex.enabled),
+  start: z.boolean().default(CONFIG_DEFAULTS.codex.start),
+  binary: z.string().min(1).default(CONFIG_DEFAULTS.codex.binary),
+  sandbox: z.enum(CODEX_SANDBOXES).default(CONFIG_DEFAULTS.codex.sandbox),
+  appServer: z.boolean().default(CONFIG_DEFAULTS.codex.appServer),
+});
+export type CodexSettings = z.infer<typeof codexSchema>;
+
 /** content: "generic" pushes only "Fardesk" plus the machine name; "full" adds session titles, summaries and assistant text (they pass Apple's servers). */
-const pushSchema = z.strictObject({ content: pushContentSchema.default(CONFIG_DEFAULTS.push.content) });
+/** terminalWaitAfterSeconds: a session that waits at the computer (a dialog only the terminal shows) or stalls is pushed once it has waited this long. */
+const pushSchema = z.strictObject({
+  content: pushContentSchema.default(CONFIG_DEFAULTS.push.content),
+  terminalWaitAfterSeconds: z.number().int().positive().default(CONFIG_DEFAULTS.push.terminalWaitAfterSeconds),
+  /** "direct": this machine pushes with its own APNs key (config.apns); "relay": through the Fardesk push relay, end-to-end encrypted; "off": no pushes. Absent: "direct" when config.apns is set, else "relay" (`resolvePushMode`). */
+  mode: pushModeSchema.optional(),
+});
+
+/**
+ * #237: a message to a chat whose prompt cache has expired re-reads the whole conversation at the full price. ask: the
+ * daemon holds such a message and asks the phone first (continue, compact first, or a new conversation). afterMinutes: the
+ * last turn must be at least this old (60 = the 1-hour prompt cache Claude Code writes; never earlier than the cache the
+ * transcript names). minTokens: smaller chats are sent without asking (the re-read is cheap).
+ */
+const coldResumeSchema = z.strictObject({
+  ask: z.boolean().default(CONFIG_DEFAULTS.coldResume.ask),
+  afterMinutes: z.number().int().nonnegative().default(CONFIG_DEFAULTS.coldResume.afterMinutes),
+  minTokens: z.number().int().nonnegative().default(CONFIG_DEFAULTS.coldResume.minTokens),
+});
 
 const ownedSchema = z.strictObject({
   /** The mode of sessions without a mode of their own. "bypassPermissions" needs `allowBypass`. */
@@ -118,6 +178,18 @@ const bindSchema = z.strictObject({
 /** scanRoots: where find_folders and the new-session folder search look for projects, each `depth` levels deep (`~` = the home folder). */
 const foldersSchema = z.strictObject({ scanRoots: z.array(scanRootSchema).default(CONFIG_DEFAULTS.folders.scanRoots) });
 
+/** Self-builders trust their own publisher key here (public/docs/RELEASE-SIGNING.md); every line must parse, see trustedKeysOf. */
+const updateSchema = z.strictObject({ trustedKeys: z.array(z.string()).default(CONFIG_DEFAULTS.update.trustedKeys) });
+
+function trustedKeysProblem(lines: readonly string[]): string | null {
+  try {
+    trustedKeysOf(lines);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : "a trusted key is malformed";
+  }
+}
+
 const hubSchema = z.strictObject({
   enabled: z.boolean().default(CONFIG_DEFAULTS.hub.enabled),
   probeMs: z.number().int().positive().default(CONFIG_DEFAULTS.hub.probeMs),
@@ -129,6 +201,11 @@ export const configSchema = z.strictObject({
   token: z.string().min(MIN_TOKEN_LENGTH),
   /** Each entry is a path or `{ path, name }`; a path alone is named after its folder. */
   claudeHomes: z.array(claudeHomeSchema).default(CONFIG_DEFAULTS.claudeHomes),
+  /** Where Codex CLI keeps its sessions (listed; written to only where `codex.start` allows). Absent: `$CODEX_HOME`, else ~/.codex when that folder exists. */
+  codexHomes: z.array(claudeHomeSchema).optional(),
+  codex: codexSchema.default(CONFIG_DEFAULTS.codex),
+  /** The options of an agent that has no legacy key above: `agents.<id>`, parsed by that agent's own `configSchema`. */
+  agents: z.record(z.string().min(1), z.unknown()).default(CONFIG_DEFAULTS.agents),
   claudeBinary: z.string().min(1).default(CONFIG_DEFAULTS.claudeBinary),
   stateDir: z.string().min(1).default(CONFIG_DEFAULTS.stateDir),
   models: z.array(z.string().min(1)).default(CONFIG_DEFAULTS.models),
@@ -138,6 +215,8 @@ export const configSchema = z.strictObject({
       transcriptPollMs: z.number().int().positive(),
       pingMs: z.number().int().positive(),
       typablePollMs: z.number().int().positive().default(CONFIG_DEFAULTS.intervals.typablePollMs),
+      /** Every project folder is scanned for transcripts this often; in between only the transcripts of live sessions are looked at. */
+      transcriptScanMs: z.number().int().nonnegative().default(CONFIG_DEFAULTS.intervals.transcriptScanMs),
     })
     .default(CONFIG_DEFAULTS.intervals),
   permissionTimeoutSeconds: z.number().int().positive().default(CONFIG_DEFAULTS.permissionTimeoutSeconds),
@@ -168,16 +247,21 @@ export const configSchema = z.strictObject({
   sessions: sessionsSchema.default(CONFIG_DEFAULTS.sessions),
   coordinator: coordinatorSchema.default(CONFIG_DEFAULTS.coordinator),
   push: pushSchema.default(CONFIG_DEFAULTS.push),
+  coldResume: coldResumeSchema.default(CONFIG_DEFAULTS.coldResume),
   hub: hubSchema.default(CONFIG_DEFAULTS.hub),
   /** On a member: the tailnet address of the hub. Its node may use this machine's master token (the hub calls the members with it). */
   hubAddress: z.string().refine(isTailnetAddress, "hubAddress must be a tailnet address (100.64.0.0/10)").nullable().default(CONFIG_DEFAULTS.hubAddress),
   folders: foldersSchema.default(CONFIG_DEFAULTS.folders),
+  update: updateSchema.default(CONFIG_DEFAULTS.update),
 }).superRefine((config, context) => {
   const bypassWithoutPermission = (path: string[]): void => {
     context.addIssue({ code: "custom", path, message: "bypassPermissions needs owned.allowBypass: true" });
   };
   if (config.owned.permissionMode === "bypassPermissions" && !config.owned.allowBypass) bypassWithoutPermission(["owned", "permissionMode"]);
   if (config.coordinator.permissionMode === "bypassPermissions" && !config.owned.allowBypass) bypassWithoutPermission(["coordinator", "permissionMode"]);
+  // A malformed trusted key fails the load: skipping it could leave no key and so turn the signature check off unseen.
+  const keyProblem = trustedKeysProblem(config.update.trustedKeys);
+  if (keyProblem !== null) context.addIssue({ code: "custom", path: ["update", "trustedKeys"], message: keyProblem });
   const duplicate = duplicateHomeName(config.claudeHomes);
   if (duplicate !== null) {
     context.addIssue({ code: "custom", path: ["claudeHomes"], message: `two homes are named "${duplicate}": give each its own name with { "path": ..., "name": ... }` });
@@ -256,6 +340,7 @@ function expandPaths(config: Config): Config {
   return {
     ...config,
     claudeHomes: config.claudeHomes.map((home) => ({ ...home, path: expandHome(home.path) })),
+    ...(config.codexHomes === undefined ? {} : { codexHomes: config.codexHomes.map((home) => ({ ...home, path: expandHome(home.path) })) }),
     stateDir: expandHome(config.stateDir),
     apns: config.apns === null ? null : { ...config.apns, keyPath: expandHome(config.apns.keyPath) },
     folders: { scanRoots: config.folders.scanRoots.map((root) => ({ ...root, dir: expandHome(root.dir) })) },
@@ -272,8 +357,8 @@ export function loadConfig(path: string): Config {
 
 export function writeInitialConfig(path: string, name: string): Config {
   if (existsSync(path)) throw new FardeskError("conflict", `config file ${path} already exists`);
-  mkdirSync(dirname(path), { recursive: true, mode: DIR_MODE });
-  const token = randomBytes(TOKEN_BYTES).toString("hex");
-  writeFileSync(path, `${JSON.stringify({ name, token }, null, 2)}\n`, { mode: FILE_MODE, flag: "wx" });
+  mkdirSync(dirname(path), { recursive: true, mode: PRIVATE_DIR_MODE });
+  const token = newMasterToken();
+  writeFileSync(path, `${JSON.stringify({ name, token }, null, 2)}\n`, { mode: PRIVATE_FILE_MODE, flag: "wx" });
   return loadConfig(path);
 }

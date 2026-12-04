@@ -15,6 +15,7 @@ public enum FardeskAPIError: Error, Sendable, LocalizedError {
         switch self {
         case .server(_, let response) where response.error.code == .tailscaleUnavailable: Self.tailscaleUnavailableNotice
         case .server(_, let response): response.error.message
+        case .transport(let error) where TunnelRefusal.isRefusal(error): TunnelRefusal.notice
         case .transport(let error): error.localizedDescription
         case .insecureAddress(let url): "\(url.absoluteString) is not an http address inside your tailnet: Fardesk only connects there."
         case .decoding(let detail): "Unexpected answer from the machine: \(detail)"
@@ -47,4 +48,11 @@ extension Error {
 
     /// The daemon's own words for a moved device ("... Pair again.").
     public var deviceMovedMessage: String { (self as? FardeskAPIError)?.errorDescription ?? FardeskAPIError.deviceMovedFallback }
+
+    /// The failure record the computer wrote for this error (feature "failure-records"); nil for any other error and from
+    /// an older daemon.
+    public var failureId: String? {
+        guard case .server(_, let response)? = self as? FardeskAPIError else { return nil }
+        return response.error.failureId
+    }
 }

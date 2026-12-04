@@ -41,7 +41,11 @@ targets:
         product: FardeskClient
       - package: FardeskKit
         product: FardeskDemo
+      - package: FardeskKit
+        product: FardeskSearch
       - target: FardeskWidgets
+        platformFilter: iOS
+      - target: FardeskPushExtension
         platformFilter: iOS
     settings:
       base:
@@ -59,12 +63,16 @@ targets:
         INFOPLIST_KEY_NSCameraUsageDescription: "Fardesk uses the camera to scan the pairing code shown on your computer, and to take photos you choose to send with a reply. The live camera picture is not stored or sent; only a photo you send goes to your own computer."
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "Dictate replies to your sessions."
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Turn your voice into reply text."
-        INFOPLIST_KEY_NSFaceIDUsageDescription: "Confirm destructive actions."
+        INFOPLIST_KEY_NSFaceIDUsageDescription: "Unlock Fardesk and confirm actions on your computers."
     info:
       path: Config/Info.plist
       properties:
         UILaunchScreen: {}
         FardeskAppGroup: group.$(FARDESK_BUNDLE_PREFIX).fardesk
+        # Where the push relay is (empty: this build has none and the app never offers it) and the keychain group the app shares
+        # with the notification extension, which holds the keys of the encrypted relay pushes.
+        FardeskPushRelayURL: $(FARDESK_PUSH_RELAY_URL)
+        FardeskKeychainGroup: $(AppIdentifierPrefix)$(FARDESK_BUNDLE_PREFIX).fardesk.shared
         UIBackgroundModes:
           - remote-notification
         NSSupportsLiveActivities: true
@@ -72,6 +80,8 @@ targets:
           - tailscale
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity: *appTransportSecurity
+  # Each extension is its own bundle with its own executable, so each carries its own PrivacyInfo.xcprivacy: the one in
+  # its folder (Widgets/, PushExtension/), which xcodegen copies into the bundle as a resource.
   FardeskWidgets:
     type: app-extension
     supportedDestinations: [iOS]
@@ -80,6 +90,8 @@ targets:
         excludes:
           - "*.entitlements"
       - Shared
+      # The one table of state colours, compiled into the app and into the widgets (the Live Activity included).
+      - Sources/DesignSystem/StateColor.swift
     info:
       path: Config/WidgetsInfo.plist
       properties:
@@ -101,6 +113,32 @@ targets:
         DEVELOPMENT_TEAM: $(FARDESK_TEAM_ID)
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_ENTITLEMENTS: Widgets/FardeskWidgets.entitlements
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
+  FardeskPushExtension:
+    type: app-extension
+    supportedDestinations: [iOS]
+    sources:
+      - path: PushExtension
+        excludes:
+          - "*.entitlements"
+    info:
+      path: Config/PushExtensionInfo.plist
+      properties:
+        CFBundleDisplayName: Fardesk Notifications
+        FardeskKeychainGroup: $(AppIdentifierPrefix)$(FARDESK_BUNDLE_PREFIX).fardesk.shared
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    dependencies:
+      - package: FardeskKit
+        product: FardeskModels
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(FARDESK_BUNDLE_PREFIX).fardesk.pushextension
+        DEVELOPMENT_TEAM: $(FARDESK_TEAM_ID)
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: PushExtension/FardeskPushExtension.entitlements
         GENERATE_INFOPLIST_FILE: YES
         SKIP_INSTALL: YES
   FardeskUITests:

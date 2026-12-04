@@ -11,7 +11,8 @@
         "allow_always",
         "approve_bypass",
         "approve_manual",
-        "revise"
+        "revise",
+        "approve_auto"
       ]
     },
     "message": {

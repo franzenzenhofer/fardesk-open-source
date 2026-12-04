@@ -4,6 +4,7 @@
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$script_dir/lib/gate-floors.sh"
 package_dir="$(cd "$script_dir/../packages/FardeskKit" && pwd)"
 sources_dir="$package_dir/Sources"
 
@@ -34,7 +35,7 @@ summary="$(xcrun llvm-cov export -summary-only "$test_binary" -instr-profile="$p
 
 failed=0
 # Pragmatic floor (percent). Critical paths keep strong tests; glue and views are not chased.
-FLOOR="${FARDESK_SWIFT_COVERAGE_FLOOR:-80}"
+FLOOR="$(gate_swift_floor)"
 for metric in lines functions regions; do
   count="$(jq ".data[0].totals.$metric.count" <<<"$summary")"
   covered="$(jq ".data[0].totals.$metric.covered" <<<"$summary")"

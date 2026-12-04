@@ -36,7 +36,7 @@ public struct AppState: Equatable, Sendable {
     }
 
     public init(endpoints: [MachineEndpoint], machineOrder: [String] = []) {
-        self.init(machines: MachineOrdering.sorted(endpoints.map(MachineState.init(endpoint:)), preferred: machineOrder), machineOrder: machineOrder)
+        self.init(machines: MachineOrdering.sorted(endpoints.map { MachineState(endpoint: $0) }, preferred: machineOrder), machineOrder: machineOrder)
     }
 
     /// Follows a changed machine list: keeps the state of machines still present, adds new ones.
@@ -111,12 +111,11 @@ public struct AppState: Equatable, Sendable {
         try update(machineID) { $0.markOffline(problem: problem, now: now) }
     }
 
-    /// Sessions with status waiting on online machines, ordered like the list.
+    /// Sessions that need the human (waiting, or working but stalled) on online machines, ordered like the list.
     public var needsYouSessions: [NeedsYouItem] {
-        machines.filter(\.isOnline).flatMap { state in
-            SessionOrdering.sorted(state.sessions.filter { $0.status == .waiting }).map {
-                NeedsYouItem(machineID: state.id, machineName: state.endpoint.name, session: $0)
-            }
+        // One rule with the list under "Only chats that need you" (`MachineState.needsYouSessions`).
+        machines.flatMap { state in
+            state.needsYouSessions.map { NeedsYouItem(machineID: state.id, machineName: state.shownName, session: $0) }
         }
     }
 
@@ -129,7 +128,29 @@ public struct AppState: Equatable, Sendable {
         try update(machineID) { $0.setPause(until) }
     }
 
+    public mutating func setMachine(_ machine: Machine, on machineID: UUID) throws {
+        try update(machineID) { $0.setMachine(machine) }
+    }
+
+    public mutating func setHealth(_ health: MachineHealth, on machineID: UUID) throws {
+        try update(machineID) { $0.setHealth(health) }
+    }
+
     public var needsYouCount: Int { needsYouSessions.count }
+
+    /// Moves whenever any machine's list of row ids changes (see `MachineState.listedChanges`).
+    public var listedRowChanges: Int {
+        machines.reduce(machines.count) { $0 &+ $1.listedChanges }
+    }
+
+    /// A row action shown at once, before the machine confirmed it (`OptimisticRows`).
+    @discardableResult
+    public mutating func act<Result>(on machineID: UUID, _ change: (inout MachineState) -> Result) throws -> Result {
+        guard let index = machines.firstIndex(where: { $0.id == machineID }) else {
+            throw AppStateError.unknownMachine(machineID)
+        }
+        return change(&machines[index])
+    }
 
     private mutating func update(_ machineID: UUID, _ change: (inout MachineState) -> Void) throws {
         guard let index = machines.firstIndex(where: { $0.id == machineID }) else {

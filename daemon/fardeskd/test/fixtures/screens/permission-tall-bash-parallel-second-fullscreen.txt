@@ -1,0 +1,30 @@
+ │ print("second job line 042: counting the spoons in the drawer")
+ │ print("second job line 043: counting the spoons in the drawer")
+ │ print("second job line 044: counting the spoons in the drawer")
+ │ print("second job line 045: counting the spoons in the drawer")
+ │ print("second job line 046: counting the spoons in the drawer")
+ │ print("second job line 047: counting the spoons in the drawer")
+ │ print("second job line 048: counting the spoons in the drawer")
+ │ print("second job line 049: counting the spoons in the drawer")
+ │ print("second job line 050: counting the spoons in the drawer")
+ │ print("second job line 051: counting the spoons in the drawer")
+ │ print("second job line 052: counting the spoons in the drawer")
+ │ print("second job line 053: counting the spoons in the drawer")
+ │ print("second job line 054: counting the spoons in the drawer")
+ │ print("second job line 055: counting the spoons in the drawer")
+ │ print("second job line 056: counting the spoons in the drawer")
+ │ print("second job line 057: counting the spoons in the drawer")
+ │ print("second job line 058: counting the spoons in the drawer")
+ │ print("second job line 059: counting the spoons in the drawer")
+ │ print("second job line 060: counting the spoons in the drawer")
+ │ PY
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ This command requires approval
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for: python3 *
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+ ↑ 47 more lines
+ Esc to cancel · Tab to amend

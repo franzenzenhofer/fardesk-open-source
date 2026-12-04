@@ -13,6 +13,9 @@ enum CLIEvents {
         let machinesFile = MachineListFile(url: MachineListFile.defaultURL(environment: context.environment, home: context.home))
         guard let list = try? machinesFile.load(), let hub = list.hub else { return }
         let queue = TelemetryQueue(file: machinesFile.url.deletingLastPathComponent().appending(path: "cli-telemetry-queue.json"))
+        // The command ends right after this: write the queue before it does, or every change to it is lost and a
+        // delivered report stays in the file for ever.
+        defer { queue.flushToDisk() }
         queue.enqueue(report(arguments: arguments, status: status, started: started, context: context))
         let tokens = TokenStore.file(url: TokenStore.defaultFileURL(environment: context.environment, home: context.home))
         let access = MachineAccess(tokens: tokens, timeout: flushTimeout, hub: hub)
@@ -20,6 +23,16 @@ enum CLIEvents {
         let batch = Array(queue.pending.prefix(TelemetryBatch.maxReports))
         guard (try? await api.reportTelemetry(batch)) != nil else { return }
         queue.remove(ids: Set(batch.map(\.id)))
+    }
+
+    /// A failed `fardesk pair`: queued in the same small file as the command events, delivered by the next command
+    /// that reaches the hub. Takes no link, so it cannot leak it.
+    static func recordPairingFailure(step: PairingStep, error: (any Error)?, context: CLIContext) {
+        let machinesFile = MachineListFile(url: MachineListFile.defaultURL(environment: context.environment, home: context.home))
+        let queue = TelemetryQueue(file: machinesFile.url.deletingLastPathComponent().appending(path: "cli-telemetry-queue.json"))
+        let identity = TelemetryIdentity(appVersion: FardeskCLI.version, build: FardeskCLI.build, platform: "cli \(context.hostName)")
+        queue.enqueue(PairingProblem.report(step: step, code: error.map(PairingProblem.code(of:)), identity: identity, at: context.now()))
+        queue.flushToDisk()
     }
 
     /// `fardesk <command> [flag names]` and the exit status.

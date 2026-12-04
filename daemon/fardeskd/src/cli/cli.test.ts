@@ -9,10 +9,12 @@ import type { TestDaemon } from "../../test/support/daemon.js";
 import { fixturePath, freePort, makeTempDir, portAccepts, waitUntil } from "../../test/support/env.js";
 import { createFakeTailscale, putOnPath } from "../../test/support/fakeTailscale.js";
 import { networkInterfaces } from "node:os";
-import { createRealOwned } from "../service/ownedFactory.js";
+import { createRealOwned } from "../agents/claude/service/ownedFactory.js";
+import { makePublisherKeyPair, trustedKeysOf } from "../update/publisherKey.js";
 import { runCli } from "./index.js";
 
-const deps = { createOwned: createRealOwned, run: runWithoutProcesses };
+// publisherKeys: the tests trust only the keys their configs name, never the real publisher key of the source.
+const deps = { createOwned: createRealOwned, run: runWithoutProcesses, stdoutIsTty: true, publisherKeys: [] };
 type JsonFile = { name: string; hooks: Record<string, unknown[]> };
 const readJson = (path: string): JsonFile => JSON.parse(readFileSync(path, "utf8")) as JsonFile;
 const NOW = new Date("2026-11-15T10:00:00.000Z");
@@ -103,7 +105,7 @@ describe("install-hooks and uninstall-hooks", () => {
     expect(readJson(settings).hooks.Stop).toHaveLength(2);
   });
 
-  it("derives the PermissionRequest timeouts from permissionTimeoutSeconds (default 15 minutes) in every configured home", async () => {
+  it("derives the PermissionRequest timeouts from permissionTimeoutSeconds (default 12 hours) in every configured home", async () => {
     const second = createClaudeHome();
     homes.push(second);
     const { home, configPath } = await setup();
@@ -113,7 +115,7 @@ describe("install-hooks and uninstall-hooks", () => {
     writeFileSync(configPath, JSON.stringify({ ...config, claudeHomes: [home.dir, second.dir] }));
     await run(["install-hooks", "--config", configPath]);
     for (const dir of [home.dir, second.dir]) {
-      expect(timeoutsOf(dir)).toEqual([expect.objectContaining({ timeout: 910, command: expect.stringContaining("curl -sf -m 905 ") as string })]);
+      expect(timeoutsOf(dir)).toEqual([expect.objectContaining({ timeout: 43_210, command: expect.stringContaining("curl -sf -m 43205 ") as string })]);
     }
     writeFileSync(configPath, JSON.stringify({ ...config, claudeHomes: [home.dir, second.dir], permissionTimeoutSeconds: 300 }));
     expect((await run(["install-hooks", "--config", configPath])).out.join("\n")).toContain("changed PermissionRequest");
@@ -162,6 +164,16 @@ describe("status", () => {
     expect(await lines()).toContain(`hooks ${settings}: partial`);
     writeFileSync(settings, "not json");
     expect(await lines()).toContain(`hooks ${settings}: unreadable (`);
+  });
+
+  it("says update signing is off while no publisher key is trusted, and names the trusted keys once one is (N-1)", async () => {
+    const off = await setup();
+    expect((await run(["status", "--config", off.configPath])).out).toContain("update signing: off, no publisher key is trusted on this computer, so it installs unsigned release packages");
+    const key = makePublisherKeyPair().publicLine;
+    const on = await setup({ update: { trustedKeys: [key] } });
+    const lines = (await run(["status", "--config", on.configPath])).out;
+    expect(lines).toContain(`update signing: on, trusted publisher keys: ${trustedKeysOf([key], [])[0]?.id ?? "?"}`);
+    expect(lines.join("\n")).not.toContain("update signing: off");
   });
 
   it("reports a running daemon, a rejected token and an unresolvable bind address", async () => {

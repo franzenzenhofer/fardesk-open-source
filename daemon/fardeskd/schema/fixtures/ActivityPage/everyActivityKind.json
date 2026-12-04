@@ -7,6 +7,20 @@
       "text": "Make the brush smear softer."
     },
     {
+      "id": "act_0031",
+      "ts": "2026-11-14T09:00:06.000Z",
+      "kind": "user",
+      "text": "Like this one?\nAttached image: /Users/dev/smear-studio/.fardesk/attachments/20261114T090006000Z-picture-1.png",
+      "pictures": [
+        {
+          "path": "/Users/dev/smear-studio/.fardesk/attachments/20261114T090006000Z-picture-1.png",
+          "width": 1200,
+          "height": 900,
+          "blur": "HFgGzZiPhYmIiHh4iIiIeH+I93iI"
+        }
+      ]
+    },
+    {
       "id": "act_0002",
       "ts": "2026-11-14T09:00:20.000Z",
       "kind": "assistant",
@@ -65,6 +79,70 @@
       "state": "pending"
     },
     {
+      "id": "act_0021",
+      "ts": "2026-11-14T09:04:10.000Z",
+      "kind": "question",
+      "requestId": "req_a5",
+      "text": "Which export format should I use?",
+      "options": [
+        "PNG",
+        "JPEG"
+      ],
+      "questions": [
+        {
+          "text": "Which export format should I use?",
+          "options": [
+            "PNG",
+            "JPEG"
+          ],
+          "multiSelect": false
+        },
+        {
+          "text": "What should the file keep?",
+          "options": [
+            "Layers",
+            "Metadata",
+            "Colour profile"
+          ],
+          "multiSelect": true
+        }
+      ],
+      "state": "pending"
+    },
+    {
+      "id": "act_0022",
+      "ts": "2026-11-14T09:04:20.000Z",
+      "kind": "question",
+      "requestId": "req_a6",
+      "text": "Send this email now?",
+      "options": [
+        "SEND",
+        "Do not send"
+      ],
+      "questions": [
+        {
+          "text": "Send this email now?",
+          "options": [
+            "SEND",
+            "Do not send"
+          ],
+          "multiSelect": false,
+          "header": "Send",
+          "optionDetails": [
+            {
+              "label": "SEND",
+              "description": "Sends the email as shown.",
+              "preview": "To: someone@example.com\nSubject: Re: Export settings\n\nHello,\n\nhere are the export settings we agreed on.\n\nBest regards"
+            },
+            {
+              "label": "Do not send"
+            }
+          ]
+        }
+      ],
+      "state": "pending"
+    },
+    {
       "id": "act_0008",
       "ts": "2026-11-14T09:04:30.000Z",
       "kind": "question",
@@ -72,6 +150,33 @@
       "text": "Describe the brush name.",
       "options": [],
       "state": "answered"
+    },
+    {
+      "id": "req-req_a5",
+      "ts": "2026-11-14T09:05:00.000Z",
+      "kind": "question",
+      "requestId": "req_a5",
+      "text": "Pick a colour space.",
+      "options": [
+        "sRGB",
+        "Display P3"
+      ],
+      "state": "answered",
+      "answer": "Chat about this"
+    },
+    {
+      "id": "req-req_a6",
+      "ts": "2026-11-14T09:05:10.000Z",
+      "kind": "question",
+      "requestId": "req_a6",
+      "text": "Pick a colour space.",
+      "options": [
+        "sRGB",
+        "Display P3"
+      ],
+      "state": "answered",
+      "answer": "Display P3",
+      "toolUseId": "toolu_01colourspace"
     },
     {
       "id": "act_0015",
@@ -325,6 +430,25 @@
       "state": "denied",
       "planChoices": [
         "approve_bypass",
+        "approve_manual",
+        "revise"
+      ]
+    },
+    {
+      "kind": "permission",
+      "tool": "ExitPlanMode",
+      "title": "Ready to code?",
+      "summary": "Soften the brush smear",
+      "plan": "# Soften the brush smear\n\n1. Lower the falloff exponent in `PaintEngine.swift` from 2.0 to 1.4.\n2. Add a regression test that compares three sample strokes.\n3. Run `swift test` and update the screenshots.",
+      "cwd": "/Users/dev/smear-studio",
+      "destructive": false,
+      "id": "req-req_p5",
+      "ts": "2026-11-22T10:20:00.000Z",
+      "requestId": "req_p5",
+      "state": "terminal",
+      "typable": true,
+      "planChoices": [
+        "approve_auto",
         "approve_manual",
         "revise"
       ]

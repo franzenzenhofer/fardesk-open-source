@@ -7,37 +7,37 @@ struct HiddenChatsView: View {
     @Environment(AppModel.self) private var model
     @State private var hidden: [UUID: [HiddenSession]] = [:]
     @State private var isLoading = true
+    @State private var failure: String?
+    @State private var restoredCount = 0
 
     var body: some View {
         List {
+            if let failure {
+                Text(failure).font(.body).accessibilityIdentifier("hidden-restore-failed")
+            }
             if isLoading && hidden.isEmpty {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Reading hidden chats...").font(.body).foregroundStyle(.secondary)
-                }
+                SpinnerLine("Reading hidden chats...")
             } else if hidden.values.allSatisfy(\.isEmpty) {
                 Text("No hidden chats.").font(.body).foregroundStyle(.secondary)
             }
             ForEach(model.state.machines) { machine in
                 if let chats = hidden[machine.id], !chats.isEmpty {
-                    Section(machine.endpoint.name) {
+                    Section(machine.shownName) {
                         ForEach(chats) { chat in row(chat, on: machine.id) }
                     }
                 }
             }
         }
-        .navigationTitle("Hidden chats")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .settingsTitle("Hidden chats")
         .task { await load() }
+        .haptic(Haptics.actionChosen, trigger: restoredCount)
     }
 
     private func row(_ chat: HiddenSession, on machineID: UUID) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(chat.title).lineLimit(2)
-                Text(RelativeTimeFormat.short(from: chat.updatedAt, to: Date()) + " ago")
+                Text(RelativeTimeFormat.sentence(from: chat.updatedAt, to: Date()))
                     .font(.body)
                     .foregroundStyle(.secondary)
             }
@@ -50,10 +50,20 @@ struct HiddenChatsView: View {
         }
     }
 
+    /// The row leaves at once; the machine is told after, and the row returns with a line when it refuses.
     private func restore(_ chat: HiddenSession, on machineID: UUID) {
+        guard let index = hidden[machineID]?.firstIndex(where: { $0.id == chat.id }) else { return }
+        failure = nil
+        restoredCount += 1
+        withAnimation(Motion.state) { _ = hidden[machineID]?.remove(at: index) }
         Task {
-            guard await model.unhide(SessionRef(machineID: machineID, sessionID: chat.id)) else { return }
-            hidden[machineID]?.removeAll { $0.id == chat.id }
+            if await model.unhide(SessionRef(machineID: machineID, sessionID: chat.id)) { return }
+            withAnimation(Motion.state) {
+                var chats = hidden[machineID] ?? []
+                chats.insert(chat, at: min(index, chats.count))
+                hidden[machineID] = chats
+                failure = "\"\(chat.title)\" could not be brought back."
+            }
         }
     }
 

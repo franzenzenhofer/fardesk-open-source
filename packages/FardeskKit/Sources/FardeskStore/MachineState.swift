@@ -16,8 +16,13 @@ public struct MachineState: Equatable, Sendable, Identifiable {
     public private(set) var connection: ConnectionState
     public private(set) var machine: Machine?
     public private(set) var sessions: [SessionSummary] {
-        didSet { sortSessions(previous: oldValue) }
+        didSet {
+            optimistic.settle(with: sessions)
+            sortSessions(previous: oldValue)
+        }
     }
+    /// What the user just did to rows on this device, shown before the machine confirmed it.
+    public private(set) var optimistic = OptimisticRows()
     private var listOrder = SessionListOrder()
     /// The sessions in list order, kept sorted here so a view body never sorts: not ended, then ended.
     public private(set) var activeSessions: [SessionSummary] = []
@@ -27,11 +32,19 @@ public struct MachineState: Equatable, Sendable, Identifiable {
     public private(set) var hubInfo: HubMachine?
     /// When this machine's pushes resume, if they are paused (nil = not paused).
     public private(set) var pausedUntil: Date?
+    /// What this device itself found when a request failed (direct mode); the hub's own word wins when there is one.
+    public private(set) var directReason: HubReason?
+    /// Since when the machine has been "Connecting": after `MachinePresentation.noAnswerAfter` the header says "No answer".
+    public private(set) var connectingSince: Date
 
     public var id: UUID { endpoint.id }
 
-    public init(endpoint: MachineEndpoint) {
+    /// Why the machine is not fully online (STATES.md M2-M7): the hub's reason, else this device's own diagnosis.
+    public var reason: HubReason? { hubInfo?.reason ?? directReason }
+
+    public init(endpoint: MachineEndpoint, now: Date = Date()) {
         self.endpoint = endpoint
+        connectingSince = now
         connection = .connecting
         machine = nil
         sessions = []
@@ -40,29 +53,50 @@ public struct MachineState: Equatable, Sendable, Identifiable {
         pausedUntil = nil
     }
 
-    /// The rows of the session list: live ones, then the recent ended ones the daemon lists, never the
-    /// coordinator's own sessions (the Coordinator has its own row).
+    /// The rows of the session list: what the daemon lists (it decides what is current) minus the stopped chats
+    /// beyond `StoppedChatsLimit`, never the coordinator's own sessions (the Coordinator has its own row).
     public private(set) var listedSessions: [SessionSummary] = []
-
-    /// The most recent ended sessions a machine lists; older ones are found through the Coordinator.
-    public static let endedRowLimit = 10
+    /// The stopped chats the daemon lists but the list leaves out (`StoppedChatsLimit`): Older chats shows them.
+    public private(set) var cutSessions: [SessionSummary] = []
+    /// Counts the changes of the list of row ids (a new row, a gone row, a moved row), never a change inside a row:
+    /// a view animates on this one number instead of mapping every id on every body.
+    public private(set) var listedChanges = 0
 
     private mutating func sortSessions(previous: [SessionSummary]) {
         let immediate = listOrder.note(sessions, previous: previous)
         let sorted = SessionOrdering.listOrder(sessions, sortedAt: listOrder.sortedAt)
         activeSessions = sorted.filter { $0.status != .ended }
-        endedSessions = Array(sorted.filter { $0.status == .ended }.prefix(Self.endedRowLimit))
-        // Pinned rows first (any status, never cut by the ended limit), then the usual order.
+        endedSessions = sorted.filter { $0.status == .ended }
+        // Pinned rows first (any status), then the usual order.
         let pinned = sorted.filter(\.label.pinned)
         let rest = activeSessions + endedSessions
-        let target = (pinned + rest.filter { !$0.label.pinned }).filter { !$0.isCoordinatorSession }
+        let candidates = (pinned + rest.filter { !$0.label.pinned })
+            .filter { !$0.isCoordinatorSession && !optimistic.removed.contains($0.id) }
+        let cut = StoppedChatsLimit.cut(candidates, stoppedAt: listOrder.sortedAt)
+        cutSessions = candidates.filter { cut.contains($0.id) }
+        let target = candidates.filter { !cut.contains($0.id) }
         listOrder.update(target: target.map(\.id), immediate: immediate)
+        rebuildListedSessions()
+    }
+
+    /// Chats this app is starting that the computer does not list yet, by chat id (`NewChatListing`): the list shows
+    /// them first, newest on top, until the computer lists them.
+    public private(set) var newChats: [String: NewChatListing] = [:]
+
+    /// The new chats this app is starting on this computer, as the list shows them.
+    public mutating func showNewChats(_ listings: [String: NewChatListing]) {
+        guard listings != newChats else { return }
+        newChats = listings
         rebuildListedSessions()
     }
 
     private mutating func rebuildListedSessions() {
         let byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-        listedSessions = listOrder.shown.compactMap { byID[$0] }
+        let starting = newChats.values.map(\.summary).filter { byID[$0.id] == nil }
+            .sorted { ($0.startedAt, $0.id) > ($1.startedAt, $1.id) }
+        let rebuilt = starting + listOrder.shown.compactMap { byID[$0] }
+        if !rebuilt.lazy.map(\.id).elementsEqual(listedSessions.lazy.map(\.id)) { listedChanges &+= 1 }
+        listedSessions = rebuilt
     }
 
     /// Rows hold their place: only new rows, gone rows and rows that newly need the user (or were pinned) move.
@@ -72,6 +106,69 @@ public struct MachineState: Equatable, Sendable, Identifiable {
         rebuildListedSessions()
     }
 
+    /// The chats of this computer that need the owner: what the count "N need you" counts AND what the list shows under
+    /// "Only chats that need you". Every such chat of an online computer, also one the list leaves out otherwise (a
+    /// home or agent the chosen filter hides, a stopped chat under Older chats); not a chat the owner just took out of
+    /// the list. One rule for both, so the count never says "some" above an empty list (owner's picture, 2026-12-02).
+    public var needsYouSessions: [SessionSummary] {
+        guard isOnline else { return [] }
+        return SessionOrdering.sorted(sessions.filter { $0.needsYou && !optimistic.removed.contains($0.id) })
+    }
+
+    /// True when the Coordinator's own chat is one of them: it is no row of its computer, its row at the end of the
+    /// list shows it.
+    public var coordinatorNeedsYou: Bool { needsYouSessions.contains(where: \.isCoordinatorSession) }
+
+    /// The rows of this computer in the list: under the scope "needs you" the chats that need the owner whatever
+    /// filter is chosen, else the listed chats under the chosen filter.
+    public func rows(by filter: ListFilter?, scope: ListScope) -> [SessionSummary] {
+        switch scope {
+        case .needsYou: needsYouSessions.filter { !$0.isCoordinatorSession }
+        case .all: ListFilters.filtered(listedSessions, by: filter)
+        }
+    }
+
+    /// "Remove from list" was tapped: the row goes now.
+    public mutating func removeFromListNow(_ id: String) {
+        optimistic.remove(id)
+        sortSessions(previous: sessions)
+    }
+
+    /// The machine refused the removal: the row is back where it belongs.
+    public mutating func putBackInList(_ id: String) {
+        optimistic.restore(id)
+        sortSessions(previous: sessions)
+    }
+
+    /// A name, colour or pin was chosen: the row shows it now. Returns the label it had before (to undo a refusal);
+    /// nil for an unknown chat.
+    @discardableResult
+    public mutating func labelNow(_ request: LabelRequest, id: String) -> SessionLabel? {
+        guard let index = sessions.firstIndex(where: { $0.id == id }) else { return nil }
+        let label = sessions[index].label
+        sessions[index].label = SessionLabel(
+            name: request.name ?? label.name, color: request.color ?? label.color, pinned: request.pinned ?? label.pinned,
+            image: label.image, nameSource: request.name == nil ? label.nameSource : .user, imageSource: label.imageSource
+        )
+        return label
+    }
+
+    /// The machine refused the change: the row shows the label it had.
+    public mutating func putBackLabel(_ label: SessionLabel, id: String) {
+        guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        sessions[index].label = label
+    }
+
+    /// "End this chat" was tapped: the row says so now.
+    public mutating func showEndingNow(_ id: String) {
+        optimistic.end(id)
+    }
+
+    /// The machine refused to end the chat (or never did): the row shows the machine's own state again.
+    public mutating func endingFailed(_ id: String) {
+        optimistic.endFailed(id)
+    }
+
     /// Whether this event would change anything a screen shows. An unchanged poll, hello or ping must not wake
     /// the observers: a `ping` only matters when it moves the last-seen time by more than `lastSeenResolution`.
     public func wouldChange(by event: StreamEvent) -> Bool {
@@ -79,7 +176,8 @@ public struct MachineState: Equatable, Sendable, Identifiable {
         case .hello(let machine, let sessions):
             return self.machine != machine || self.sessions != sessions || connection != .online
         case .session(let session):
-            return sessions.first { $0.id == session.id } != session
+            guard let known = sessions.first(where: { $0.id == session.id }) else { return true }
+            return known != session && !known.isOnlyTouched(by: session, within: Self.updatedAtResolution)
         case .activity, .unknown:
             return false
         case .ping(let ts):
@@ -88,6 +186,8 @@ public struct MachineState: Equatable, Sendable, Identifiable {
     }
 
     public static let lastSeenResolution: TimeInterval = 30
+    /// A session event that only moves `updatedAt` by less than this is not a change.
+    public static let updatedAtResolution: TimeInterval = lastSeenResolution
 
     /// Same for the hub's answer about this machine.
     public func wouldChange(by info: HubMachine) -> Bool {
@@ -106,6 +206,7 @@ public struct MachineState: Equatable, Sendable, Identifiable {
             self.machine = machine
             self.sessions = sessions
             connection = .online
+            directReason = nil
         case .session(let session):
             upsert(session)
         case .activity, .unknown:
@@ -115,7 +216,8 @@ public struct MachineState: Equatable, Sendable, Identifiable {
         }
     }
 
-    public mutating func markConnecting() {
+    public mutating func markConnecting(now: Date = Date()) {
+        if connection != .connecting { connectingSince = now }
         connection = .connecting
     }
 
@@ -128,19 +230,28 @@ public struct MachineState: Equatable, Sendable, Identifiable {
         }
     }
 
-    /// A refused or missing token shows as logged out; any other failure as offline.
+    /// A refused or missing token shows as logged out; any other failure as offline, with the reason this device sees
+    /// (`HubReason`): the first time-out of an online machine only makes it "slow", the second one offline.
     public mutating func markFailed(by error: any Error, now: Date) {
         if error.meansLoggedOut {
+            directReason = .refused
             connection = .loggedOut
-        } else {
-            markOffline(now: now)
+            return
         }
+        let seen = DirectDiagnosis.reason(of: error)
+        if connection == .online, DirectDiagnosis.isTimeout(error), directReason != .slow {
+            directReason = .slow
+            return
+        }
+        directReason = seen
+        markOffline(now: now)
     }
 
     /// The hub is the authority on whether a machine is online: its answer sets the connection.
     /// An offline machine keeps its cached sessions and shows the hub's problem text.
     public mutating func apply(hub info: HubMachine) {
         hubInfo = info
+        directReason = nil
         if let seen = info.lastSeen { lastSeen = seen }
         if info.online {
             if connection != .online { connection = machine == nil ? .connecting : .online }
@@ -155,11 +266,28 @@ public struct MachineState: Equatable, Sendable, Identifiable {
         let hubSeen = hubInfo?.lastSeen
         markOffline(now: now)
         if let hubSeen, case .offline = connection { connection = .offline(lastSeen: hubSeen) }
-        hubInfo = HubMachine(name: endpoint.name, online: false, lastSeen: hubSeen ?? lastSeen, problem: problem)
+        hubInfo = HubMachine(name: endpoint.name, online: false, lastSeen: hubSeen ?? lastSeen, problem: problem, reason: hubInfo?.online == false ? hubInfo?.reason : nil)
     }
 
     public mutating func setPause(_ until: Date?) {
         pausedUntil = until
+    }
+
+    /// What people call this machine: its display name when it has one (feature "machine-display-name"), else its configured
+    /// name. The configured name (`endpoint.name`) stays the identity: lookups, routes and the saved order use it.
+    public var shownName: String {
+        if let machine { return machine.displayName ?? endpoint.name }
+        return hubInfo?.displayName ?? endpoint.name
+    }
+
+    /// Shows the machine facts a call answered (a rename), until the next `hello` brings the machine's own.
+    public mutating func setMachine(_ machine: Machine) {
+        self.machine = machine
+    }
+
+    /// Shows the health a repair answered, until the next `hello` brings the machine's own.
+    public mutating func setHealth(_ health: MachineHealth) {
+        machine = machine?.withHealth(health)
     }
 
     private mutating func upsert(_ session: SessionSummary) {
@@ -167,7 +295,7 @@ public struct MachineState: Equatable, Sendable, Identifiable {
             sessions.append(session)
             return
         }
-        sessions[index] = session
+        sessions[index] = session.withStallChecked(after: sessions[index])
     }
 
     /// What survives a restart: the last known machine and sessions, without activity feeds.

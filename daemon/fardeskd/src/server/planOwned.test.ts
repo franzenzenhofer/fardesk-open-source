@@ -6,7 +6,7 @@ import { startFakeOwned } from "../../test/support/fakeOwned.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { makeTempDir, waitUntil } from "../../test/support/env.js";
 import { HOOK_SESSION_ID } from "../../test/support/hookSession.js";
-import { REVISE_PREFIX } from "../permissions/hookReply.js";
+import { REVISE_PREFIX } from "../agents/claude/hooks/hookReply.js";
 
 // An owned session whose (fake) claude asks before ExitPlanMode through the real SDK control protocol.
 const FAKE_CLAUDE = fileURLToPath(new URL("../../test/support/fakeDialogClaude.mjs", import.meta.url));

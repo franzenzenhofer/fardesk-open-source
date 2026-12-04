@@ -54,5 +54,12 @@ public enum DaemonCapabilities {
         }
     }
 
+    /// The tests run against this checkout's daemon build, not against an older release (the cross-version gate sets
+    /// FARDESK_TEST_DAEMON_MAIN). A test of a route or feature the previous release does not have is enabled only here:
+    /// the app does not call it on a machine without the feature (docs/VERSIONING.md, section 4).
+    public static let isCurrentBuild = (ProcessInfo.processInfo.environment["FARDESK_TEST_DAEMON_MAIN"] ?? "").isEmpty
+
+    public static let newerThanPreviousReleaseReason: Comment = "a route of a release newer than the daemon under test (cross-version gate)"
+
     public static let authSkipReason: Comment = "the built daemon (daemon/fardeskd/dist) has no /v1/auth routes yet"
 }

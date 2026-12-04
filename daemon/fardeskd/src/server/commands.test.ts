@@ -6,12 +6,12 @@ import { expectApiError, expectApiKilled, expectApiOk, expectStopSendsEscape } f
 import { startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { sleep, waitUntil } from "../../test/support/env.js";
-import { startInbox } from "../../test/support/inboxServer.js";
+import { appendPeerMessage, startInbox } from "../../test/support/inboxServer.js";
 import type { InboxServer } from "../../test/support/inboxServer.js";
 
 import { LABEL_PRESETS } from "../contract/palette.js";
 import { messageResultSchema } from "../contract/schema.js";
-import { isProcessAlive } from "../sessions/processes.js";
+import { isProcessAlive } from "../core/processes.js";
 
 const PROMPTING = "02-interrupt-denied-bash-error";
 let daemon: TestDaemon;
@@ -152,6 +152,16 @@ describe("message to a terminal session", () => {
     const message = await expectApiError(daemon, "POST", `/v1/sessions/${id}/message`, 501, "unsupported", { text: "ignored message" });
     expect(message).toContain("holding it");
     expect(inbox.received).toEqual(["ignored message"]);
+  });
+
+  it("a retry of a message that arrived after the deadline is confirmed without sending it a second time", async () => {
+    const inbox = await startInbox(false, null);
+    inboxes.push(inbox);
+    const { id, transcript } = await seed({ messagingSocketPath: inbox.socketPath, status: "idle" }, PROMPTING);
+    await expectApiError(daemon, "POST", `/v1/sessions/${id}/message`, 501, "unsupported", { text: "late message" });
+    appendPeerMessage(transcript, "late message");
+    await expectApiOk(daemon, `/v1/sessions/${id}/message`, { text: "late message" });
+    expect(inbox.received).toEqual(["late message"]);
   });
 
   it("confirms delivery for a live session whose transcript appears only after the message", async () => {

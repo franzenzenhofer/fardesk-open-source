@@ -5,7 +5,7 @@ import Foundation
 extension AppModel {
     /// Tells every machine to forget this device, then wipes everything local.
     public func logout(apnsToken: String?) async {
-        stop()
+        suspendConnections()
         do {
             _ = try await auth.logout(apnsToken: apnsToken, machines: machines)
         } catch {
@@ -16,8 +16,7 @@ extension AppModel {
 
     /// Self-wipe: tokens, offline cache and in-memory state go; the login screen comes back.
     func wipeEverything(reason: String?) {
-        stop()
-        pushRegistrationKey = nil
+        suspendConnections()
         access.tokenCache.invalidate()
         do {
             try cacheWriter.wipe {
@@ -30,10 +29,9 @@ extension AppModel {
             raise("Fardesk: could not wipe everything on this device: \(ErrorText.detail(error))", area: "wipe the device", error: error)
         }
         state = AppState(endpoints: machines.endpoints, machineOrder: state.machineOrder)
-        feeds.removeAll()
-        pausedUntil = nil
         phase = .loggedOut
         loginError = reason
+        forgetThisLogin()
     }
 
     /// Registers this device for push: once per launch for the same token and choices, with the hub alone in hub
@@ -50,9 +48,9 @@ extension AppModel {
             notifications: notifications
         )
         let key = "\(apnsToken)|\(environment)|\(notifications.map(\.rawValue).joined(separator: ","))"
-        guard pushRegistrationKey != key else { return }
-        pushRegistrationKey = key
         if let hub = access.hubEndpoint {
+            guard pushRegistrationKey != key else { return }
+            pushRegistrationKey = key
             do {
                 try await access.api(for: hub).registerDevice(request)
             } catch {
@@ -61,11 +59,9 @@ extension AppModel {
             }
             return
         }
-        await withTaskGroup(of: Void.self) { group in
-            for endpoint in machines.endpoints {
-                group.addTask { _ = await self.performOnMachine(on: endpoint.id, action: "register for notifications", origin: .background) { try await $0.registerDevice(request) } }
-            }
-        }
+        if pushRequest?.key != key { pushRegisteredMachines = [] }
+        pushRequest = PushRegistration(key: key, request: request)
+        await registerPushWherePending()
     }
 
     /// Revokes one device (id or name) or, with nil, every device on a machine. Returns the count.
@@ -75,16 +71,19 @@ extension AppModel {
 
     /// Forgets one machine on this device: its token, its cache and its place in the list.
     public func removeMachine(id: UUID) {
-        stop()
+        suspendConnections()
+        forgetMachineInMemory(id)
         machines.remove(id: id)
         do {
             try configuration.tokens.delete(id)
             access.tokenCache.invalidate()
             cacheWriter.saveMachines(machines)
+            try cacheWriter.forget(machineID: id)
         } catch {
             raise("Fardesk: could not forget the machine: \(ErrorText.detail(error))", area: "forget the machine", error: error)
         }
         state.sync(endpoints: machines.endpoints)
+        stateChanged()
         connectAll()
     }
 }

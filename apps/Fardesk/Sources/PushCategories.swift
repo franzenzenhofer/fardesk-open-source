@@ -1,20 +1,22 @@
 #if os(iOS)
+import FardeskModels
 import FardeskStore
 import UserNotifications
 
 /// The notification categories the daemon names in `aps.category`.
 enum PushCategories {
-    static var all: Set<UNNotificationCategory> {
-        [
+    /// With a lock on, Allow and Reply open Fardesk (`.foreground`): the app asks for the unlock and then runs the
+    /// held action once. Deny never opens it, it is the safe direction. Registered again whenever the mode changes.
+    static func categories(for mode: AppLockMode) -> Set<UNNotificationCategory> {
+        let options: UNNotificationActionOptions = mode.isOn ? [.authenticationRequired, .foreground] : [.authenticationRequired]
+        return [
             category("PERMISSION", [
-                UNNotificationAction(
-                    identifier: PushAction.allowIdentifier, title: "Allow", options: [.authenticationRequired]
-                ),
+                UNNotificationAction(identifier: PushAction.allowIdentifier, title: "Allow", options: options),
                 UNNotificationAction(identifier: PushAction.denyIdentifier, title: "Deny", options: [.destructive]),
             ]),
-            category("QUESTION", [replyAction]),
+            category("QUESTION", [replyAction(options)]),
             category("DONE", [
-                replyAction,
+                replyAction(options),
                 UNNotificationAction(identifier: PushAction.openIdentifier, title: "Open", options: [.foreground]),
             ]),
             category("ENDED", []),
@@ -26,11 +28,11 @@ enum PushCategories {
         UNNotificationCategory(identifier: identifier, actions: actions, intentIdentifiers: [])
     }
 
-    private static var replyAction: UNNotificationAction {
+    private static func replyAction(_ options: UNNotificationActionOptions) -> UNNotificationAction {
         UNTextInputNotificationAction(
             identifier: PushAction.replyIdentifier,
             title: "Reply",
-            options: [.authenticationRequired],
+            options: options,
             textInputButtonTitle: "Send",
             textInputPlaceholder: "Reply"
         )

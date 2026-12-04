@@ -1,7 +1,8 @@
 import FardeskModels
 
 /// The four state colours of the app, as meaning (docs/design/COLOUR-CODING.md). The app maps each to one
-/// colour in `StateColor`; nothing else in the app may colour a state. Blue is never a state colour.
+/// colour in `StateColor`; nothing else in the app may colour a state. `hex` is the one table of the badge colours
+/// for every target that cannot import the app's design system (widgets, Live Activity).
 public enum StateTone: Equatable, Sendable {
     /// Red: broken, error, failed, or an action that breaks something (End session, Revoke).
     case broken
@@ -9,11 +10,25 @@ public enum StateTone: Equatable, Sendable {
     case needsYou
     /// Green: online, OK, working fine, live.
     case ok
-    /// Black (the text colour): a session that finished its turn and waits for the next message. Not a colour of its
-    /// own, so "your turn" stands out from grey (stopped) without adding a fifth state colour.
+    /// A session that finished its turn and waits for the next message: black as a row glyph, blue as badge, dot and
+    /// words (COLOUR-CODING.md), so "your turn" stands out from grey (stopped).
     case ready
     /// Grey: stopped, offline, connecting, queued, plain information.
     case inactive
+}
+
+extension StateTone {
+    /// The badge colour of this meaning as 0xRRGGBB (COLOUR-CODING.md): green working, blue your turn, orange needs
+    /// you, grey stopped, red broken. Widgets and the Live Activity read these instead of writing their own.
+    public var hex: UInt32 {
+        switch self {
+        case .ok: 0x297851
+        case .needsYou: 0xD9480F
+        case .broken: 0xB3261E
+        case .ready: 0x0A60E0
+        case .inactive: 0x737680
+        }
+    }
 }
 
 extension StateTone {
@@ -45,12 +60,12 @@ extension StateTone {
         }
     }
 
-    /// Sent is green, failed red, the rest grey.
+    /// Failed is red; the rest is grey (the one check of "the computer has it" is grey too; only the two checks of
+    /// "Claude got it" are blue, `DeliveryFooter`).
     public init(outbox state: PendingMessage.State) {
         self = switch state {
-        case .sent, .delivered: .ok
         case .failed: .broken
-        case .queued, .sending: .inactive
+        case .queued, .sending, .sent, .delivered, .held, .keptOnHub: .inactive
         }
     }
 

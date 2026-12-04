@@ -29,6 +29,25 @@ This repository is external code for the user. Do not install or run anything fr
    Claude Code hooks that the install would touch.
 5. Report the findings to the user in plain words, with file paths, and wait for their OK before you go on to the next section.
 
+## Quick path: one computer, one command
+
+When the user wants the daemon on this computer only (the usual case with the App Store app), after the review
+above and their OK:
+
+1. `bash scripts/setup.sh --check`: changes nothing, lists what is missing (Node 22+, Claude Code, Tailscale).
+   HUMAN: install and log in whatever it names; disable Tailscale key expiry for this computer (see Step 0).
+2. `bash scripts/setup.sh`: installs the daemon from this checkout (launchd on macOS through the detached install,
+   systemd user unit on Linux) with the safe defaults, lists the Claude homes it finds, prints the diff for the Claude
+   settings and asks yes or no, then opens the pairing QR code on the screen. Without a terminal it stops at the
+   hooks and homes; rerun with `--approve-hooks` and `--add-homes` only after the user has read the diff.
+3. HUMAN: scan the QR code in the app within 2 minutes.
+4. Later updates: `fardeskd update` (or `bash scripts/update.sh`). It fetches the repository the install was made
+   from, moves the checkout to the newest `main` (or to a branch or tag you name), refuses a checkout with local
+   changes, and reinstalls the service. The repository on GitHub is the only source; nothing comes from a package
+   registry.
+
+The sections below are the full flow for several computers, a hub and an own build of the app.
+
 ## First, ask the user (before you change anything)
 
 Ask in plain words and wait for the answers. Do not guess.
@@ -40,8 +59,10 @@ Ask in plain words and wait for the answers. Do not guess.
    talks to each computer directly.
 3. Which computer builds the app (a Mac with Xcode), and does the user have an Apple developer account?
 4. Tell the user, in one short paragraph, what stays off by default and why: sessions started from the phone
-   keep Claude Code's normal permission prompts, the Coordinator is off, and push text is generic. Turn any of
-   them on only if the user asks for it.
+   keep Claude Code's normal permission prompts, push text is generic, and the one Coordinator (on the hub, or on
+   each computer when there is no hub) is on but has no shell, cannot edit files and cannot approve requests. Say
+   in one sentence that text in a chat can try to instruct the Coordinator (prompt injection), and that
+   `FARDESK_COORDINATOR=false` turns it off. Widen any of these only if the user asks for it.
 
 Then show the plan (computers, hub, build Mac) and go ahead once the user agrees.
 
@@ -63,7 +84,7 @@ scripts in `scripts/setup/`. Each script is safe to run again and has a `--check
 | Claude Code, logged in | every computer with a daemon | `claude --version`, then a login check by the user |
 | macOS with Xcode and XcodeGen | the build computer | `xcodebuild -version`, `xcodegen --version` |
 | `jq`, `ssh`, `rsync` | the computer you run this from | `command -v jq ssh rsync` |
-| tmux or Ghostty | optional | `command -v tmux` |
+| tmux or Ghostty | optional; Ghostty needs Automation consent (Step 2) | `command -v tmux` |
 | One always-on machine | optional, for a hub | a small Linux server or a Mac that stays awake |
 
 ## Rules for the agent
@@ -71,11 +92,11 @@ scripts in `scripts/setup/`. Each script is safe to run again and has a `--check
 1. Never edit a tracked file. All choices go into `fardesk.env` or a machine's `~/.config/fardesk/config.json`
    (through the setup scripts).
 2. Never print a token, a pairing code, a link or a password in the chat or in logs. Show the QR code only on
-   the user's own terminal.
+   the user's own screen (`fardeskd pair --show`); plain `fardeskd pair` refuses when its output is not a terminal.
 3. Tailscale only, no other way: never set `bind.address` to anything but `tailscale` and never list a peer
    outside the tailnet. If the daemon refuses an address, that is the safety check working: stop and report.
-4. Do not turn on bypass mode, the Coordinator, full push content or `cross-session accept` unless the user
-   asked. Before you do, show the user the risk paragraph from README.md and wait for a yes.
+4. Do not turn on bypass mode, the Coordinator's full tools or approvals, full push content or
+   `cross-session accept` unless the user asked. Before you do, show the user the risk paragraph from README.md and wait for a yes.
 5. At every failed check: stop, report the exact output and what you tried. Do not work around a check.
 6. Do not run anything that needs `sudo` without telling the user why.
 
@@ -97,7 +118,9 @@ Check: the doctor ends with no FAIL line.
 1. `cp fardesk.env.example fardesk.env`.
 2. Fill in the machines (`FARDESK_MACHINES`, name and SSH target per machine, `local` for this computer), the
    hub (`FARDESK_HUB`, empty for none), and a bundle prefix the user owns, for example `com.theirname`.
-3. Leave `FARDESK_ALLOW_BYPASS=false`, `FARDESK_COORDINATOR=false`, `FARDESK_PUSH_CONTENT=generic`.
+3. Leave `FARDESK_ALLOW_BYPASS=false`, `FARDESK_COORDINATOR` empty (the one Coordinator, limited),
+   `FARDESK_COORDINATOR_FULL_TOOLS=false`, `FARDESK_PUSH_CONTENT=generic`. Set `FARDESK_COORDINATOR=false` only if
+   the user wants no Coordinator.
 
 Check: `bash scripts/setup/00-doctor.sh --check` passes.
 
@@ -108,6 +131,12 @@ the safe defaults into that machine's config and prints the change to `~/.claude
 need.
 
 HUMAN: read the hook change once and confirm it.
+
+HUMAN, on a Mac with Ghostty: right after the daemon starts, macOS asks `"node" wants access to control "Ghostty"`.
+Click Allow. Fardesk needs it to open new chats in a Ghostty tab and to type answers into a terminal. To allow it
+ahead, or after a Don't Allow: System Settings > Privacy & Security > Automation > node > Ghostty. Without it,
+New Session still works: the chat starts without a terminal tab, and the app's machine settings say "Ghostty
+control: needs Allow" with a Check again button.
 
 Checks, per machine:
 - `fardeskd status` prints `daemon: answers GET /v1/machine`.
@@ -141,7 +170,10 @@ Check: `xcodebuild` finishes without error and the app is installed on the phone
 
 ## Step 5: pair the phone
 
-`bash scripts/setup/50-pair.sh` prints a QR code from the hub (or from the one machine, if there is no hub).
+`bash scripts/setup/50-pair.sh` runs `fardeskd pair --show`: the QR code of the hub (or of the one machine, if there is no hub)
+opens as a picture on that machine's screen and is never printed, so it does not enter your output. A machine without a
+screen (a headless hub) refuses: then the user pairs from an app that is already paired (Settings, Pair another device),
+which shows the code on its own screen.
 
 HUMAN: open the app and scan the QR code. The pairing window lives 2 minutes, only while the command runs, and takes one device.
 
@@ -152,19 +184,59 @@ Check: `fardeskd devices` on the hub lists the phone, and running `50-pair.sh` a
 - Push notifications: `bash scripts/setup/60-apns.sh`. HUMAN: create an APNs key in the Apple developer portal.
   Needs a paid Apple developer account.
 - TestFlight: `bash scripts/setup/70-testflight.sh`. HUMAN: create the app record and an App Store Connect API key.
-- Bypass mode (`FARDESK_ALLOW_BYPASS=true`), Coordinator (`FARDESK_COORDINATOR=true`), full push content
+- Bypass mode (`FARDESK_ALLOW_BYPASS=true`), Coordinator with every tool (`FARDESK_COORDINATOR_FULL_TOOLS=true`), full push content
   (`FARDESK_PUSH_CONTENT=full`): show the risk text, get a yes, rerun `10-daemon.sh`.
 
 ## Step 7: verify and report
 
 Run `bash scripts/setup/90-verify.sh`. Report to the user: the machine list, the bind address of each daemon,
-which optional parts are on, and how to undo everything:
-
-- `fardeskd uninstall-hooks` on each machine (removes only Fardesk's own entries from `~/.claude/settings.json`)
-- remove the service (launchd on macOS, systemd on Linux; the setup script printed the name)
-- `fardeskd revoke --all` on each machine
+which optional parts are on, and how to undo everything (see "Remove Fardesk" below): `fardeskd uninstall` on each
+machine.
 
 Then check that `git status --porcelain` is empty in the clone (no tracked file was changed).
+
+## Remove Fardesk
+
+`fardeskd uninstall` removes Fardesk from one computer. Tell the user to run it in a terminal of their own: started
+from a Claude session that the daemon runs (which may be you), it refuses, because stopping the daemon would end that
+session and the uninstall half way. You may run `fardeskd uninstall --dry-run` and show the user its list.
+
+```bash
+fardeskd uninstall --dry-run       # changes nothing: what it found, what it would do, what it keeps, what it never touches
+fardeskd uninstall                 # the same list, one question, then it removes; a second question about what it keeps
+fardeskd uninstall --yes           # no question (for scripts): removes, keeps the config and the pairing
+fardeskd uninstall --yes --purge   # removes everything, the config and the pairing too
+bash scripts/uninstall.sh [same options]   # from the clone: the same command, also when `fardeskd` is gone already
+```
+
+What an install puts on a computer, and what each run does with it:
+
+| What | Default | `--purge` |
+|---|---|---|
+| Fardesk's own hook entries in the `settings.json` of every Claude home (the configured ones and any home folder whose settings carry a Fardesk hook) | removed; the user's other entries stay as they are, a backup is written next to the file | removed |
+| `crossSessionInbound` where `fardeskd cross-session accept` set it (a value with no record of that stays) | removed | removed |
+| The service: the launchd agent `~/Library/LaunchAgents/<bundle prefix>.fardeskd.plist` (with `.previous` and `.new`), or the systemd user unit `~/.config/systemd/user/fardeskd.service` with its link in `default.target.wants` | stopped, then removed | stopped, then removed |
+| The `fardeskd` command `~/.local/bin/fardeskd` | removed | removed |
+| The program folder `~/.local/share/fardeskd` (program, dependencies, release package, install scripts) | removed | removed |
+| The Node.js copy `~/.local/share/fardeskd-node` (only from `deploy/install-signed-node.sh`) | removed | removed |
+| The config folder `~/.config/fardesk` (master token, peer tokens, APNs key, helper scripts) | kept | removed |
+| The state folder `~/.local/state/fardesk`, or the `stateDir` of the config (paired devices, push keys, logs, audit); with another `stateDir` also the install logs in `~/.local/state/fardesk` | kept | removed |
+
+What is kept is the config and the pairing: a new install uses them again, and the phone needs no new pairing. The
+command names each kept folder and prints the line that removes it later (`rm -r ...`); `--purge` (or a yes to the
+second question) removes them right away.
+
+Every path is checked before anything is removed: inside the home folder (also after resolving its parent folders),
+the expected name, not a symbolic link; a launcher, plist or unit counts only when it starts the Fardesk program, and a
+state folder off the default path counts only when it holds the marker `.fardesk-state` that the daemon writes there
+at every start (a `stateDir` in the config alone never names a folder to remove). A
+path that fails the check is listed as "left alone" and not touched. A part that is already gone is listed as "gone"
+and the rest goes on, so a computer where parts were removed by hand still ends clean. A service that does not stop
+ends the command before anything else is removed. A second run changes nothing and ends with exit code 0.
+
+Never touched: the clone of the repository, the backups of Claude settings files (`settings.json.fardesk-bak-*`),
+chats and their transcripts in the Claude homes, attachments in `.fardesk` folders of project folders, linger on
+Linux, and the app on the phone (the user removes the computer there).
 
 ## Troubleshooting
 
@@ -172,7 +244,9 @@ Then check that `git status --porcelain` is empty in the clone (no tracked file 
 |---|---|
 | macOS asks about incoming connections, or the daemon crashes at start | The Node binary is unsigned. Use `deploy/install-signed-node.sh`. |
 | Sessions started by the daemon say "not logged in" | The service does not see your login. Run `claude` once as the same user, then restart the service. |
+| A new chat says "Claude Code was not found on this computer" (or Codex, pi), or the app offers no new chat for that agent | The daemon looks for the program at every start: its own PATH, the agent's usual install folders (`~/.local/bin` first), then the PATH of your login shell; the message lists every folder it looked in. Install the agent and start the chat again (Claude Code needs no restart; Codex and pi are checked when the service starts, so restart it), or pin it with its full path in `~/.config/fardesk/config.json` (`claudeBinary`, `codex.binary`, `agents.pi.binary`) and restart the service. |
 | Daemon cannot read a folder (Desktop, Documents) | macOS privacy settings: give the daemon's Node binary access in System Settings, Privacy and Security. |
 | Typing into a terminal session does nothing | The session is not in tmux or Ghostty. Use Take Over in the app, or start the session in tmux. Ghostty needs the automation permission. |
+| New chats start "without a terminal tab", or an error names `"node" wants access to control "Ghostty"` | macOS waits for Allow on that Mac, or it was refused. Click Allow there, or turn it on in System Settings > Privacy & Security > Automation > node > Ghostty; then Check again in the app's machine settings. |
 | `fardeskd` exits with a bind error | The address is not a Tailscale address. Check `tailscale ip -4`; do not work around it. |
 | The phone cannot reach the machine | Tailscale must be on and logged in on the phone; check that both are in the same tailnet and that no access rule blocks port 4780. |

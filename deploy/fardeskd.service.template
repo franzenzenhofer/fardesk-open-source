@@ -4,7 +4,9 @@ After=network-online.target tailscaled.service
 Wants=network-online.target
 
 [Service]
-ExecStart=__NODE__ __INSTALL_DIR__/dist/main.js serve
+# A login shell wraps the daemon (deploy/fardeskd-run.sh), as zsh does on macOS: the daemon and the Claude sessions it
+# starts get the user's own environment from the login profile.
+ExecStart=/bin/bash -l __INSTALL_DIR__/deploy/fardeskd-run.sh __NODE__ __INSTALL_DIR__/dist/main.js
 WorkingDirectory=__INSTALL_DIR__
 Environment=PATH=__PATH__
 # An update runs the installer from inside the daemon; the installer restarts this unit and must survive it.

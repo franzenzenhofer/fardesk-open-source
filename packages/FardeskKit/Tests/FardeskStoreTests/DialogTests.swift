@@ -49,10 +49,32 @@ struct DialogTests {
         let all = ["resume", "new_conversation", "compact", "dismiss"]
         let shown = DialogPresentation(try dialog(choices: all, payload: coldPayload), now: now)
         #expect(shown.title == "Resume this conversation?")
-        #expect(shown.text == "This conversation has been inactive for 3 h and is 426k tokens long. Resuming it will use about 12% of your 5-hour usage limit.")
+        #expect(shown.text == "This chat was idle for 3 h and holds 426k tokens. Resuming uses about 12% of your 5-hour usage limit.")
         #expect(shown.buttons.map(\.title) == ["Resume", "Start a new conversation", "Resume from summary", "Not now"])
         #expect(shown.buttons.map(\.answer) == all)
         #expect(shown.buttons.filter(\.isFocused).map(\.answer) == ["resume"])
+    }
+
+    @Test func theDaemonsOwnColdQuestionSaysThatAMessageWaitsAndWhatFailed() throws {
+        let since = Int((now.timeIntervalSince1970 - 3 * 3_600) * 1_000)
+        let choices = ["resume", "new_conversation", "compact", "discard"]
+        let asked = DialogPresentation(try dialog(choices: choices, payload: #"{"inactiveSince":\#(since),"contextTokens":150000,"askedBy":"fardesk"}"#), now: now)
+        #expect(asked.text == "This chat was idle for 3 h and holds 150k tokens. Your message waits until you choose.")
+        #expect(asked.buttons.map(\.title) == ["Resume", "Start a new conversation", "Resume from summary", "Don't send"])
+        #expect(asked.buttons.filter(\.isFocused).isEmpty)
+        let problem = "The summary (/compact) did not work: timeout. Your message still waits: choose again."
+        let again = DialogPresentation(try dialog(choices: choices, payload: #"{"inactiveSince":\#(since),"contextTokens":150000,"askedBy":"fardesk","problem":"\#(problem)"}"#), now: now)
+        #expect(again.text == "This chat was idle for 3 h and holds 150k tokens. \(problem)")
+    }
+
+    /// L-6: the card shows the words of every message the question still holds, so the owner sees what an answer sends.
+    /// What was dropped or sent already is not listed; a daemon before the field sends no words and the card shows none.
+    @Test func theColdQuestionShowsTheWordsOfTheMessagesItHolds() throws {
+        let messages = #","messages":[{"clientMessageId":"c1","state":"held","text":"Run the tests"},{"clientMessageId":"c2","state":"not_sent","reason":"Not sent.","text":"dropped words"},{"clientMessageId":"c3","state":"held","text":"  "},{"clientMessageId":"c4","state":"held","text":"And push","future":1}]"#
+        let shown = DialogPresentation(try dialog(choices: ["resume", "discard"], payload: #"{"askedBy":"fardesk"}"#, extra: messages), now: now)
+        #expect(shown.heldTexts == ["Run the tests", "And push"])
+        let older = DialogPresentation(try dialog(choices: ["resume"], payload: "{}", extra: #","messages":[{"clientMessageId":"c1","state":"held"}]"#), now: now)
+        #expect(older.heldTexts.isEmpty)
     }
 
     @Test func sizesAndDurationsUseTheShortLabels() {
@@ -63,7 +85,7 @@ struct DialogTests {
 
     @Test func aDialogKindThisVersionDoesNotKnowOffersOnlyNotNow() throws {
         let shown = DialogPresentation(try dialog(kind: "future_kind", choices: ["yes", "dismiss"], payload: "{}"), now: now)
-        #expect(shown.text == "Claude Code asks something this app version cannot show. Answer at the computer or update the app.")
+        #expect(shown.text == "Claude Code asks something this app cannot show. Answer at the computer or update the app.")
         #expect(shown.buttons.map(\.title) == ["Not now"] && shown.buttons.map(\.answer) == ["dismiss"])
         let stuck = DialogPresentation(try dialog(kind: "future_kind", choices: ["yes"], payload: "{}"), now: now)
         #expect(stuck.buttons.isEmpty)
@@ -77,8 +99,13 @@ struct DialogTests {
         #expect(SessionPresentation(session: session, now: now).statusLabel == "Needs your answer")
     }
 
-    func withModel(_ body: (AppModel, LocalHTTPServer, SessionRef) async throws -> Void) async throws {
-        let server = try LocalHTTPServer { _ in LocalHTTPResponse(body: Data(#"{"ok":true}"#.utf8)) }
+    nonisolated static let accepted = LocalHTTPResponse(body: Data(#"{"ok":true}"#.utf8))
+
+    func withModel(
+        answering answer: @escaping @Sendable (LocalHTTPRequest) -> LocalHTTPResponse = { _ in DialogTests.accepted },
+        _ body: (AppModel, LocalHTTPServer, SessionRef) async throws -> Void
+    ) async throws {
+        let server = try LocalHTTPServer(handler: answer)
         try await server.start()
         defer { server.stop() }
         let sandbox = try StoreSandbox()

@@ -3,8 +3,6 @@ import SwiftUI
 
 /// The bell in the Machines toolbar: pause every machine's pushes for an hour, until 8:00, or resume.
 struct PauseMenu: View {
-    static let morningHour = 8
-
     @Environment(AppModel.self) private var model
     @Environment(SharedClock.self) private var clock
 
@@ -12,22 +10,19 @@ struct PauseMenu: View {
         let paused = PausePresentation.label(pausedUntil: model.pausedUntil, now: clock.now)
         Menu {
             if let paused { Text(paused) }
-            Button("Pause 1 hour", systemImage: "bell.slash") { pause(PausePresentation.oneHour) }
-            Button("Pause until \(Self.morningHour):00", systemImage: "moon") {
-                pause(PausePresentation.minutes(untilHour: Self.morningHour, now: Date()))
+            Button(PausePresentation.oneHourTitle, systemImage: "bell.slash") { pause(PausePresentation.oneHour) }
+            Button(PausePresentation.morningTitle, systemImage: "moon") {
+                pause(PausePresentation.minutes(untilHour: PausePresentation.morningHour, now: Date()))
             }
-            Button("Resume notifications", systemImage: "bell") { pause(0) }
+            Button(PausePresentation.resumeTitle, systemImage: "bell") { pause(0) }
         } label: {
-            if let paused {
-                Label(paused, systemImage: "bell.slash.fill").font(.body)
-            } else {
-                ToolbarIcon(systemName: "bell")
-            }
+            // Always one icon wide: the pause time stands in the menu, a text here would push the header off its width.
+            ToolbarIcon(systemName: paused == nil ? "bell" : "bell.slash.fill")
         }
         .accessibilityLabel(paused ?? "Notifications")
     }
 
     private func pause(_ minutes: Int) {
-        Task { await model.pauseNotifications(minutes: minutes) }
+        Task { await BiometricGate.run(.pause) { await model.pauseNotifications(minutes: minutes) } }
     }
 }

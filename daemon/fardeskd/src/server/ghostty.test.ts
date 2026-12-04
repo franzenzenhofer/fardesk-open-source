@@ -9,7 +9,7 @@ import type { Seeded } from "../../test/support/terminalRig.js";
 import { writePlainWrapper } from "../../test/support/terminals.js";
 import type { FakeTab } from "../../test/support/terminals.js";
 import { ghosttyProbeResultSchema, killResultSchema, machineSchema } from "../contract/schema.js";
-import { isProcessAlive } from "../sessions/processes.js";
+import { isProcessAlive } from "../core/processes.js";
 
 const TERMINAL_ID = "7C1F0E2A-1111-4000-8000-0000000000AA";
 const OTHER_TERMINAL_ID = "7C1F0E2A-2222-4000-8000-0000000000BB";

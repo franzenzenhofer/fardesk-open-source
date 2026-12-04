@@ -28,8 +28,12 @@ public enum MarkdownBlocks {
             }
             table = []
         }
+        var fence = MarkdownFence()
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            if isTableLine(line) {
+            if fence.classify(line) != .outside {
+                flushTable()
+                prose.append(line)
+            } else if isTableLine(line) {
                 table.append(line)
             } else if let heading = heading(line) {
                 flushTable()

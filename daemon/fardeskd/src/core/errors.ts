@@ -16,12 +16,31 @@ export const HTTP_STATUS: Record<ErrorCode, number> = {
   master_token_wrong_node: 401,
 };
 
+/** How a process that a failed request started ended: `exit` in words ("exit code 3"), `lines` the first lines it wrote to its error output. */
+export type ProcessTrace = { exit: string; lines: string[] };
+
 export class FardeskError extends Error {
   readonly code: ErrorCode;
+  /** Only an error that a process caused: how it ended, for the failure record (feature "failure-records"). */
+  readonly process: ProcessTrace | undefined;
 
-  constructor(code: ErrorCode, message: string) {
+  constructor(code: ErrorCode, message: string, process?: ProcessTrace) {
     super(message);
     this.name = "FardeskError";
     this.code = code;
+    this.process = process;
+  }
+}
+
+/**
+ * `machine_offline` from a hub: the member did not answer, and when it last did (ISO time; null = not since the hub
+ * started). The time goes into the answer as its own field (absent for null), so the app shows it in the phone's time zone.
+ */
+export class UnreachableError extends FardeskError {
+  readonly lastAnswered: string | null;
+
+  constructor(message: string, lastAnswered: string | null) {
+    super("machine_offline", message);
+    this.lastAnswered = lastAnswered;
   }
 }

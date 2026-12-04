@@ -45,6 +45,7 @@ export const ghosttyProbeResultFixtures: FixtureCases<"GhosttyProbeResult"> = {
   ok: { ghosttyAutomation: "ok" },
   denied: { ghosttyAutomation: "denied" },
   unknown: { ghosttyAutomation: "unknown" },
+  pending: { ghosttyAutomation: "pending" },
 };
 
 export const killRequestFixtures: FixtureCases<"KillRequest"> = {

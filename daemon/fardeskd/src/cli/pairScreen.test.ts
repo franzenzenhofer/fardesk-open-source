@@ -2,9 +2,10 @@
 // stdout and stderr never carry the link, and the folder is gone once the window ends. The viewer command is a recorder.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PAIR_MAX_WRONG, WRONG_PAIR_CODE as WRONG, captureIo, runPairCli, runWithoutProcesses, startTestDaemon, waitUntil, writeConfigFile } from "../../test/support/pairCli.js";
 import type { CapturedIo, TestDaemon } from "../../test/support/pairCli.js";
+import { PAIR_CODE_TTL_MS } from "../auth/pairCodes.js";
 import type { RunCommand } from "../config/bind.js";
 import type { CliDeps } from "./types.js";
 
@@ -14,6 +15,7 @@ const OPENED_LINE = "the pairing code is open on this computer's screen; scan it
 let daemon: TestDaemon | null = null;
 
 afterEach(async () => {
+  vi.useRealTimers();
   await daemon?.close();
   daemon = null;
 });
@@ -74,6 +76,20 @@ describe("fardeskd pair --show", () => {
       expect((await daemon.call("POST", "/v1/auth/pair", { code: WRONG, deviceName: "x" }, null)).status).toBeGreaterThanOrEqual(401);
     }
     expect(await done).toBe(1);
+    expect(existsSync(dirname(viewer.calls[0]?.path ?? ""))).toBe(false);
+    expectNoCode(io);
+  });
+
+  it("works with stdout piped, and the folder is gone once the code expired", async () => {
+    daemon = await startTestDaemon();
+    const viewer = recordingViewer();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { io, done } = startShow(viewer, { stdoutIsTty: false });
+    await waitUntil(() => io.out.includes(OPENED_LINE));
+    vi.setSystemTime(Date.now() + PAIR_CODE_TTL_MS + 1000);
+    expect(await done).toBe(1);
+    vi.useRealTimers();
+    expect(io.err.join("\n")).toContain("expired");
     expect(existsSync(dirname(viewer.calls[0]?.path ?? ""))).toBe(false);
     expectNoCode(io);
   });

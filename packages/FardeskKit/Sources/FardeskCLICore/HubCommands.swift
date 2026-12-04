@@ -52,34 +52,26 @@ struct HubCommand: AsyncParsableCommand {
     mutating func run() async throws { try await run(context: .current) }
 }
 
-struct CompactCommand: AsyncParsableCommand {
+struct CompactCommand: SessionActionCommand {
     static let configuration = CommandConfiguration(
         commandName: "compact", abstract: "Have Claude write a summary and continue from it (/compact); prints the session to continue in."
     )
     @OptionGroup var common: SessionCommandOptions
 
-    func run(context: CLIContext) async throws {
-        try await common.perform(context) { workspace, found in
-            try await workspace.started(on: found) { try await $0.compact(sessionID: $1) }
-        }
+    func act(on found: ResolvedSession, in workspace: Workspace) async throws {
+        try await workspace.started(on: found) { try await $0.compact(sessionID: $1) }
     }
-
-    mutating func run() async throws { try await run(context: .current) }
 }
 
-struct ClearCommand: AsyncParsableCommand {
+struct ClearCommand: SessionActionCommand {
     static let configuration = CommandConfiguration(
         commandName: "clear", abstract: "Start a fresh conversation in a session (/clear) and print the new session."
     )
     @OptionGroup var common: SessionCommandOptions
 
-    func run(context: CLIContext) async throws {
-        try await common.perform(context) { workspace, found in
-            try await workspace.started(on: found) { try await $0.clear(sessionID: $1) }
-        }
+    func act(on found: ResolvedSession, in workspace: Workspace) async throws {
+        try await workspace.started(on: found) { try await $0.clear(sessionID: $1) }
     }
-
-    mutating func run() async throws { try await run(context: .current) }
 }
 
 extension PermissionMode: ExpressibleByArgument {

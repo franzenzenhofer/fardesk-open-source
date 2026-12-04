@@ -1,4 +1,5 @@
 import ActivityKit
+import FardeskModels
 import FardeskStore
 import SwiftUI
 import WidgetKit
@@ -7,7 +8,7 @@ import WidgetKit
 struct PinnedSessionLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: FardeskActivityAttributes.self) { context in
-            PinnedSessionLockScreen(content: context.state)
+            PinnedSessionLockScreen(content: shown(context), redacted: isRedacted(context))
                 .padding()
         } dynamicIsland: { context in
             DynamicIsland {
@@ -15,34 +16,44 @@ struct PinnedSessionLiveActivity: Widget {
                     SessionStatusIcon(content: context.state)
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    Text(context.state.projectName).font(.headline).lineLimit(1)
+                    Text(shown(context).projectName).font(.headline).lineLimit(1)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     Text(context.state.statusLabel).font(.caption).foregroundStyle(.secondary)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    SessionDetailLines(content: context.state)
+                    SessionDetailLines(content: shown(context), redacted: isRedacted(context))
                 }
             } compactLeading: {
                 SessionStatusIcon(content: context.state)
             } compactTrailing: {
-                Text(context.state.projectName).lineLimit(1).frame(maxWidth: 60)
+                Text(shown(context).projectName).lineLimit(1).frame(maxWidth: 60)
             } minimal: {
                 SessionStatusIcon(content: context.state)
             }
         }
     }
+
+    /// Stale (the app lock time passed, PLAN-APP-LOCK.md) or the snapshot says locked: status only, no project, machine or tool.
+    private func isRedacted(_ context: ActivityViewContext<FardeskActivityAttributes>) -> Bool {
+        context.isStale || LockSnapshotStore.appGroup?.read()?.isLocked(at: .now) == true
+    }
+
+    private func shown(_ context: ActivityViewContext<FardeskActivityAttributes>) -> LiveActivityContent {
+        isRedacted(context) ? context.state.redactedForLock() : context.state
+    }
 }
 
 private struct PinnedSessionLockScreen: View {
     let content: LiveActivityContent
+    let redacted: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             SessionStatusIcon(content: content)
             VStack(alignment: .leading, spacing: 2) {
                 Text(content.projectName).font(.headline).lineLimit(1)
-                SessionDetailLines(content: content)
+                SessionDetailLines(content: content, redacted: redacted)
             }
             Spacer(minLength: 0)
         }
@@ -51,10 +62,11 @@ private struct PinnedSessionLockScreen: View {
 
 private struct SessionDetailLines: View {
     let content: LiveActivityContent
+    var redacted = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("\(content.machineName)\(FeedSymbol.separator)\(content.statusLabel)")
+            Text(redacted ? content.statusLabel : "\(content.machineName)\(FeedSymbol.separator)\(content.statusLabel)")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             if let tool = content.lastToolTitle {
@@ -69,6 +81,6 @@ private struct SessionStatusIcon: View {
 
     var body: some View {
         Image(systemName: content.isWaiting ? FardeskSymbol.waiting : FardeskSymbol.working)
-            .foregroundStyle(content.isWaiting ? .orange : .blue)
+            .foregroundStyle(StateColor.color(content.isWaiting ? .needsYou : .ok))
     }
 }

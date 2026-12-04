@@ -12,11 +12,25 @@ public struct LiveActivityContent: Codable, Hashable, Sendable {
     public let lastToolTitle: String?
 
     public init(session: SessionSummary, machineName: String, lastToolTitle: String?) {
-        projectName = session.title
+        projectName = session.displayTitle
         self.machineName = machineName
         statusLabel = SessionPresentation(session: session, now: .now).statusLabel
-        isWaiting = session.status == .waiting
+        // A wait at the computer the owner dismissed (#260) needs nobody: the activity does not say "waiting".
+        isWaiting = session.status == .waiting && !session.waitDismissed
         self.lastToolTitle = lastToolTitle
+    }
+
+    private init(redactedFrom content: LiveActivityContent) {
+        projectName = LockRedaction.notificationTitle
+        machineName = ""
+        statusLabel = content.isWaiting ? LockRedaction.activityStatusWaiting : LockRedaction.activityStatusWorking
+        isWaiting = content.isWaiting
+        lastToolTitle = nil
+    }
+
+    /// What the activity shows once the app lock time has passed: the status only, no project, machine or tool.
+    public func redactedForLock() -> LiveActivityContent {
+        LiveActivityContent(redactedFrom: self)
     }
 
     public init(session: SessionSummary, machineName: String, feed: SessionFeed) {
@@ -35,7 +49,7 @@ public struct LiveActivityContent: Codable, Hashable, Sendable {
               let session = machine.sessions.first(where: { $0.id == ref.sessionID }),
               session.status == .working || session.status == .waiting
         else { return nil }
-        return LiveActivityContent(session: session, machineName: machine.endpoint.name, lastToolTitle: lastToolTitle)
+        return LiveActivityContent(session: session, machineName: machine.shownName, lastToolTitle: lastToolTitle)
     }
 
     public static func make(state: AppState, ref: SessionRef, feed: SessionFeed) -> LiveActivityContent? {

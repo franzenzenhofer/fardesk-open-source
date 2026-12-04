@@ -21,7 +21,31 @@ public struct ContractVersion: Codable, Sendable, Hashable {
 
     /// True when the machine speaks the same major as this build.
     public var isCurrent: Bool { value == Self.current }
+
+    /// Whether the machine speaks an older major, the same one, or a newer one than this build.
+    public enum Relation: Equatable, Sendable {
+        case older, same, newer
+    }
+
+    public var relation: Relation {
+        if value < Self.current { return .older }
+        return value > Self.current ? .newer : .same
+    }
 }
 
-/// The plain line shown for a machine of another major.
-public let differentVersionText = "This machine runs a different Fardesk version. Update the app or the machine."
+/// The plain line for a machine of an older major: it is the computer that has to be updated.
+public let machineTooOldText = "This computer runs an older Fardesk. Update this computer."
+
+/// The plain line for a machine of a newer major: it is the app that has to be updated.
+public let machineTooNewText = "This computer runs a newer Fardesk. Update the app."
+
+extension ContractVersion {
+    /// The line to show for a machine of this contract, or nil when it speaks the same major as this build.
+    public var mismatchText: String? {
+        switch relation {
+        case .older: machineTooOldText
+        case .newer: machineTooNewText
+        case .same: nil
+        }
+    }
+}

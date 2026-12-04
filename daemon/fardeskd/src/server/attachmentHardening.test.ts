@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startTestDaemon, TEST_TOKEN } from "../../test/support/daemon.js";
@@ -110,6 +110,22 @@ describe("stored attachments", () => {
     const response = await daemon.fetch(`/v1/sessions/${id}/attachment?path=${encodeURIComponent(path)}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` } });
     expect(response.status).toBe(404);
     expect(await response.text()).not.toContain("do not serve me");
+  });
+
+  it("never follows a .fardesk or .fardesk/attachments symlink in the chat's folder: the upload goes to the daemon data dir (SEC-16)", async () => {
+    const outside = makeTempDir("fdoutside-");
+    const linked = makeTempDir("fdcwd-");
+    symlinkSync(outside, join(linked, ".fardesk"));
+    const first = await store(linked);
+    expect(first.path.startsWith(daemon.config.stateDir)).toBe(true);
+    expect(readdirSync(outside)).toEqual([]);
+
+    const half = makeTempDir("fdcwd-");
+    mkdirSync(join(half, ".fardesk"));
+    symlinkSync(outside, join(half, ".fardesk", "attachments"));
+    const second = await store(half);
+    expect(second.path.startsWith(daemon.config.stateDir)).toBe(true);
+    expect(readdirSync(outside)).toEqual([]);
   });
 
   it("writes a .gitignore with * into a fresh .fardesk folder on the first upload and keeps one that exists", async () => {

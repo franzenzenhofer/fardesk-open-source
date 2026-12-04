@@ -1,4 +1,5 @@
 Fardesk.xcodeproj/
 Config/Info.plist
 Config/WidgetsInfo.plist
+Config/PushExtensionInfo.plist
 Config/Local.xcconfig

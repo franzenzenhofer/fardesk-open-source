@@ -13,7 +13,7 @@ struct ActivityFollower {
     }
 
     /// What the stop decision needs to remember between events.
-    private struct Progress {
+    struct Progress {
         var status: SessionStatus = .working
         var nonWorkingSince: Date?
         var lastRow: FollowRowKind
@@ -53,9 +53,12 @@ struct ActivityFollower {
             switch step {
             case .failed(let error): throw error
             case .tick: break
-            case .update(let update):
-                guard case .event(let event) = update else { continue }
+            case .update(.connected):
+                try await catchUp(&progress)
+            case .update(.event(let event)):
                 if try await apply(event, to: &progress, at: now) { return }
+            case .update:
+                continue
             }
             guard endsWithTurn else { continue }
             let stop = FollowStop.decide(
@@ -64,6 +67,28 @@ struct ActivityFollower {
             )
             if try await finish(stop, progress) { return }
         }
+    }
+
+    /// After every (re)connect: the stream only carries rows that arrive while it is up, so whatever came in between
+    /// (the coordinator's final answer can be one of those rows) is read from the newest page and printed once,
+    /// new or changed rows only. A transport failure is left to the next reconnect, which catches up again.
+    private func catchUp(_ progress: inout Progress) async throws {
+        let rows: [Activity]
+        do {
+            rows = try await api.activity(sessionID: sessionID).items
+        } catch FardeskAPIError.transport {
+            return
+        }
+        let fresh = Self.unprinted(rows, progress: &progress)
+        if !fresh.isEmpty { workspace.print(try FeedRenderer.render(fresh, options: workspace.options)) }
+    }
+
+    /// The rows of a page this follower has not printed yet (new ids, or the same id with changed content), recorded as
+    /// printed; rows already shown stay out.
+    static func unprinted(_ rows: [Activity], progress: inout Progress) -> [Activity] {
+        var fresh: [Activity] = []
+        for row in rows where progress.record(row) { fresh.append(row) }
+        return fresh
     }
 
     /// True when the session is not listed any more and the turn cannot continue.

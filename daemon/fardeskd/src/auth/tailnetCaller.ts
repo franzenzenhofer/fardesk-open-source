@@ -28,11 +28,14 @@ export type Admitted = { device: string | null; node: NodeBinding };
 export type TailnetGate = { check: (ip: string) => Promise<Admitted> };
 export type TailnetGateDeps = { identity: NodeIdentity; policy: TailnetPolicy; log: Logger };
 
+/** F15: two nodes are of one tailnet only when both names say which one; a missing name is not a tailnet. A daemon that is itself tagged has no login, so only `allowedUsers` and `allowedTags` admit a caller then. */
+const sameTailnet = (caller: NodeInfo, self: NodeInfo): boolean => caller.tailnet !== "" && caller.tailnet === self.tailnet;
+
 function admits(caller: NodeInfo, self: NodeInfo, policy: TailnetPolicy): boolean {
-  if (caller.tags.length > 0) return caller.tailnet === self.tailnet && caller.tags.some((tag) => policy.allowedTags.includes(tag));
+  if (caller.tags.length > 0) return sameTailnet(caller, self) && caller.tags.some((tag) => policy.allowedTags.includes(tag));
   if (caller.login === null) return false;
   if (policy.allowedUsers.some((user) => user.toLowerCase() === caller.login)) return true;
-  return caller.login === self.login && caller.tailnet === self.tailnet;
+  return caller.login === self.login && sameTailnet(caller, self);
 }
 
 export const isLocalCaller = isLoopbackCaller;

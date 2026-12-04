@@ -1,0 +1,35 @@
+{
+  "type": "activity",
+  "sessionId": "sess_7f3a91",
+  "activity": {
+    "id": "act_0021",
+    "ts": "2026-11-14T09:04:10.000Z",
+    "kind": "question",
+    "requestId": "req_a5",
+    "text": "Which export format should I use?",
+    "options": [
+      "PNG",
+      "JPEG"
+    ],
+    "questions": [
+      {
+        "text": "Which export format should I use?",
+        "options": [
+          "PNG",
+          "JPEG"
+        ],
+        "multiSelect": false
+      },
+      {
+        "text": "What should the file keep?",
+        "options": [
+          "Layers",
+          "Metadata",
+          "Colour profile"
+        ],
+        "multiSelect": true
+      }
+    ],
+    "state": "pending"
+  }
+}

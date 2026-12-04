@@ -47,19 +47,3 @@ public enum PairingLink {
         return "\(scheme)://\(host)?\(queryName)=\(Base64URL.encode(json))"
     }
 }
-
-enum Base64URL {
-    static func decode(_ text: String) -> Data? {
-        var standard = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        let remainder = standard.count % 4
-        if remainder > 0 { standard += String(repeating: "=", count: 4 - remainder) }
-        return Data(base64Encoded: standard)
-    }
-
-    static func encode(_ data: Data) -> String {
-        data.base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
-    }
-}

@@ -1,8 +1,8 @@
 // Until when the user paused all pushes of this machine. Strict JSON state file, same helper as the mute store.
 import { z } from "zod";
 import { readJsonState, writeJsonState } from "../core/jsonState.js";
+import { MS_PER_MINUTE } from "../core/time.js";
 
-const MS_PER_MINUTE = 60_000;
 const pauseFileSchema = z.strictObject({ pausedUntil: z.iso.datetime().nullable() });
 
 export type PauseStore = {

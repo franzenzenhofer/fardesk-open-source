@@ -39,7 +39,7 @@ struct MachineStateReducerTests {
         var state = try helloState()
         #expect(state.isOnline)
         #expect(state.machine?.name == "Studio Mac")
-        #expect(state.sessions.count == 11)
+        #expect(state.sessions.count == 20)
         state.apply(try Fixtures.event("helloEmpty"))
         #expect(state.sessions.isEmpty)
         #expect(state.isOnline)
@@ -69,6 +69,25 @@ struct MachineStateReducerTests {
         #expect(state == before)
     }
 
+    @Test func aSessionEventThatOnlyMovesUpdatedAtByLessThanThirtySecondsIsNoChange() throws {
+        let state = try helloState()
+        let known = try #require(state.sessions.first)
+        for second in 1...20 {
+            #expect(!state.wouldChange(by: .session(try SessionTouch.later(known, by: Double(second)))))
+        }
+        #expect(state.wouldChange(by: .session(try SessionTouch.later(known, by: MachineState.lastSeenResolution + 1))))
+        #expect(state.wouldChange(by: .session(try SessionTouch.later(known, by: -(MachineState.lastSeenResolution + 1)))))
+    }
+
+    @Test func aSessionEventThatAlsoChangesAnythingElseAppliesAtOnce() throws {
+        let state = try helloState()
+        let known = try #require(state.sessions.first)
+        let words = try SessionTouch.later(known, by: 1, overriding: ["summary": "Different words"])
+        let status = try SessionTouch.later(known, by: 1, overriding: ["status": known.status == .idle ? "working" : "idle"])
+        #expect(state.wouldChange(by: .session(words)))
+        #expect(state.wouldChange(by: .session(status)))
+    }
+
     @Test func pingOnlyRefreshesLastSeen() throws {
         var state = try helloState()
         let before = state.sessions
@@ -83,7 +102,7 @@ struct MachineStateReducerTests {
         pinged.apply(.ping(ts: t0))
         pinged.markOffline(now: t0.addingTimeInterval(100))
         #expect(pinged.connection == .offline(lastSeen: t0))
-        #expect(pinged.sessions.count == 11)
+        #expect(pinged.sessions.count == 20)
 
         var silent = try helloState()
         silent.markOffline(now: t0)
@@ -144,22 +163,22 @@ struct AppStateReducerTests {
         try state.apply(try Fixtures.event("helloWithSessions"), from: linux.id)
         let snapshot = WaitingSnapshot(state: state, now: t0)
         #expect(snapshot.count == state.needsYouCount)
-        #expect(snapshot.titles == state.needsYouSessions.map(\.session.title))
+        #expect(snapshot.titles == state.needsYouSessions.map(\.session.displayTitle))
         let back = try WaitingSnapshot.decode(try snapshot.encoded())
         #expect(back == snapshot)
     }
 
-    @Test func needsYouCountsWaitingSessionsOnOnlineMachinesOnly() throws {
+    /// The fixture has three waiting sessions and one stalled working one per machine: all four show a card, so all four count.
+    @Test func needsYouCountsWaitingAndStalledSessionsOnOnlineMachinesOnly() throws {
         var state = AppState(endpoints: [linux, mac])
         #expect(state.needsYouCount == 0)
         try state.apply(try Fixtures.event("helloWithSessions"), from: linux.id)
         try state.apply(try Fixtures.event("helloWithSessions"), from: mac.id)
-        #expect(state.needsYouCount == 6)
-        #expect(state.needsYouSessions.map(\.machineName) == ["Linux", "Linux", "Linux", "Mac", "Mac", "Mac"])
-        #expect(state.needsYouSessions.first?.session.status == .waiting)
+        #expect(state.needsYouCount == 8)
+        #expect(state.needsYouSessions.map(\.machineName) == ["Linux", "Linux", "Linux", "Linux", "Mac", "Mac", "Mac", "Mac"])
         #expect(state.needsYouSessions.first?.machineID == linux.id)
         try state.markOffline(machineID: mac.id, now: t0)
-        #expect(state.needsYouCount == 3)
+        #expect(state.needsYouCount == 4)
         try state.markConnecting(machineID: linux.id)
         #expect(state.needsYouCount == 0)
     }

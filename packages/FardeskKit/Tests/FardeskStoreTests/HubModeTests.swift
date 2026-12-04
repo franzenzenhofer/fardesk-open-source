@@ -149,12 +149,14 @@ struct HubModeTests {
         }
     }
 
-    /// stop() (the app goes to the background) must leave the open session's feed on disk when it returns: it used to
-    /// flush the cache writer first and only then queue the feeds, so their write came a second later or never.
-    @Test func stopLeavesTheOpenFeedOnDiskWhenItReturns() async throws {
+    /// stop() (the app goes to the background) hands the open session's feed to the cache writer, which writes it
+    /// without the main thread waiting: once the writer has run, the feed is on disk. It used to flush the writer
+    /// first and only then queue the feeds, so their write came a second later or never.
+    @Test func stopLeavesTheOpenFeedOnDiskOnceTheWriterHasRun() async throws {
         try await withOpenEditsSession { open in
             #expect(!open.model.feeds.feed(for: open.ref).activities.isEmpty)
             open.model.stop()
+            open.model.cacheWriter.flush()
             let cached = open.sandbox.cache.loadFeed(machineID: peerID, sessionID: open.ref.sessionID)
             #expect(cached?.activities.isEmpty == false)
         }

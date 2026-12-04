@@ -11,8 +11,59 @@ const base = sessionSummarySchema.parse(sessionSummaryFixtures.working);
 const ended = { ...base, status: "ended" as const, canStop: false, replyMode: "resume" as const };
 const NOW = Date.parse("2026-11-16T12:00:00.000Z");
 const daysAgo = (days: number): string => new Date(NOW - days * 86_400_000).toISOString();
-const rules = (overrides: Partial<ListRules> = {}): ListRules => ({ now: NOW, endedWithinDays: 24, maxEnded: 30, hiddenRoots: [], ...overrides });
+const rules = (overrides: Partial<ListRules> = {}): ListRules => ({ now: NOW, endedWithinHours: 24 * 24, quietAfterHours: 72, maxEnded: 30, hiddenRoots: [], ...overrides });
+const hoursAgo = (hours: number): string => new Date(NOW - hours * 3_600_000).toISOString();
+const idle = { ...base, status: "idle" as const, canStop: false, background: 0 };
 const ids = (sessions: { id: string }[]): string[] => sessions.map((session) => session.id);
+
+describe("live sessions that went quiet", () => {
+  const PINNED = { name: null, color: null, pinned: true, image: null };
+
+  it("leaves the list when idle with no movement for the quiet limit, and stays when it moved since", () => {
+    const sessions = [
+      { ...idle, id: "idle-recent", updatedAt: hoursAgo(71) },
+      { ...idle, id: "idle-quiet", updatedAt: hoursAgo(72) },
+    ];
+    expect(ids(visibleSessions(sessions, rules()))).toEqual(["idle-recent"]);
+  });
+
+  it("always lists a session that works, waits, runs something in the background or is pinned, however old", () => {
+    const sessions = [
+      { ...base, id: "working-old", updatedAt: daysAgo(30) },
+      { ...idle, id: "waiting-old", status: "waiting" as const, waitingFor: "terminal" as const, updatedAt: daysAgo(30) },
+      { ...idle, id: "background-old", background: 1, updatedAt: daysAgo(30) },
+      { ...idle, id: "pinned-old", label: PINNED, updatedAt: daysAgo(30) },
+      { ...idle, id: "quiet-old", updatedAt: daysAgo(30) },
+    ];
+    expect(ids(visibleSessions(sessions, rules()))).toEqual(["working-old", "waiting-old", "background-old", "pinned-old"]);
+  });
+});
+
+describe("stopped chats", () => {
+  it("leave the main list once they stopped more than the window ago (28 hours by default), pinned ones stay", () => {
+    const folder = makeTempDir();
+    const sessions = [
+      { ...ended, id: "stopped-27h", cwd: folder, updatedAt: hoursAgo(27) },
+      { ...ended, id: "stopped-29h", cwd: folder, updatedAt: hoursAgo(29) },
+      { ...ended, id: "pinned-29h", cwd: folder, updatedAt: hoursAgo(29), label: { name: null, color: null, pinned: true, image: null } },
+    ];
+    expect(ids(visibleSessions(sessions, rules({ endedWithinHours: 28 })))).toEqual(["stopped-27h", "pinned-29h"]);
+  });
+});
+
+describe("the helper chats of Fix it", () => {
+  it("leave the list once they have ended, unless pinned; a running one stays", () => {
+    const folder = makeTempDir();
+    const named = (name: string, pinned = false): { name: string; color: null; pinned: boolean; image: null } => ({ name, color: null, pinned, image: null });
+    const sessions = [
+      { ...ended, id: "fix-ended", cwd: folder, updatedAt: hoursAgo(1), label: named("Fix it: Smear brush") },
+      { ...ended, id: "fix-pinned", cwd: folder, updatedAt: hoursAgo(1), label: named("Fix it: Smear brush", true) },
+      { ...base, id: "fix-running", cwd: folder, label: named("Fix it: Export") },
+      { ...ended, id: "other-ended", cwd: folder, updatedAt: hoursAgo(1), label: named("Fixing the build") },
+    ];
+    expect(ids(visibleSessions(sessions, rules()))).toEqual(["fix-pinned", "fix-running", "other-ended"]);
+  });
+});
 
 describe("visibleSessions", () => {
   it("hides only ended sessions whose folder is gone (real folders on disk)", () => {
@@ -28,7 +79,7 @@ describe("visibleSessions", () => {
   it("lists ended sessions of the last 24 days only, and at most maxEnded of them, newest first, live ones always", () => {
     const folder = makeTempDir();
     const sessions = [
-      { ...base, id: "live-old", cwd: folder, updatedAt: daysAgo(90) },
+      { ...base, id: "live-old", cwd: folder, updatedAt: daysAgo(2) },
       { ...ended, id: "too-old", cwd: folder, updatedAt: daysAgo(25) },
       { ...ended, id: "older", cwd: folder, updatedAt: daysAgo(3) },
       { ...ended, id: "newest", cwd: folder, updatedAt: daysAgo(1) },

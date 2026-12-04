@@ -2,34 +2,22 @@
 import type { DeviceRequest } from "../contract/schema.js";
 import { createLogger, stderrSink } from "../core/log.js";
 import type { Logger } from "../core/log.js";
+import { ACTING_DEVICE_HEADER } from "../server/context.js";
 import type { RouteHooks } from "../server/routes.js";
 import type { Hub } from "./hub.js";
+import { assertNameFree } from "../service/machineNames.js";
+import { HUB_FEATURES } from "../contract/features.js";
 
-const REGISTER_TIMEOUT_MS = 15_000;
+export const DEVICES_PATH = "/v1/devices";
+const NOT_FORWARDED = "hub_device_not_forwarded";
 
-async function registerOn(hub: Hub, name: string, request: DeviceRequest, log: Logger): Promise<void> {
-  const peer = hub.peer(name);
-  if (peer === undefined) return;
-  if (!peer.status().online) {
-    log.warn("hub_device_not_forwarded", { peer: name, reason: "offline" });
-    return;
-  }
-  try {
-    const body = new TextEncoder().encode(JSON.stringify(request)).buffer;
-    const response = await peer.call({ method: "POST", path: "/v1/devices", headers: { "content-type": "application/json" }, body, timeoutMs: REGISTER_TIMEOUT_MS });
-    if (!response.ok) log.warn("hub_device_not_forwarded", { peer: name, reason: `HTTP ${response.status}` });
-  } catch (error) {
-    log.warn("hub_device_not_forwarded", { peer: name, reason: String(error) });
-  }
-}
-
-/** Registers the device on every linked peer, all at once. A peer that cannot take it is logged, never fails the hub's own registration. */
-export async function registerOnPeers(hub: Hub, request: DeviceRequest, log: Logger): Promise<void> {
-  const peers = hub.machineNames().filter((name) => name !== hub.name);
-  await Promise.all(peers.map(async (name) => registerOn(hub, name, request, log)));
+/** Registers the device on every linked peer, all at once. A peer that cannot take it now is logged and gets it when it is back; it never fails the hub's own registration. */
+export async function registerOnPeers(hub: Hub, request: DeviceRequest, deviceId: string, log: Logger): Promise<void> {
+  const headers = { "content-type": "application/json", [ACTING_DEVICE_HEADER]: deviceId };
+  await hub.fanOut.toMembers({ key: `device:${deviceId}`, label: NOT_FORWARDED, path: DEVICES_PATH, headers, body: JSON.stringify(request) }, log);
 }
 
 export function hubRouteHooks(hub: Hub): RouteHooks {
   const log = createLogger(stderrSink, () => new Date());
-  return { deviceRegistered: async (request) => registerOnPeers(hub, request, log) };
+  return { deviceRegistered: async (request, deviceId) => registerOnPeers(hub, request, deviceId, log), checkMachineName: (name): void => { assertNameFree(name, hub.name, hub.state().machines); }, hubFeatures: HUB_FEATURES };
 }

@@ -1,5 +1,13 @@
 import Foundation
 
+/// Why a machine is not fully online, as the hub tells it (`HubMachine.reason`, STATES.md M2-M7). A value this app does not know reads as `unknown`.
+public enum HubReason: String, TolerantEnum {
+    case slow, refused, unknown
+    case notReachable = "not-reachable"
+    case notOnTailscale = "not-on-tailscale"
+    case daemonNotRunning = "daemon-not-running"
+}
+
 /// Contract name `HubMachine`: how the hub last saw one machine. The hub itself is first.
 public struct HubMachine: Codable, Sendable, Hashable {
     public let name: String
@@ -11,16 +19,22 @@ public struct HubMachine: Codable, Sendable, Hashable {
     public let problem: String?
     /// The technical cause behind `problem` ("connection refused (ECONNREFUSED)"), for diagnostics; nil when online.
     public let detail: String?
+    /// The kind of problem behind `problem` (slow, no answer, service not running, token refused); nil from a hub that does not say, and while fully online.
+    public let reason: HubReason?
     public let sessions: Int
     public let waiting: Int
     public let working: Int
     /// The machine's operating system; nil from a hub that does not say yet.
     public let os: MachineOS?
+    /// The machine's Linux distribution as it reports it (feature `osDistro`); nil when the hub does not say.
+    public let distro: String?
+    /// What people call the machine; nil = it is shown under `name` (feature `machineDisplayName`).
+    public let displayName: String?
 
     public init(
         name: String, online: Bool, hub: Bool = false, lastSeen: Date? = nil, latencyMs: Int? = nil,
-        problem: String? = nil, detail: String? = nil, sessions: Int = 0, waiting: Int = 0, working: Int = 0,
-        os: MachineOS? = nil
+        problem: String? = nil, detail: String? = nil, reason: HubReason? = nil, sessions: Int = 0, waiting: Int = 0, working: Int = 0,
+        os: MachineOS? = nil, distro: String? = nil, displayName: String? = nil
     ) {
         self.name = name
         self.online = online
@@ -29,23 +43,26 @@ public struct HubMachine: Codable, Sendable, Hashable {
         self.latencyMs = latencyMs
         self.problem = problem
         self.detail = detail
+        self.reason = reason
         self.sessions = sessions
         self.waiting = waiting
         self.working = working
         self.os = os
+        self.distro = distro
+        self.displayName = displayName
     }
 
     /// Whether a screen would draw the same for both: the latency counts in steps of 100 ms (a live reading jitters on every
     /// poll), the last-seen time only while the machine is offline.
     public func sameDisplay(as other: HubMachine) -> Bool {
-        name == other.name && online == other.online && hub == other.hub && problem == other.problem
-            && os == other.os && sessions == other.sessions && waiting == other.waiting && working == other.working
+        name == other.name && online == other.online && hub == other.hub && problem == other.problem && reason == other.reason
+            && os == other.os && displayName == other.displayName && sessions == other.sessions && waiting == other.waiting && working == other.working
             && latencyMs.map { $0 / 100 } == other.latencyMs.map { $0 / 100 }
             && (online || lastSeen == other.lastSeen)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, online, hub, lastSeen, latencyMs, problem, detail, sessions, waiting, working, os
+        case name, online, hub, lastSeen, latencyMs, problem, detail, reason, sessions, waiting, working, os, distro, displayName
     }
 
     public init(from decoder: any Decoder) throws {
@@ -57,10 +74,13 @@ public struct HubMachine: Codable, Sendable, Hashable {
         latencyMs = try c.decode(Int?.self, forKey: .latencyMs)
         problem = try c.decode(String?.self, forKey: .problem)
         detail = try c.decode(String?.self, forKey: .detail)
+        reason = try c.decodeIfPresent(HubReason.self, forKey: .reason)
         sessions = try c.decode(Int.self, forKey: .sessions)
         waiting = try c.decode(Int.self, forKey: .waiting)
         working = try c.decode(Int.self, forKey: .working)
         os = try c.decodeIfPresent(MachineOS.self, forKey: .os)
+        distro = try c.decodeIfPresent(String.self, forKey: .distro)
+        displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -72,10 +92,13 @@ public struct HubMachine: Codable, Sendable, Hashable {
         try c.encode(latencyMs, forKey: .latencyMs)
         try c.encode(problem, forKey: .problem)
         try c.encode(detail, forKey: .detail)
+        try c.encodeIfPresent(reason, forKey: .reason)
         try c.encode(sessions, forKey: .sessions)
         try c.encode(waiting, forKey: .waiting)
         try c.encode(working, forKey: .working)
         try c.encodeIfPresent(os, forKey: .os)
+        try c.encodeIfPresent(distro, forKey: .distro)
+        try c.encodeIfPresent(displayName, forKey: .displayName)
     }
 }
 

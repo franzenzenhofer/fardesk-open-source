@@ -1,33 +1,59 @@
 import FardeskStore
 import SwiftUI
 
-/// Pairing by a pasted link (the Mac's way in, and "add a machine" in Settings). Behind the Tailscale gate: without
-/// Tailscale the sheet says so instead of offering the field, and `AppModel.pair(link:)` refuses as well.
+/// The sheet behind "Add machine" (Settings) and "Pair again" (the reason sheet). `PairingSurface` decides what it holds:
+/// on the iPhone and iPad the same scanner screen as onboarding (no paste-link, ticket #103); on the Mac, which has no
+/// camera, the pasted link. Both sit behind the Tailscale gate, and `AppModel.pair(link:)` refuses without Tailscale as well.
 struct PairingSheet: View {
-    @Environment(AppModel.self) private var model
+    /// `.automatic`: the scanner where there is a camera, else the link. `.link`: the link, chosen on a device without a camera.
+    enum Way { case automatic, link }
+
     @Environment(\.dismiss) private var dismiss
-    @State private var link = ""
-    @State private var isPairing = false
+    var way = Way.automatic
 
     var body: some View {
         NavigationStack {
-            TailscaleGate { form }
-                .navigationTitle("Pairing Link")
-                #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-                #endif
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { dismiss() }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(isPairing ? "Pairing..." : "Pair", action: pair).disabled(link.isEmpty || isPairing)
-                    }
-                }
+            surface
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
-        #if os(macOS)
-        .frame(minWidth: 420, minHeight: 240)
+        .accessibilityIdentifier("pairing-sheet")
+    }
+
+    @ViewBuilder
+    private var surface: some View {
+        #if os(iOS)
+        if way == .link {
+            PastedLinkPairing(dismiss: { dismiss() }).navigationTitle("Pairing Link")
+        } else {
+            ScanPairingPanel(inSheet: { dismiss() })
+                .padding(.horizontal, 24)
+                .padding(.vertical, 12)
+                .navigationTitle("Pair a machine")
+                .navigationBarTitleDisplayMode(.inline)
+        }
+        #else
+        PastedLinkPairing(dismiss: { dismiss() })
+            .navigationTitle("Pairing Link")
+            .frame(minWidth: 420, minHeight: 240)
         #endif
+    }
+}
+
+/// The way in without a camera: a pasted link.
+private struct PastedLinkPairing: View {
+    @Environment(AppModel.self) private var model
+    let dismiss: () -> Void
+    @State private var link = ""
+    @State private var isPairing = false
+    @State private var failure: String?
+
+    var body: some View {
+        TailscaleGate { form }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isPairing ? "Pairing..." : "Pair", action: pair).disabled(link.isEmpty || isPairing)
+                }
+            }
     }
 
     private var form: some View {
@@ -42,7 +68,7 @@ struct PairingSheet: View {
             } footer: {
                 if isPairing {
                     Label("Checking the link with \(model.hubDisplayName)...", systemImage: "hourglass").font(.body)
-                } else if let error = model.loginError {
+                } else if let error = failure {
                     Text(error).font(.body).foregroundStyle(StateColor.broken)
                 }
             }
@@ -50,13 +76,16 @@ struct PairingSheet: View {
         .formStyle(.grouped)
     }
 
+    /// The sheet closes only when this very attempt paired; a failure stays on screen with its text.
     private func pair() {
         let entered = link
         isPairing = true
+        failure = nil
         Task {
-            await model.pair(link: entered)
+            let outcome = await PairingOutcome.run(link: entered, on: model)
             isPairing = false
-            if model.phase == .ready { dismiss() }
+            failure = outcome.failure
+            if outcome == .paired { dismiss() }
         }
     }
 }

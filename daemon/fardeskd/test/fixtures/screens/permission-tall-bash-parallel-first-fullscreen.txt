@@ -1,0 +1,30 @@
+ │ print("first job line 042: sorting the tea cups by colour")
+ │ print("first job line 043: sorting the tea cups by colour")
+ │ print("first job line 044: sorting the tea cups by colour")
+ │ print("first job line 045: sorting the tea cups by colour")
+ │ print("first job line 046: sorting the tea cups by colour")
+ │ print("first job line 047: sorting the tea cups by colour")
+ │ print("first job line 048: sorting the tea cups by colour")
+ │ print("first job line 049: sorting the tea cups by colour")
+ │ print("first job line 050: sorting the tea cups by colour")
+ │ print("first job line 051: sorting the tea cups by colour")
+ │ print("first job line 052: sorting the tea cups by colour")
+ │ print("first job line 053: sorting the tea cups by colour")
+ │ print("first job line 054: sorting the tea cups by colour")
+ │ print("first job line 055: sorting the tea cups by colour")
+ │ print("first job line 056: sorting the tea cups by colour")
+ │ print("first job line 057: sorting the tea cups by colour")
+ │ print("first job line 058: sorting the tea cups by colour")
+ │ print("first job line 059: sorting the tea cups by colour")
+ │ print("first job line 060: sorting the tea cups by colour")
+ │ PY
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ This command requires approval
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for: python3 *
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+ ↑ 47 more lines
+ Esc to cancel · Tab to amend

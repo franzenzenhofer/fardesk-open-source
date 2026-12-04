@@ -33,7 +33,7 @@ struct TerminalRequestTests {
         let shown = try #require(TerminalRequestPresentation(feed.terminalRequests[0]))
         #expect(shown.text == "Tea or coffee?")
         #expect(shown.options == ["Tea", "Coffee"])
-        #expect(TerminalRequestPresentation.title == "Waiting at the computer")
+        #expect(CardWords.waitingAtComputer == "Waiting at the computer")
     }
 
     @Test func aTypableQuestionOffersItsOptionsAsButtons() throws {
@@ -46,7 +46,7 @@ struct TerminalRequestTests {
         for typable in ["", ",\"typable\":false"] {
             let shown = try #require(TerminalRequestPresentation(try question(typable: typable)))
             #expect(shown.choices.isEmpty)
-            #expect(shown.footnote == "Answer at the computer")
+            #expect(shown.footnote == "Or answer at the computer.")
             #expect(shown.options == ["Tea", "Coffee"])
         }
     }
@@ -57,7 +57,7 @@ struct TerminalRequestTests {
         #expect(typable.choices == [.deny, .allow])
         let plain = try #require(TerminalRequestPresentation(try permission(typable: "")))
         #expect(plain.choices.isEmpty)
-        #expect(plain.footnote == "Answer at the computer")
+        #expect(plain.footnote == "Or answer at the computer.")
     }
 
     @Test func nothingElseIsATerminalRequest() throws {
@@ -68,5 +68,20 @@ struct TerminalRequestTests {
         feed.upsert(try question(typable: ",\"typable\":true"))
         feed.upsert(try question(typable: "", state: "expired"))
         #expect(feed.terminalRequests.isEmpty)
+    }
+
+    /// #143: every question that still waits offers "Chat about this", typable or not, at the computer or on the phone;
+    /// a permission and a question that is already over do not.
+    @Test func everyWaitingQuestionOffersChatAboutThisAndNothingElseDoes() throws {
+        for typable in [",\"typable\":true", ",\"typable\":false", ""] {
+            #expect(try TerminalRequestPresentation(question(typable: typable))?.offersChat == true)
+        }
+        #expect(try TerminalRequestPresentation(permission(typable: ",\"typable\":true"))?.offersChat == false)
+        let offered = try ["pending", "terminal", "answered", "expired"].map { state -> Bool in
+            guard case .question(let question) = try self.question(typable: "", state: state) else { return false }
+            return QuestionChat.isOffered(for: question)
+        }
+        #expect(offered == [true, true, false, false])
+        #expect(CardWords.chatAboutThis == "Chat about this")
     }
 }

@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadTerms } from './anonymise-terms.mjs';
 
 const HOME = os.homedir();
@@ -350,4 +351,4 @@ function main(argv) {
   console.log(JSON.stringify({ input: path.basename(input), sourceLines: lines.length, outLines: out.length, dropped }));
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) main(process.argv.slice(2));
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) main(process.argv.slice(2));

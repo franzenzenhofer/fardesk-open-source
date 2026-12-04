@@ -44,10 +44,10 @@ describe("folder search", () => {
     const home = makeHome();
     const dev = join(home, "dev");
     expect(paths(home, "SMEAR")).toEqual([
-      join(dev, "a/b/deep-smear"),
-      join(dev, "games/Smear-Lab"),
       join(dev, "smear-studio"),
+      join(dev, "games/Smear-Lab"),
       join(dev, "smear-notes"),
+      join(dev, "a/b/deep-smear"),
     ]);
     expect(paths(home, "games")).toEqual([join(dev, "games")]);
   });
@@ -70,18 +70,18 @@ describe("folder search", () => {
     expect(paths(home, "library")).toEqual([]);
   });
 
-  it("ranks recent first, then git repos, then plain folders, lists each once and cuts at the limit", () => {
+  it("ranks recent first, then the found ones by name start, repository and depth, lists each once and cuts at the limit", () => {
     const home = makeHome();
     const dev = join(home, "dev");
     mkdirSync(join(home, "plain-smear"), { recursive: true });
     const recent = ["/elsewhere/my-smear", join(dev, "smear-studio"), "/elsewhere/unrelated"];
     const searcher = searcherFor(home, recent, { at: 0 });
     expect(searcher.search("smear", 20).folders.map((folder) => [folder.path, folder.recent])).toEqual([
-      ["/elsewhere/my-smear", true],
       [join(dev, "smear-studio"), true],
-      [join(dev, "a/b/deep-smear"), false],
+      ["/elsewhere/my-smear", true],
       [join(dev, "games/Smear-Lab"), false],
       [join(dev, "smear-notes"), false],
+      [join(dev, "a/b/deep-smear"), false],
       [join(home, "plain-smear"), false],
     ]);
     expect(searcher.search("smear", 3).folders).toHaveLength(3);
@@ -110,5 +110,28 @@ describe("folder search", () => {
 
   it("returns nothing for a home that does not exist", () => {
     expect(paths(join(makeTempDir("fd-folders-"), "missing"), "x")).toEqual([]);
+  });
+});
+
+describe("the order of a name search (#214)", () => {
+  const tree = (folders: string[], repos: string[]): string => {
+    const home = makeTempDir("fd-folders-");
+    for (const folder of folders) mkdirSync(join(home, "dev", folder), { recursive: true });
+    for (const repo of repos) mkdirSync(join(home, "dev", repo, ".git"), { recursive: true });
+    return home;
+  };
+  const relative = (home: string, query: string): string[] => paths(home, query).map((path) => path.slice(join(home, "dev").length + 1));
+
+  it("puts a name that starts with the letters before one that only contains them", () => {
+    expect(relative(tree(["my-app", "app-web"], []), "app")).toEqual(["app-web", "my-app"]);
+  });
+
+  it("puts a repository before a plain folder, and a shallow folder before a deep one", () => {
+    expect(relative(tree(["app-notes"], ["app-repo"]), "app")).toEqual(["app-repo", "app-notes"]);
+    expect(relative(tree(["a/b/app-deep", "app-top"], []), "app")).toEqual(["app-top", "a/b/app-deep"]);
+  });
+
+  it("matches several words only where all of them are in the name", () => {
+    expect(relative(tree(["shop-web", "shop-api", "web-shop-admin"], []), "shop WEB")).toEqual(["shop-web", "web-shop-admin"]);
   });
 });

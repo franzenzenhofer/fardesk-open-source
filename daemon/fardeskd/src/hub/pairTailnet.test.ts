@@ -1,5 +1,5 @@
-// Pairing through a hub: the peer only ever sees the hub's own address, so the hub must run the tailnet check on the
-// real caller before it forwards the anonymous pairing request. The hub listens on every interface and the test calls
+// Pairing through a hub: the peer only ever sees the hub's own address, so the hub does not forward a pairing redeem at
+// all (F06). The hub listens on every interface and the test calls
 // it through this computer's own network address, so the caller is not loopback and the fake tailscale is asked.
 import { networkInterfaces } from "node:os";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -7,7 +7,6 @@ import { TEST_TOKEN, startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { SELF_ADDRESS, createFakeTailscale } from "../../test/support/fakeTailscale.js";
 import type { FakeTailscale } from "../../test/support/fakeTailscale.js";
-import { PAIRING_REFUSED_MESSAGE } from "../auth/tailnetCaller.js";
 import { loginResultSchema, pairCodeResultSchema } from "../contract/schema.js";
 
 const TAILNET = "example.ts.net";
@@ -50,20 +49,20 @@ async function pairThroughHubFromNetwork(code: string): Promise<{ status: number
   return { status: response.status, json: await response.json() };
 }
 
-describe.skipIf(address === null)("anonymous pairing through the hub from another address", () => {
-  it("refuses a device of another tailnet user and the peer never sees the request", async () => {
+describe.skipIf(address === null)("pairing through the hub from another address (F06)", () => {
+  it("is refused for a device of another tailnet user, and the peer never sees the request", async () => {
     tailscale.setDevice(address ?? "", { name: `laptop.${TAILNET}.`, login: "guest@example.com" });
     const code = await newPeerCode();
-    expect(await pairThroughHubFromNetwork(code)).toEqual({ status: 403, json: { error: { code: "forbidden", message: PAIRING_REFUSED_MESSAGE } } });
+    expect((await pairThroughHubFromNetwork(code)).status).toBe(401);
     // The code was not touched: it still pairs directly on the peer.
     const direct = await peer.call("POST", "/v1/auth/pair", { code, deviceName: "Test iPhone" }, null);
     expect(direct.status).toBe(200);
   });
 
-  it("forwards a device of the same tailnet user to the peer", async () => {
+  it("is refused for a device of the same tailnet user too: the peer would bind the token to the hub's node", async () => {
     tailscale.setDevice(address ?? "", { name: `phone.${TAILNET}.`, login: "owner@example.com" });
-    const result = await pairThroughHubFromNetwork(await newPeerCode());
-    expect(result.status).toBe(200);
-    expect(loginResultSchema.parse(result.json).token).not.toBe(TEST_TOKEN);
+    const code = await newPeerCode();
+    expect((await pairThroughHubFromNetwork(code)).status).toBe(401);
+    expect(loginResultSchema.parse((await peer.call("POST", "/v1/auth/pair", { code, deviceName: "Test iPhone" }, null)).json).token).not.toBe(TEST_TOKEN);
   });
 });

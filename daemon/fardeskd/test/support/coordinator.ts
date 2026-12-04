@@ -5,6 +5,7 @@ import { afterAll, beforeAll } from "vitest";
 import { createCoordinatorBackend } from "../../src/coordinator/backend.js";
 import { coordinatorTools } from "../../src/coordinator/tools.js";
 import type { CoordinatorBackend } from "../../src/coordinator/types.js";
+import { FardeskError } from "../../src/core/errors.js";
 import { freePort, waitUntil } from "./env.js";
 import { startTestDaemon, TEST_TOKEN } from "./daemon.js";
 import type { TestDaemon } from "./daemon.js";
@@ -14,6 +15,16 @@ export const PEER_NAME = "peer-mac";
 export const UNLINKED_NAME = "unlinked-box";
 export const DOWN_NAME = "down-box";
 export const BROKEN_NAME = "broken-box";
+
+/** The FardeskError a call fails with; fails the test when it succeeds or fails otherwise. */
+export async function rejection(work: Promise<unknown>): Promise<FardeskError> {
+  const error: unknown = await work.then(
+    () => null,
+    (caught: unknown) => caught,
+  );
+  if (!(error instanceof FardeskError)) throw new Error("expected a FardeskError");
+  return error;
+}
 
 export type LinkedPair = {
   local: TestDaemon;

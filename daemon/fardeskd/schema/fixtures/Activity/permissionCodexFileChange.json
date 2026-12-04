@@ -1,0 +1,12 @@
+{
+  "id": "req-req_c2",
+  "ts": "2026-11-14T09:12:30.000Z",
+  "kind": "permission",
+  "requestId": "req_c2",
+  "tool": "Edit",
+  "title": "Allow edit?",
+  "summary": "Add notes.txt (+1)\n\nhello probe",
+  "cwd": "/Users/dev/work/demo",
+  "destructive": false,
+  "state": "pending"
+}

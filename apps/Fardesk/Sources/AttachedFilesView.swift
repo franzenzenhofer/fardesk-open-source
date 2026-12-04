@@ -7,22 +7,14 @@ struct AttachedFilesView: View {
     let files: [AttachedFile]
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 8) {
+        VStack(alignment: .trailing, spacing: FeedMetrics.fileSpacing) {
             ForEach(files) { file in
                 if file.kind == .image, let session {
-                    AttachmentThumbnail(source: .stored(session, path: file.path), name: file.displayName)
+                    AttachmentThumbnail(source: .stored(session, path: file.path), name: file.displayName, picture: file.picture)
                 } else {
-                    AttachmentChip(name: file.displayName, symbolName: Self.symbol(file.kind))
+                    AttachmentChip(name: file.displayName, symbolName: file.kind.chipSymbol)
                 }
             }
-        }
-    }
-
-    private static func symbol(_ kind: AttachedFile.Kind) -> String {
-        switch kind {
-        case .image: "photo"
-        case .audio: "waveform"
-        case .file: "doc"
         }
     }
 }
@@ -37,8 +29,8 @@ struct AttachmentChip: View {
             .font(.subheadline)
             .lineLimit(1)
             .truncationMode(.middle)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.horizontal, FeedMetrics.chipPadding.leading)
+            .padding(.vertical, FeedMetrics.chipPadding.top)
             .background(.secondary.opacity(0.12), in: .capsule)
             .accessibilityIdentifier("attachment-chip")
     }
@@ -52,7 +44,8 @@ struct PendingAttachmentsView: View {
         VStack(alignment: .trailing, spacing: 8) {
             ForEach(Array(message.message.attachments.enumerated()), id: \.offset) { index, attachment in
                 if attachment.mediaType.hasPrefix("image/") {
-                    AttachmentThumbnail(source: .local(attachment, key: "\(message.id.uuidString)/\(index)"), name: attachment.filename)
+                    let key = SentPictureKey.key(for: attachment, messageID: message.id, index: index)
+                    AttachmentThumbnail(source: .local(attachment, key: key), name: attachment.filename)
                 } else {
                     AttachmentChip(name: attachment.filename, symbolName: attachment.mediaType.hasPrefix("audio/") ? "waveform" : "doc")
                 }

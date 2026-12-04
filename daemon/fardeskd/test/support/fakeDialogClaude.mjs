@@ -2,7 +2,8 @@
 // A stand-in claude executable that speaks the Agent SDK stream-json protocol just far enough to send dialogs.
 // FAKE_SESSION_ID: the session id it reports. FAKE_DIALOGS: JSON array of { id, kind, payload, cancelAfterMs? } sent as request_user_dialog control requests
 // after the first user message. Every line the SDK writes to stdin is appended to FAKE_DIALOG_LOG (one JSON per line).
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 if (process.argv.includes("--version")) {
@@ -10,7 +11,16 @@ if (process.argv.includes("--version")) {
   process.exit(0);
 }
 
-const SESSION_ID = process.env.FAKE_SESSION_ID;
+// Like Claude Code: `--session-id` wins, and the process registers in `<home>/sessions/<pid>.json` as soon as it runs.
+const idArg = process.argv.indexOf("--session-id");
+const SESSION_ID = idArg === -1 ? process.env.FAKE_SESSION_ID : process.argv[idArg + 1];
+const claudeHome = process.env.CLAUDE_CONFIG_DIR;
+if (claudeHome !== undefined && SESSION_ID !== undefined) {
+  mkdirSync(join(claudeHome, "sessions"), { recursive: true });
+  const now = Date.now();
+  const entry = { pid: process.pid, sessionId: SESSION_ID, cwd: process.cwd(), status: "idle", kind: "interactive", entrypoint: "sdk-ts", startedAt: now, updatedAt: now };
+  writeFileSync(join(claudeHome, "sessions", `${process.pid}.json`), JSON.stringify(entry));
+}
 const log = process.env.FAKE_DIALOG_LOG;
 const dialogs = JSON.parse(process.env.FAKE_DIALOGS ?? "[]");
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);

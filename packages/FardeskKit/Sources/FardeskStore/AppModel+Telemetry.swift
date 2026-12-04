@@ -11,6 +11,13 @@ extension Error {
     }
 }
 
+enum TelemetryVerdict {
+    case taken
+    /// The machine answered invalid_request: this batch can never be accepted.
+    case refused
+    case failed
+}
+
 extension AppModel {
     /// Queues one error for the machines. `area` is the action that failed ("load activity").
     func report(_ error: any Error, area: String, machineID: UUID? = nil) {
@@ -18,19 +25,8 @@ extension AppModel {
     }
 
     func enqueueReport(message: String, area: String, code: String?, machineID: UUID?) {
-        let identity = configuration.telemetryIdentity
-        configuration.telemetry.enqueue(
-            TelemetryReport(
-                at: Date(),
-                message: message,
-                area: area,
-                appVersion: identity.appVersion,
-                build: identity.build,
-                platform: identity.platform,
-                code: code,
-                machine: machineID.map(machineName)
-            )
-        )
+        let context = TelemetryContext(code: code, machine: machineID.map(machineName))
+        configuration.telemetry.enqueue(configuration.telemetryIdentity.report(message, area: area, context: context))
     }
 
     /// Reports an error that did not come from a call to a machine. One that belongs to a machine is a line at
@@ -55,19 +51,32 @@ extension AppModel {
         let apis = targets.compactMap { try? access.api(for: $0) }
         guard !apis.isEmpty else { return }
         flushingTelemetry = true
-        let delivered = await withTaskGroup(of: Bool.self) { group in
+        let verdicts = await withTaskGroup(of: TelemetryVerdict.self) { group in
             for api in apis {
-                group.addTask { (try? await api.reportTelemetry(batch)) != nil }
+                group.addTask { await Self.send(batch, with: api) }
             }
-            var any = false
-            for await taken in group where taken { any = true }
-            return any
+            var all: [TelemetryVerdict] = []
+            for await verdict in group { all.append(verdict) }
+            return all
         }
-        if delivered { configuration.telemetry.remove(ids: Set(batch.map(\.id))) }
+        // A machine took it, or every machine called the batch invalid: retrying the same batch would never end.
+        if verdicts.contains(.taken) || verdicts.allSatisfy({ $0 == .refused }) {
+            configuration.telemetry.remove(ids: Set(batch.map(\.id)))
+        }
         flushingTelemetry = false
         guard telemetryFlushQueued else { return }
         telemetryFlushQueued = false
         await flushTelemetry()
+    }
+
+    private static func send(_ batch: [TelemetryReport], with api: FardeskAPI) async -> TelemetryVerdict {
+        do {
+            _ = try await api.reportTelemetry(batch)
+            return .taken
+        } catch {
+            if case .server(_, let response)? = error as? FardeskAPIError, response.error.code == .invalidRequest { return .refused }
+            return .failed
+        }
     }
 
     /// Flushes now and then every `telemetryInterval` while reports are queued.

@@ -5,6 +5,8 @@ import { z } from "zod";
 import { DEFAULT_FOLDER_LIMIT, DEFAULT_SCAN_ROOTS, MAX_FOLDER_LIMIT, describeScanRoots } from "../folders/search.js";
 import { answer, machine, sessionId } from "./toolKit.js";
 import type { ToolFactory, ToolList } from "./toolKit.js";
+import { reportBug } from "./toolsBugReport.js";
+import { readFailure } from "./toolsFailure.js";
 import { manageTools } from "./toolsManage.js";
 import type { CoordinatorBackend } from "./types.js";
 
@@ -19,7 +21,7 @@ const MAX_BODY_CHARS = 300;
 const listSessions: ToolFactory = (backend) =>
   tool(
     "list_sessions",
-    "List Claude Code sessions of this machine and every linked machine as compact rows (machine, id, title, status, waitingFor, summary, updatedAt), waiting first, then working, idle, ended, newest first. The answer also gives each machine's total session count (count), whether it is linked or reachable, and how many rows matched (matching) when more than limit match.",
+    "List coding-agent sessions (Claude Code, Codex, ...) of this machine and every linked machine as compact rows (machine, id, title, agent, can, status, waitingFor, summary, updatedAt; and family, name and emoji when the chat has one: chats with the same family belong to one project; dismissed: true on a wait at the computer the owner dismissed from his phone: it still waits, but does not need him, do not count it among the chats that need him), waiting first, then working, idle, ended, newest first. can lists what a session allows now (message, interrupt, end, resume, clear, ...): check it before you act, an action a session lacks is refused. The answer also gives each machine's total session count (count), whether it is linked or reachable, the coding agents it has and what each can do (agents), and how many rows matched (matching) when more than limit match.",
     {
       machine: z.string().min(1).optional().describe("Only this machine"),
       status: z.enum(["working", "waiting", "idle", "ended"]).optional(),
@@ -39,7 +41,7 @@ const readActivity: ToolFactory = (backend) =>
 const sendMessage: ToolFactory = (backend) =>
   tool(
     "send_message",
-    "Send a prompt to a session as if the user typed it. Only sessions that take messages (owned by Fardesk or in a terminal that accepts them) can be reached.",
+    "Send a prompt to a session as if the user typed it. Only sessions whose can lists message (owned by Fardesk or in a terminal that accepts them) can be reached; a read only session answers unsupported.",
     { machine, sessionId, text: z.string().min(1) },
     async (args) =>
       answer(async () => {
@@ -51,11 +53,11 @@ const sendMessage: ToolFactory = (backend) =>
 const spawnSession: ToolFactory = (backend) =>
   tool(
     "spawn_session",
-    "Start a new Claude Code session in a folder on a machine. Returns the new session id.",
-    { machine, cwd: z.string().min(1), prompt: z.string().min(1), model: z.string().min(1).optional(), worktree: z.boolean().optional() },
+    "Start a new coding-agent session in a folder on a machine. agent names which one (an id from the machine's agents in list_sessions; it must be able to start); default: the machine's main agent. Returns the new session id.",
+    { machine, cwd: z.string().min(1), prompt: z.string().min(1), model: z.string().min(1).optional(), worktree: z.boolean().optional(), agent: z.string().min(1).optional() },
     async (args) =>
       answer(async () => {
-        const request = { cwd: args.cwd, prompt: args.prompt, model: args.model ?? null, worktree: args.worktree ?? false };
+        const request = { cwd: args.cwd, prompt: args.prompt, model: args.model ?? null, worktree: args.worktree ?? false, ...(args.agent === undefined ? {} : { agent: args.agent }) };
         return `started session ${await backend.spawnSession(args.machine, request)}`;
       }),
   );
@@ -98,7 +100,7 @@ const notifyPhone: ToolFactory = (backend) =>
   );
 
 export function coordinatorTools(backend: CoordinatorBackend): ToolList {
-  return [listSessions, readActivity, sendMessage, spawnSession, stopSession, findFolders, notifyPhone, ...manageTools].map((factory) => factory(backend));
+  return [listSessions, readActivity, sendMessage, spawnSession, stopSession, findFolders, notifyPhone, readFailure, reportBug, ...manageTools].map((factory) => factory(backend));
 }
 
 export function createCoordinatorServer(backend: CoordinatorBackend): McpSdkServerConfigWithInstance {

@@ -35,8 +35,9 @@ enum TextTable {
     }
 
     static func format(_ row: [String], widths: [Int]) -> String {
+        // Widths count Characters, so the padding does too (`padding(toLength:)` counts UTF-16 units and cut an emoji cell).
         let cells = row.enumerated().map { column, cell in
-            cell.padding(toLength: max(widths[column], cell.count), withPad: " ", startingAt: 0)
+            cell + String(repeating: " ", count: max(0, widths[column] - cell.count))
         }
         return rstrip(cells.joined(separator: columnGap))
     }

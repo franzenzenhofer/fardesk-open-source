@@ -101,6 +101,23 @@ struct ListIsolationTests {
         }
     }
 
+    @Test func twentyUpdatedAtOnlySessionEventsMutateNothingAndWakeNobody() async throws {
+        try await StoreSandbox.with { sandbox in
+            let (model, endpoint) = try await sandbox.startedModelWithSessions()
+            let known = try #require(model.state.machine(id: endpoint.id).sessions.first)
+            let fired = Fired()
+            withObservationTracking { _ = model.state } onChange: { fired.bump() }
+            let before = model.state
+            for second in 1...20 { model.apply(.session(try SessionTouch.later(known, by: Double(second))), from: endpoint.id) }
+            #expect(fired.value == 0, "a transcript poll that only moves updatedAt wakes no observer")
+            #expect(model.state == before)
+            let words = try SessionTouch.later(known, by: 21, overriding: ["summary": "Fresh words"])
+            model.apply(.session(words), from: endpoint.id)
+            #expect(fired.value == 1)
+            #expect(try model.state.machine(id: endpoint.id).sessions.first { $0.id == known.id }?.summary == "Fresh words")
+        }
+    }
+
     @Test func anUnchangedMachineGoingOfflineAgainDoesNotTouchTheState() async throws {
         try await StoreSandbox.with { sandbox in
             let (model, endpoint) = try await sandbox.startedModelWithSessions()

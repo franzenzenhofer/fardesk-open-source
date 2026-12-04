@@ -4,19 +4,25 @@ import SwiftUI
 /// Settings > Appearance.
 struct AppearanceSettings: View {
     @AppStorage(ColourCoding.key) private var automaticColours = ColourCoding.defaultValue
+    @AppStorage(DefaultPictureStyle.key) private var pictureStyle = DefaultPictureStyle.defaultValue
 
     var body: some View {
         List {
             Section {
+                Picker("Pictures", selection: $pictureStyle) {
+                    ForEach(DefaultPictureStyle.allCases) { Text($0.title).tag($0) }
+                }
+                .accessibilityIdentifier("settings-default-pictures")
+            } footer: {
+                SettingsFooter("Chats without a picture show an emoji on a colour, or an abstract pattern. Your own pictures always stay.")
+            }
+            Section {
                 Toggle("Automatic colours", isOn: $automaticColours).accessibilityIdentifier("settings-automatic-colours")
             } footer: {
-                SettingsFooter("Gives every chat its own colour. Colours you pick yourself always stay.")
+                SettingsFooter("Gives every chat a colour. Your own colours always stay.")
             }
         }
-        .navigationTitle("Appearance")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .settingsTitle("Appearance")
     }
 }
 
@@ -28,33 +34,21 @@ struct VoiceSettingsView: View {
                 ReadAloudRow()
                 VoiceAttachRow()
             } footer: {
-                SettingsFooter("Read replies aloud speaks new answers. Attaching the recording sends your voice message along with its text.")
+                SettingsFooter("Read replies aloud speaks new answers. Hands-free then listens for your answer. Attaching the recording sends your voice message with its text.")
             }
         }
-        .navigationTitle("Voice")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .settingsTitle("Voice")
     }
 }
 
-/// Settings > Security: Face ID, and the devices signed in on each machine.
+/// Settings > Security: the app lock, and the devices signed in on each machine.
 struct SecuritySettings: View {
-    @AppStorage(AppServices.requireFaceIDKey) private var requiresFaceID = false
-
     var body: some View {
         List {
-            Section {
-                Toggle("Require Face ID", isOn: $requiresFaceID)
-            } footer: {
-                SettingsFooter("Ask for Face ID every time Fardesk opens.")
-            }
+            AppLockSettingsSection(lock: AppServices.shared.lock)
             DevicesSection().disabledInDemo(.devices)
         }
-        .navigationTitle("Security")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .settingsTitle("Security")
     }
 }
 
@@ -77,7 +71,7 @@ struct AboutSettings: View {
                 LabeledContent("Fardesk", value: version)
                 ForEach(model.state.machines) { machine in
                     if let info = machine.machine {
-                        LabeledContent("Daemon on \(machine.endpoint.name)", value: info.version)
+                        LabeledContent("Daemon on \(machine.shownName)", value: info.version)
                     }
                 }
             }
@@ -88,12 +82,23 @@ struct AboutSettings: View {
                         .underline()
                 } header: {
                     Text("Open source")
+                } footer: {
+                    SettingsFooter("Licensed under Apache 2.0. Full text: file LICENSE in the repository.")
                 }
             }
+            Section {
+                NavigationLink(value: SettingsPage.licences) { Text("Licences") }
+                    .accessibilityIdentifier("settings-licences")
+            } footer: {
+                SettingsFooter("Code from others in this app, with its licence.")
+            }
+            Section {
+                Text("Fardesk talks only to your own machines, over Tailscale. Notifications pass through Apple's push service and carry nothing readable. Error reports and pairing problems stay on your machines. Nothing goes to anyone else.")
+                    .font(.body)
+            } header: {
+                Text("Privacy")
+            }
         }
-        .navigationTitle("About")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .settingsTitle("About")
     }
 }

@@ -7,22 +7,30 @@ struct ChatImageView<Placeholder: View>: View {
     @Environment(AppModel.self) private var model
     let key: ChatImageKey
     @ViewBuilder let placeholder: () -> Placeholder
-    @State private var loaded: CGImage?
+    /// The picture together with the key it was loaded for: a picture of an older key is never shown for a newer one.
+    @State private var loaded: (key: ChatImageKey, image: CGImage)?
 
     var body: some View {
-        if let image = loaded ?? ChatImageCache.shared.cached(key) {
+        picture
+            .task(id: key) { await load() }
+    }
+
+    @ViewBuilder
+    private var picture: some View {
+        if let image = ChatImageCache.shared.cached(key) ?? loaded.flatMap({ $0.key == key ? $0.image : nil }) {
             Image(decorative: image, scale: 1)
                 .resizable()
                 .scaledToFill()
         } else {
             placeholder()
-                .task(id: key) { await load() }
         }
     }
 
     private func load() async {
-        let ref = key.ref
+        let requested = key
         let model = model
-        loaded = await ChatImageCache.shared.image(for: key) { await model.imageData(ref) }
+        let image = await ChatImageCache.shared.image(for: requested) { await model.imageData(requested.ref) }
+        guard !Task.isCancelled, let image else { return }
+        loaded = (requested, image)
     }
 }

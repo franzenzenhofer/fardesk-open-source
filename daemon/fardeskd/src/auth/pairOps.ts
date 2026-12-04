@@ -4,39 +4,49 @@ import type { LoginResult, PairCodeResult, PairRequest } from "../contract/schem
 import { FardeskError } from "../core/errors.js";
 import { PAIR_PATH } from "../server/context.js";
 import { MASTER_DEVICE_ID } from "./deviceRegistry.js";
+import { MASTER_ROUTE, requireMasterCaller } from "./masterRoutes.js";
+import { buildPairingPayload, pairingLink } from "../pairing/index.js";
 import { newMasterToken } from "./masterToken.js";
 import type { MasterToken } from "./masterToken.js";
 import { PAIR_MAX_WRONG, createPairWindow } from "./pairCodes.js";
 import type { PairWindow, PairWindowStatus } from "./pairCodes.js";
 import { createAttemptLimiter } from "./rateLimit.js";
 import type { AuthDeps } from "./service.js";
-import { admitTailnetCaller } from "./tailnetCaller.js";
+import { PairingRefused, admitTailnetCaller } from "./tailnetCaller.js";
 import type { Admitted, TailnetGate } from "./tailnetCaller.js";
+import { LOOPBACK_NODE, sameNode } from "./nodeBinding.js";
 import type { NodeBinding } from "./nodeBinding.js";
+import { MS_PER_SECOND } from "../core/time.js";
 
-const MS_PER_SECOND = 1000;
 const LOCKED_STATUS = 429;
+const OK_STATUS = 200;
+const OPEN_ROUTE = "/v1/auth/pair-code";
+const MASTER_NAME = "master token";
+
+/** Where an open-window request came from: the caller's address (audit) and the local address it reached (what the link names). */
+export type PairOrigin = { ip: string; address: string };
 
 export type PairOps = {
-  /** Master token only. */
-  openPairWindow: (callerId: string) => PairCodeResult;
-  /** Master token only. Where the window of this code (its window id) stands; asking keeps an open window open. */
+  /** Master token or a paired device (feature "pair-other-device"). Writes a `pairing_opened` audit line naming the caller; `origin` is where the request came from and which local address it reached. */
+  openPairWindow: (callerId: string, origin: PairOrigin) => PairCodeResult;
+  /** Master token (any window) or the device that opened the window. Where the window of this code (its window id) stands; asking keeps an open window open. */
   pairWindowStatus: (callerId: string, windowId: string) => PairWindowStatus;
-  /** Master token only. Closes the window of this code at once (what `fardeskd pair` does when it ends). */
+  /** Master token (any window) or the device that opened the window. Closes the window of this code at once (what `fardeskd pair` does when it ends). */
   closePairWindow: (callerId: string, windowId: string) => void;
-  /** Refuses (403, audited) a caller that Tailscale does not show as the same tailnet user as this computer, then redeems the code. */
+  /**
+   * Refuses (403, audited) a caller that Tailscale does not show as the same tailnet user as this computer, and a
+   * caller on the Tailscale node of the device that opened the window; refuses (401) a window whose opening device is
+   * no longer active; then redeems the code. The new device records who opened the window.
+   */
   pair: (request: PairRequest, ip: string) => Promise<LoginResult>;
-  /** Only the who-is-calling check of `pair` (rate limit + tailnet gate), for a hub that forwards a pairing request to a peer. */
-  verifyPairingCaller: (ip: string) => Promise<void>;
   /** Master token only. Writes a new master token to the config file and starts using it; device tokens stay valid. */
   rotateToken: (callerId: string) => void;
 };
 
-type PairParts = { deps: AuthDeps; tailnet: TailnetGate; master: MasterToken; issueLogin: (deviceName: string, ip: string, node: NodeBinding) => LoginResult };
+/** Issues the device token; `pairedBy` is who opened the window (`master` or a device id). */
+export type IssueLogin = (deviceName: string, ip: string, node: NodeBinding, pairedBy: string) => LoginResult;
 
-function requireMaster(callerId: string, what: string): void {
-  if (callerId !== MASTER_DEVICE_ID) throw new FardeskError("unauthorized", `only the master token can ${what}`);
-}
+type PairParts = { deps: AuthDeps; tailnet: TailnetGate; master: MasterToken; issueLogin: IssueLogin };
 
 type PairGuards = { window: PairWindow; gate: TailnetGate; limiter: ReturnType<typeof createAttemptLimiter> };
 
@@ -51,36 +61,83 @@ function createGuards({ config, now }: AuthDeps, gate: TailnetGate): PairGuards 
 const WRONG_MESSAGE = "pairing code is wrong, already used or expired";
 const CLOSED_MESSAGE = "no pairing window is open: run fardeskd pair on this computer and keep it running";
 const LOCKED_MESSAGE = `pairing window closed after ${PAIR_MAX_WRONG} wrong codes`;
+export const OPENER_GONE_MESSAGE = "the device that opened this pairing window was signed out or revoked: open a new window";
+export const OWN_NODE_MESSAGE = "A device cannot pair its own Tailscale device again: pair from another device or at the computer";
 
-/** Rate limit, then who is calling (before the code is touched, so a refused device cannot burn it), then the code. Returns the admitted caller (tailnet device and node). */
-async function admitPairing({ window, gate, limiter }: PairGuards, { audit }: AuthDeps, request: PairRequest, ip: string): Promise<Admitted> {
+/**
+ * SEC-04: a window a paired device opened pairs only while that device is still active, and never a second token for
+ * the opener's own Tailscale node. The loopback pseudo node of a test daemon is not a Tailscale node (a real daemon
+ * never listens on loopback), so it is not judged by the second rule. A window of the master token passes.
+ */
+function judgeOpener({ registry, log }: AuthDeps, opener: string, admitted: Admitted): void {
+  if (opener === MASTER_DEVICE_ID) return;
+  const entry = registry.entries().find((candidate) => candidate.id === opener && candidate.revokedAt === null);
+  if (entry === undefined) throw new FardeskError("unauthorized", OPENER_GONE_MESSAGE);
+  if (entry.stableId === LOOPBACK_NODE.stableId || !sameNode(admitted.node, entry)) return;
+  log.warn("pairing_refused_own_node", { openerId: opener });
+  throw new PairingRefused(OWN_NODE_MESSAGE, admitted.device);
+}
+
+/** The opener of the open window, checked; a refusal counts as a failed attempt of the address. */
+function admitOpener({ window, limiter }: PairGuards, deps: AuthDeps, admitted: Admitted, ip: string): string {
+  try {
+    const opener = window.openedBy();
+    if (opener === null) throw new FardeskError("unauthorized", CLOSED_MESSAGE);
+    judgeOpener(deps, opener, admitted);
+    return opener;
+  } catch (error) {
+    limiter.recordFailure(ip);
+    throw error;
+  }
+}
+
+/**
+ * Rate limit, then who is calling and who opened the window (before the code is touched, so a refused device cannot
+ * burn it), then the code. Everything after the Tailscale answer runs in one turn, so the window judged is the window
+ * redeemed. Returns the admitted caller (tailnet device and node) and the opener of the window it paired through.
+ */
+async function admitPairing(guards: PairGuards, deps: AuthDeps, request: PairRequest, ip: string): Promise<{ admitted: Admitted; opener: string }> {
+  const { window, gate, limiter } = guards;
   const admitted = await admitTailnetCaller(limiter, gate, ip);
   const { device } = admitted;
+  const opener = admitOpener(guards, deps, admitted, ip);
   const result = window.redeem(request.code);
   if (result === "ok") {
     limiter.recordSuccess(ip);
-    return admitted;
+    return { admitted, opener };
   }
   limiter.recordFailure(ip);
   if (result === "locked") {
-    audit.record({ event: "pairing_locked", deviceId: null, method: "POST", route: PAIR_PATH, sessionId: null, result: LOCKED_STATUS, ip, ...(device === null ? {} : { peer: device }) });
+    deps.audit.record({ event: "pairing_locked", deviceId: null, method: "POST", route: PAIR_PATH, sessionId: null, result: LOCKED_STATUS, ip, ...(device === null ? {} : { peer: device }) });
     throw new FardeskError("rate_limited", LOCKED_MESSAGE);
   }
   throw new FardeskError("unauthorized", result === "no_window" ? CLOSED_MESSAGE : WRONG_MESSAGE);
 }
 
-function windowOps(window: PairWindow): Pick<PairOps, "openPairWindow" | "pairWindowStatus" | "closePairWindow"> {
+/** The master token reaches every window; a device only the window it opened itself. */
+function requireWindowAccess(window: PairWindow, callerId: string, windowId: string, what: string): void {
+  if (callerId === MASTER_DEVICE_ID || window.ownerOf(windowId) === callerId) return;
+  throw new FardeskError("unauthorized", `only the master token or the device that opened the pairing window can ${what}`);
+}
+
+function openerName({ registry }: AuthDeps, callerId: string): string {
+  if (callerId === MASTER_DEVICE_ID) return MASTER_NAME;
+  return registry.list(null).find((device) => device.id === callerId)?.name ?? callerId;
+}
+
+function windowOps(window: PairWindow, deps: AuthDeps): Pick<PairOps, "openPairWindow" | "pairWindowStatus" | "closePairWindow"> {
   return {
-    openPairWindow(callerId): PairCodeResult {
-      requireMaster(callerId, "open the pairing window");
-      return window.open();
+    openPairWindow(callerId, { ip, address }): PairCodeResult {
+      const opened = window.open(callerId);
+      deps.audit.record({ event: "pairing_opened", deviceId: callerId, deviceName: openerName(deps, callerId), method: "POST", route: OPEN_ROUTE, sessionId: null, result: OK_STATUS, ip });
+      return { ...opened, link: pairingLink(buildPairingPayload(deps.config, address, opened.code)) };
     },
     pairWindowStatus(callerId, windowId): PairWindowStatus {
-      requireMaster(callerId, "read the pairing window");
+      requireWindowAccess(window, callerId, windowId, "read the pairing window");
       return window.status(windowId);
     },
     closePairWindow(callerId, windowId): void {
-      requireMaster(callerId, "close the pairing window");
+      requireWindowAccess(window, callerId, windowId, "close the pairing window");
       window.close(windowId);
     },
   };
@@ -89,18 +146,15 @@ function windowOps(window: PairWindow): Pick<PairOps, "openPairWindow" | "pairWi
 export function createPairOps({ deps, tailnet, master, issueLogin }: PairParts): PairOps {
   const guards = createGuards(deps, tailnet);
   return {
-    ...windowOps(guards.window),
-    async verifyPairingCaller(ip): Promise<void> {
-      await admitTailnetCaller(guards.limiter, guards.gate, ip);
-    },
+    ...windowOps(guards.window, deps),
     async pair(request, ip): Promise<LoginResult> {
-      const admitted = await admitPairing(guards, deps, request, ip);
-      const login = issueLogin(request.deviceName, ip, admitted.node);
+      const { admitted, opener } = await admitPairing(guards, deps, request, ip);
+      const login = issueLogin(request.deviceName, ip, admitted.node, opener);
       guards.window.paired({ deviceName: request.deviceName, deviceId: login.deviceId, tailnetDevice: admitted.device });
       return login;
     },
     rotateToken(callerId): void {
-      requireMaster(callerId, "rotate the master token");
+      requireMasterCaller(MASTER_ROUTE.rotateToken, callerId, "rotate the master token");
       const token = newMasterToken();
       updateConfigFile(deps.configPath, { token });
       master.replace(token);

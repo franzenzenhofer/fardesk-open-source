@@ -1,0 +1,18 @@
+{
+  "type": "activity",
+  "sessionId": "sess_7f3a91",
+  "activity": {
+    "id": "act_0031",
+    "ts": "2026-11-14T09:00:06.000Z",
+    "kind": "user",
+    "text": "Like this one?\nAttached image: /Users/dev/smear-studio/.fardesk/attachments/20261114T090006000Z-picture-1.png",
+    "pictures": [
+      {
+        "path": "/Users/dev/smear-studio/.fardesk/attachments/20261114T090006000Z-picture-1.png",
+        "width": 1200,
+        "height": 900,
+        "blur": "HFgGzZiPhYmIiHh4iIiIeH+I93iI"
+      }
+    ]
+  }
+}

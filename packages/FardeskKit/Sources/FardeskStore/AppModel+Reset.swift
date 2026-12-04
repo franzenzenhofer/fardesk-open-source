@@ -52,7 +52,7 @@ extension AppModel {
         configuration.telemetry.remove(ids: queued)
         settings.removeAll()
         state = AppState()
-        coordinatorSessionID = nil
+        forgetThisLogin()
     }
 
     /// Deletes the chats this device keeps for offline use. They are loaded again from the machines when opened.

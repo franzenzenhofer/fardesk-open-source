@@ -29,7 +29,7 @@ extension RelativeTimeFormat {
     /// "just now", "12s ago", "2m ago": the short form made readable inside a sentence.
     public static func sentence(from start: Date, to end: Date) -> String {
         let short = Self.short(from: start, to: end)
-        return short == "Now" ? "just now" : "\(short) ago"
+        return short == nowWord ? "just now" : "\(short) ago"
     }
 }
 
@@ -83,9 +83,9 @@ public enum PushPresentation {
 }
 
 extension SessionPresentation {
-    /// "machine", "folder": the grey part of the header line, before the status.
+    /// "machine", "folder" (and the agent when it is not Claude): the grey part of the header line, before the status.
     /// `homeTag`: the Claude home name, only given for a machine with more than one home (see HomeTag).
     public func headerLeadParts(machineName: String, homeTag: String? = nil) -> [String] {
-        [machineName] + (homeTag.map { [$0] } ?? []) + [folderLabel]
+        [machineName] + (homeTag.map { [$0] } ?? []) + (agentTag.map { [$0] } ?? []) + [folderLabel]
     }
 }

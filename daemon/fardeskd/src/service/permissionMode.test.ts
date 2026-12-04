@@ -5,8 +5,8 @@ import { waitUntil } from "../../test/support/env.js";
 import { configSchema } from "../config/config.js";
 import { sessionSummarySchema } from "../contract/schema.js";
 import type { PermissionMode } from "../contract/schema.js";
-import { knownPermissionMode } from "../sessions/permissionMode.js";
-import { createRealOwned } from "./ownedFactory.js";
+import { knownPermissionMode } from "../agents/claude/sessions/permissionMode.js";
+import { createRealOwned } from "../agents/claude/service/ownedFactory.js";
 import type { OwnedContext } from "./types.js";
 
 const BYPASS_FIXTURE = "01-simple-session";

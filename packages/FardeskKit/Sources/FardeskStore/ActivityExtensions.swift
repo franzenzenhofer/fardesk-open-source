@@ -15,6 +15,16 @@ extension Activity {
         }
     }
 
+    /// The id of the request this row asks (a permission, a question or a dialog); nil for every other row.
+    public var requestID: String? {
+        switch self {
+        case .permission(let a): a.requestId
+        case .question(let a): a.requestId
+        case .dialog(let a): a.requestId
+        default: nil
+        }
+    }
+
     /// A permission or question still waiting for the human. These render as the sticky card.
     public var isPendingRequest: Bool {
         switch self {

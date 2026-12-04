@@ -1,3 +1,4 @@
+import FardeskSearch
 import FardeskStore
 import SwiftUI
 
@@ -37,13 +38,17 @@ private struct AppContent: View {
                 RootView()
                     .environment(running.model)
                     .environment(running.coordinator)
+                    .environment(\.searchFeed, running.searchFeed)
                     .id(running.id)
             } else {
                 RootView()
                     .environment(AppServices.shared.model)
                     .environment(AppServices.shared.coordinator)
+                    .environment(\.searchFeed, AppServices.shared.searchFeed)
             }
         }
         .environment(demo)
+        .offersAppLock(AppServices.shared.lock)
+        .appLocked(AppServices.shared.lock, demoRunning: demo.running != nil)
     }
 }

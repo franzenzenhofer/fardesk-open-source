@@ -26,6 +26,14 @@ public struct PairRequest: Codable, Sendable, Hashable {
 public struct PairCodeResult: Codable, Sendable, Hashable {
     public let code: String
     public let expiresAt: Date
+    /// The `fardesk://pair` link for this code, built by the daemon for the address it was reached on (feature `pairOtherDevice`); nil from an older daemon.
+    public let link: String?
+
+    public init(code: String, expiresAt: Date, link: String? = nil) {
+        self.code = code
+        self.expiresAt = expiresAt
+        self.link = link
+    }
 }
 
 public struct LoginResult: Codable, Sendable, Hashable {
@@ -72,9 +80,12 @@ public struct AuthDevice: Codable, Sendable, Hashable, Identifiable {
     public let lastIp: String?
     public let revoked: Bool
     public let current: Bool
+    /// Who opened the pairing window this device paired through: `master` (the computer itself) or a device id.
+    /// nil from an older daemon and for a device paired before the daemon recorded it; a value this build cannot read is nil too.
+    public let pairedBy: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, createdAt, lastSeenAt, lastIp, revoked, current
+        case id, name, createdAt, lastSeenAt, lastIp, revoked, current, pairedBy
     }
 
     public init(from decoder: any Decoder) throws {
@@ -86,6 +97,8 @@ public struct AuthDevice: Codable, Sendable, Hashable, Identifiable {
         lastIp = try c.decode(String?.self, forKey: .lastIp)
         revoked = try c.decode(Bool.self, forKey: .revoked)
         current = try c.decode(Bool.self, forKey: .current)
+        let opener = c.tolerant(String.self, forKey: .pairedBy)
+        pairedBy = opener?.isEmpty == false ? opener : nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -97,6 +110,7 @@ public struct AuthDevice: Codable, Sendable, Hashable, Identifiable {
         try c.encode(lastIp, forKey: .lastIp)
         try c.encode(revoked, forKey: .revoked)
         try c.encode(current, forKey: .current)
+        try c.encodeIfPresent(pairedBy, forKey: .pairedBy)
     }
 }
 
@@ -127,5 +141,25 @@ public struct RevokeRequest: Codable, Sendable, Hashable {
 }
 
 public struct RevokeResult: Codable, Sendable, Hashable {
+    /// Every device that went.
     public let revoked: Int
+    /// How many of `revoked` went only because a revoked device had opened their pairing window. nil from an older
+    /// daemon (it revokes no chain); a value this build cannot read is nil too.
+    public let chained: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case revoked, chained
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        revoked = try c.decode(Int.self, forKey: .revoked)
+        chained = c.tolerant(Int.self, forKey: .chained)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(revoked, forKey: .revoked)
+        try c.encodeIfPresent(chained, forKey: .chained)
+    }
 }

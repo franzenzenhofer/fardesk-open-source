@@ -1,0 +1,11 @@
+{
+  "option": "PNG",
+  "answers": [
+    "PNG",
+    "Layers, Only the visible ones"
+  ],
+  "notes": [
+    null,
+    "Hidden layers stay out"
+  ]
+}

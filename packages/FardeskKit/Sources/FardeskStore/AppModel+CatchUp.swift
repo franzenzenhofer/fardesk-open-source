@@ -1,0 +1,33 @@
+import FardeskModels
+import Foundation
+
+/// Rows written while the phone was away (in the background, or while a stream was down) never come through the
+/// stream: the hello carries sessions only. So a chat that is open reads its newest page again, quietly.
+extension AppModel {
+    /// Back in the foreground: opens the connections again and catches up every open chat.
+    func reopenAfterBackground() {
+        recordEvent("app", "resume (foreground)")
+        connectAll()
+        startTelemetryLoop()
+        catchUpOpenChats()
+    }
+
+    /// Each open chat (of one machine, or of every machine when `machineID` is nil) fetches its newest page without
+    /// a spinner and without a notice when that fails: it is a background read.
+    func catchUpOpenChats(on machineID: UUID? = nil) {
+        for ref in feeds.openedChats where machineID == nil || ref.machineID == machineID {
+            Task { await catchUp(ref) }
+        }
+    }
+
+    private func catchUp(_ ref: SessionRef) async {
+        let id = ref.sessionID
+        let readAt = feedGeneration(ref)
+        let limit = firstPageRows
+        guard let page = await perform(
+            on: ref.machineID, action: "catch up the chat", origin: .background,
+            { try await $0.activity(sessionID: id, before: nil, limit: limit) }
+        ) else { return }
+        refreshFeed(with: page, of: ref, readAt: readAt)
+    }
+}

@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { hookSocket, startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
-import { waitUntil } from "../../test/support/env.js";
+import { sleep, waitUntil } from "../../test/support/env.js";
 import { HOOK_SESSION_ID, hookFixtureText, pendingRequestId, seedHookSession } from "../../test/support/hookSession.js";
 import { runHook } from "../../test/support/hookRun.js";
 import type { HookRun } from "../../test/support/hookRun.js";
-import { buildHookCommand } from "../hooks/command.js";
+import { buildHookCommand } from "../agents/claude/hooks/command.js";
 import { activityPageSchema } from "../contract/schema.js";
-import { REVISE_PREFIX } from "../permissions/hookReply.js";
+import { REVISE_PREFIX } from "../agents/claude/hooks/hookReply.js";
 
 const PLAN = `# Create notes\n\n1. Write notes.txt containing hi.\n2. Check it.\n${"Detail line that must arrive whole.\n".repeat(150)}`;
 const permissionPath = (requestId: string): string => `/v1/sessions/${HOOK_SESSION_ID}/permission/${requestId}`;
@@ -60,13 +60,13 @@ describe("plan approval through the real hook command", () => {
   it("approve_bypass: allow and switch the session to bypassPermissions", async () => {
     const answered = await answerPlan(await boot(BYPASS_ON), { decision: "approve_bypass" });
     expect(answered.status).toBe(200);
-    expect(verdict(await answered.run)).toEqual({ behavior: "allow", updatedPermissions: [{ type: "setMode", mode: "bypassPermissions", destination: "session" }] });
+    expect(verdict(await answered.run)).toEqual({ behavior: "allow", updatedInput: { plan: PLAN }, updatedPermissions: [{ type: "setMode", mode: "bypassPermissions", destination: "session" }] });
   });
 
   it("approve_manual: allow and switch the session to default mode", async () => {
     const answered = await answerPlan(await boot({}), { decision: "approve_manual" });
     expect(answered.status).toBe(200);
-    expect(verdict(await answered.run)).toEqual({ behavior: "allow", updatedPermissions: [{ type: "setMode", mode: "default", destination: "session" }] });
+    expect(verdict(await answered.run)).toEqual({ behavior: "allow", updatedInput: { plan: PLAN }, updatedPermissions: [{ type: "setMode", mode: "default", destination: "session" }] });
   });
 
   it("revise: deny with the user's words", async () => {
@@ -102,5 +102,41 @@ describe("plan approval through the real hook command", () => {
     const answered = await answerPlan(await boot({}), { decision: "approve_manual", futureField: 1 });
     expect(answered.status).toBe(200);
     await answered.run;
+  });
+});
+
+// #204: Claude Code 2.1 showed its plan dialog at the computer while the phone was asked, and an allow it did not take
+// left the dialog open. The answer is now confirmed: the registry leaving its wait or the tool result in the transcript.
+describe("a plan answer the dialog at the computer does not take", () => {
+  const atComputer = (running: TestDaemon): unknown =>
+    running.services.activity(HOOK_SESSION_ID, {}).items.find((item) => item.kind === "permission" && item.state === "terminal");
+  const waitingFor = (running: TestDaemon): string | null | undefined => running.services.sessions().find((session) => session.id === HOOK_SESSION_ID)?.waitingFor;
+
+  /** A session whose registry says it waits, and its plan answered approve_manual from the phone. */
+  async function answeredWhileWaiting(): Promise<{ running: TestDaemon; pid: number; answered: Awaited<ReturnType<typeof answerPlan>> }> {
+    const running = await startTestDaemon({});
+    daemon = running;
+    const { pid } = await seedHookSession(running, { status: "waiting" });
+    return { running, pid, answered: await answerPlan(running, { decision: "approve_manual" }) };
+  }
+
+  it("comes back after the grace as a plan that waits at the computer, with its text and choices", async () => {
+    const { running, pid, answered } = await answeredWhileWaiting();
+    expect(answered.status).toBe(200);
+    expect(verdict(await answered.run)).toMatchObject({ behavior: "allow" });
+    running.home.addRegistry({ fixture: "busy", sessionId: HOOK_SESSION_ID, pid, overrides: { status: "waiting" } });
+    await waitUntil(() => atComputer(running) !== undefined);
+    expect(atComputer(running)).toMatchObject({ requestId: answered.requestId, title: "Ready to code?", plan: PLAN, planChoices: ["approve_manual", "revise"] });
+    expect(waitingFor(running)).toBe("terminal");
+  });
+
+  it("stays answered when the registry leaves its wait within the grace", async () => {
+    const { running, pid, answered } = await answeredWhileWaiting();
+    await answered.run;
+    running.home.addRegistry({ fixture: "busy", sessionId: HOOK_SESSION_ID, pid, overrides: { status: "busy" } });
+    await waitUntil(() => waitingFor(running) === null);
+    await sleep(800);
+    expect(atComputer(running)).toBeUndefined();
+    expect(waitingFor(running)).toBeNull();
   });
 });

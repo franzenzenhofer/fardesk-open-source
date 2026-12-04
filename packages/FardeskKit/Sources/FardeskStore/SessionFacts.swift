@@ -10,11 +10,11 @@ public struct SessionFacts: Equatable, Sendable {
 
     public let rows: [Row]
 
-    public init(session: SessionSummary, machineName: String, now: Date = .now) {
-        let presentation = SessionPresentation(session: session, now: now)
+    public init(session: SessionSummary, machineName: String, agents: [AgentInfo]? = nil, now: Date = .now) {
+        let presentation = SessionPresentation(session: session, now: now, agents: agents)
         var rows = [
             Row(label: "Status", value: presentation.subtitleParts.joined(separator: ": ")),
-            Row(label: "Agent", value: session.agent.displayName),
+            Row(label: "Agent", value: AgentPresentation(session: session, agents: agents).displayName),
             Row(label: "Machine", value: machineName),
             Row(label: "Started in", value: session.cwd),
         ]

@@ -1,9 +1,10 @@
 // /v1/auth/*: pair (the only route without a bearer), pair-code, pair-window, rotate-token, logout, devices, revoke.
 import { logoutRequestSchema, pairRequestSchema, revokeRequestSchema } from "../contract/schema.js";
 import { PairingRefused } from "../auth/tailnetCaller.js";
+import { SHA256_HEX_PATTERN } from "../contract/hash.js";
 import { FardeskError } from "../core/errors.js";
 import type { Services } from "../service/types.js";
-import { PAIR_PATH, clientIp } from "./context.js";
+import { PAIR_PATH, clientIp, localAddress } from "./context.js";
 import type { Context } from "hono";
 import type { App, AppEnv } from "./context.js";
 import { parseBody } from "./validate.js";
@@ -16,19 +17,30 @@ export const rememberPeer = (c: Context<AppEnv>) => (error: unknown): never => {
   throw error;
 };
 
-const WINDOW_ID = /^[0-9a-f]{64}$/;
-
 /** The `window` query parameter: the id of a pairing window (hex SHA-256 of its code). */
 function windowParam(c: Context<AppEnv>): string {
   const id = c.req.query("window") ?? "";
-  if (!WINDOW_ID.test(id)) throw new FardeskError("invalid_request", "window must be the 64 hex characters of the pairing window id");
+  if (!SHA256_HEX_PATTERN.test(id)) throw new FardeskError("invalid_request", "window must be the 64 hex characters of the pairing window id");
   return id;
+}
+
+/**
+ * The pairing redeem is the one route without a bearer, so it is the one a web page on the owner's computer could post
+ * to: a page may send a plain-text or form body without asking first, never one marked as JSON. Every released app and
+ * CLI sends `application/json`; anything else is refused before the code is looked at, so a page cannot spend a code.
+ */
+function requireJsonBody(c: Context<AppEnv>): void {
+  const mediaType = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+  if (mediaType !== "application/json") throw new FardeskError("invalid_request", "a pairing request must be sent as application/json");
 }
 
 export function registerAuthRoutes(app: App, services: Services): void {
   const { auth } = services;
-  app.post(PAIR_PATH, async (c) => c.json(await auth.pair(await parseBody(c, pairRequestSchema), clientIp(c)).catch(rememberPeer(c))));
-  app.post("/v1/auth/pair-code", (c) => c.json(auth.openPairWindow(c.get("deviceId"))));
+  app.post(PAIR_PATH, async (c) => {
+    requireJsonBody(c);
+    return c.json(await auth.pair(await parseBody(c, pairRequestSchema), clientIp(c)).catch(rememberPeer(c)));
+  });
+  app.post("/v1/auth/pair-code", (c) => c.json(auth.openPairWindow(c.get("deviceId"), { ip: clientIp(c), address: localAddress(c) })));
   app.get("/v1/auth/pair-window", (c) => c.json(auth.pairWindowStatus(c.get("deviceId"), windowParam(c))));
   app.post("/v1/auth/pair-window/close", (c) => {
     auth.closePairWindow(c.get("deviceId"), windowParam(c));
@@ -43,5 +55,5 @@ export function registerAuthRoutes(app: App, services: Services): void {
     return c.json(OK);
   });
   app.get("/v1/auth/devices", (c) => c.json(auth.devices(c.get("deviceId"))));
-  app.post("/v1/auth/revoke", async (c) => c.json(await auth.revoke(await parseBody(c, revokeRequestSchema))));
+  app.post("/v1/auth/revoke", async (c) => c.json(await auth.revoke(await parseBody(c, revokeRequestSchema), { deviceId: c.get("deviceId"), ip: clientIp(c) })));
 }

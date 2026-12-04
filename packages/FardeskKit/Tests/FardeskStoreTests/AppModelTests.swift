@@ -1,4 +1,5 @@
 import FardeskClient
+import FardeskDemo
 import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
@@ -15,6 +16,28 @@ func readyModel(_ daemon: TestDaemon, _ sandbox: StoreSandbox) async throws -> (
     let online = try await waitUntil { await MainActor.run { (try? model.state.machine(id: endpoint.id))?.isOnline == true } }
     #expect(online, "machine never came online")
     return (model, endpoint)
+}
+
+/// A paired model on a real daemon with one of its seed chats: where most action tests start.
+@MainActor
+func withReadyChat(_ sessionID: String, _ body: @MainActor (AppModel, SessionRef, TestDaemon) async throws -> Void) async throws {
+    try await TestDaemon.with { daemon in
+        try await StoreSandbox.with { sandbox in
+            let (model, endpoint) = try await readyModel(daemon, sandbox)
+            try await body(model, SessionRef(machineID: endpoint.id, sessionID: sessionID), daemon)
+        }
+    }
+}
+
+/// The started demo with the first chat of the first machine that has one; the demo ends with the body.
+@MainActor
+func withDemoChat(_ body: @MainActor (AppModel, SessionRef) async throws -> Void) async throws {
+    let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+    defer { model.endDemo() }
+    await model.start()
+    let machine = try #require(model.state.machines.first { !$0.sessions.isEmpty })
+    let session = try #require(machine.sessions.first)
+    try await body(model, SessionRef(machineID: machine.id, sessionID: session.id))
 }
 
 @MainActor
@@ -49,6 +72,9 @@ struct AppModelLifecycleTests {
             try await StoreSandbox.with { sandbox in
                 let (first, endpoint) = try await readyModel(daemon, sandbox)
                 first.stop()
+                // `stop` writes the snapshot in the background: the next launch reads the disk only after it wrote
+                // (under load the read came first and found no cache, gate run of 2026-12-01).
+                first.cacheWriter.flush()
                 let second = AppModel(configuration: sandbox.configuration())
                 await second.start()
                 let cached = try second.state.machine(id: endpoint.id)
@@ -208,7 +234,7 @@ struct AppModelFeedAndActionTests {
                 let (model, endpoint) = try await readyModel(daemon, sandbox)
                 let unknown = ref(endpoint, "does-not-exist")
                 #expect(await !model.send("hi", to: unknown))
-                #expect(model.notices[.session(unknown)]?.state == .failed, "the failure is in the session")
+                #expect(model.notices[.session(unknown)]?.state == .failed, "the failure is in the chat")
                 #expect(await !model.decide(.allow, requestID: "r", in: unknown))
                 #expect(await !model.answer("a", requestID: "q", in: unknown))
                 #expect(await !model.stop(unknown))

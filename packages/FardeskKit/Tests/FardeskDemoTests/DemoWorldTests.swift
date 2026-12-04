@@ -46,12 +46,17 @@ struct DemoWorldTests {
         #expect(userColoured >= 2, "a reviewer sees both a user colour and automatic colours")
     }
 
-    @Test func threeMachinesWithFakeNamesAndAddressesOnly() throws {
+    @Test func threeOnlineMachinesAndOneForEveryReasonAMachineCanBeNotFullyOnlineWithFakeNamesAndAddressesOnly() throws {
         let world = try world()
-        #expect(world.machines.map(\.name) == ["Studio", "Laptop", "Build server"])
+        #expect(world.machines.map(\.name) == [
+            "Studio", "Laptop", "Build server", "Busy Mini", "Sleepy iMac", "Travel Laptop", "Home server", "Old Laptop", "New Studio",
+        ])
         for machine in world.machines {
             #expect(machine.url.host()?.hasSuffix(".invalid") == true, "an address that cannot exist: \(machine.url)")
         }
+        let reasons = world.machines.map { world.hubInfo(for: $0.id)?.reason }
+        #expect(reasons == [nil, nil, nil, .slow, .notOnTailscale, .notReachable, .daemonNotRunning, .refused, .unknown], "M1 for the first three, M2, M4, M4 direct, M5, M6, M7 for the rest")
+        #expect(world.machines.prefix(3).allSatisfy { world.hubInfo(for: $0.id) == nil })
     }
 
     @Test func everyFixtureValueIsInventedAndTheRowsAreFresh() async throws {
@@ -70,7 +75,7 @@ struct DemoWorldTests {
             guard case .hello(let info, let sessions) = hello else { Issue.record("not a hello"); continue }
             #expect(info.hostname.hasSuffix(".invalid") && info.sessionsCount == sessions.count)
         }
-        #expect(total == 9)
+        #expect(total == 14)
     }
 
     @Test func oneQuestionAndOnePermissionAreWaiting() async throws {
@@ -112,7 +117,7 @@ struct DemoWorldTests {
         let studio = try service(world, "Studio")
         let id = try #require(try await studio.sessions().first { $0.status == .idle }).id
         let before = try await studio.activity(sessionID: id, before: nil, limit: 200).items.count
-        let result = try await studio.message(sessionID: id, text: "Hello demo", attachments: nil)
+        let result = try await studio.message(sessionID: id, text: "Hello demo", attachments: nil, clientMessageId: nil)
         #expect(!result.isQueued)
         _ = await nextEvent(world) { if case .session(let s) = $0 { s.id == id && s.status == .idle } else { false } }
         let rows = try await studio.activity(sessionID: id, before: nil, limit: 200).items
@@ -168,7 +173,7 @@ struct DemoWorldTests {
         _ = try await studio.kill(sessionID: id, closeTab: false)
         session = try #require(try await studio.sessions().first { $0.id == id })
         #expect(session.status == .ended && session.replyMode == .resume)
-        await #expect(throws: FardeskAPIError.self) { _ = try await studio.message(sessionID: id, text: "x", attachments: nil) }
+        await #expect(throws: FardeskAPIError.self) { _ = try await studio.message(sessionID: id, text: "x", attachments: nil, clientMessageId: nil) }
     }
 
     @Test func thePictureOfTheMarketingSessionIsServedAndOtherPathsAreNot() async throws {
@@ -178,6 +183,39 @@ struct DemoWorldTests {
         let bytes = try await laptop.attachment(sessionID: id, path: "/tmp/fardesk-demo/laptop/code/marketing-site/.fardesk/attachments/hero.png")
         #expect(bytes.prefix(8) == Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), "a PNG")
         await #expect(throws: FardeskAPIError.self) { _ = try await laptop.attachment(sessionID: id, path: "/etc/passwd") }
+        let row = try await laptop.activity(sessionID: id, before: nil, limit: 200).items.lazy.compactMap { row -> UserActivity? in
+            if case .user(let user) = row, user.pictures != nil { user } else { nil }
+        }.first
+        #expect(row?.pictures?.first.map { [$0.width, $0.height] } == [1200, 800], "the demo picture carries its size and blur")
+    }
+
+    @Test func theFlowTourCanRefuseOrHoldBackTheDemoPicture() async throws {
+        let path = "/tmp/fardesk-demo/laptop/code/marketing-site/.fardesk/attachments/hero.png"
+        let failing = try DemoWorld(replyDelay: fast, trouble: DemoTrouble(failPictures: true))
+        let laptop = try service(failing, "Laptop")
+        let id = try #require(try await laptop.sessions().first { $0.cwd.hasSuffix("marketing-site") }).id
+        await #expect(throws: FardeskAPIError.self) { _ = try await laptop.attachment(sessionID: id, path: path) }
+        let slow = try service(try DemoWorld(replyDelay: fast, trouble: DemoTrouble(slowPictures: true)), "Laptop")
+        let fetch = Task { try await slow.attachment(sessionID: id, path: path) }
+        try await Task.sleep(for: .milliseconds(100))
+        fetch.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await fetch.value }
+    }
+
+    @Test func theFlowTourCanListThreeAgentsAndFailTheFirstStart() async throws {
+        var trouble = DemoTrouble()
+        trouble.manyAgents = true
+        trouble.failFirstStart = true
+        let world = try DemoWorld(replyDelay: fast, trouble: trouble)
+        let studio = try await service(world, "Studio").machine()
+        #expect(studio.agents?.map(\.id) == ["claude", "codex", "pi"])
+        #expect(studio.supports(.agentCapabilities))
+        #expect(try await service(world, "Laptop").machine().agents == nil, "only the Studio")
+        let laptop = try service(world, "Laptop")
+        let request = NewSessionRequest(cwd: "/Users/dev/code/app", prompt: "Go", worktree: false, model: nil, agent: "pi")
+        await #expect(throws: FardeskAPIError.self) { _ = try await laptop.newSession(request) }
+        let started = try await laptop.newSession(request)
+        #expect(try await laptop.sessions().first { $0.id == started.sessionId }?.agentID == "pi")
     }
 
     @Test func pausingNotificationsIsRememberedAndResumeClearsIt() async throws {
@@ -194,5 +232,15 @@ struct DemoWorldTests {
         let world = try world()
         let studioID = try #require(try await service(world, "Studio").sessions().first).id
         await #expect(throws: FardeskAPIError.self) { _ = try await service(world, "Laptop").activity(sessionID: studioID, before: nil, limit: nil) }
+    }
+
+    /// The chip row tests (#262) need a demo of three and of four computers: the demo then lists only the computers
+    /// named, in that order, with their own chats. Nothing named: the whole demo, as shipped.
+    @Test func aDemoOfSomeComputersListsOnlyThoseWithTheirChats() async throws {
+        let three = try DemoWorld(replyDelay: fast, computers: ["studio", "laptop", "notontailscale"])
+        #expect(three.machines.map(\.name) == ["Studio", "Laptop", "Sleepy iMac"])
+        #expect(try await service(three, "Laptop").sessions().isEmpty == false)
+        #expect(try world().machines.count > 4, "the shipped demo keeps all its computers")
+        #expect(throws: DemoError.self) { _ = try DemoWorld(replyDelay: fast, computers: ["nosuchcomputer"]) }
     }
 }

@@ -6,6 +6,10 @@
     "sessionId": {
       "type": "string",
       "minLength": 1
+    },
+    "notice": {
+      "type": "string",
+      "minLength": 1
     }
   },
   "required": [

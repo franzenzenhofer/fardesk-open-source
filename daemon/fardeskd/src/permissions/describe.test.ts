@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { TWO_QUESTIONS_INPUT } from "../../test/support/questions.js";
 import { FardeskError } from "../core/errors.js";
 import { DESTRUCTIVE_PATTERNS, SUMMARY_MAX_LENGTH, describeRequest, parseAskUserQuestion } from "./describe.js";
 
@@ -153,7 +154,50 @@ describe("describeRequest", () => {
       kind: "question",
       text: "Do you prefer tea or coffee?",
       options: ["Tea", "Coffee"],
+      questions: [
+        {
+          text: "Do you prefer tea or coffee?",
+          options: ["Tea", "Coffee"],
+          multiSelect: false,
+          header: "Drink",
+          optionDetails: [{ label: "Tea", description: "A proper cuppa." }, { label: "Coffee", description: "Strong." }],
+        },
+      ],
     });
+  });
+
+  it("carries every question of an AskUserQuestion, the first one also as text and options", () => {
+    expect(describeRequest("AskUserQuestion", TWO_QUESTIONS_INPUT)).toEqual({
+      kind: "question",
+      text: "Tea or coffee?",
+      options: ["Tea", "Coffee"],
+      questions: [
+        { text: "Tea or coffee?", options: ["Tea", "Coffee"], multiSelect: false, optionDetails: [{ label: "Tea" }, { label: "Coffee" }] },
+        { text: "Which extras?", options: ["Milk", "Sugar"], multiSelect: true, optionDetails: [{ label: "Milk" }, { label: "Sugar" }] },
+      ],
+    });
+  });
+
+  it("carries what the terminal shows next to an option: its description and its preview, whole", () => {
+    const email = `To: someone@example.com\nSubject: Re: Handover\n\n${"A long line of the message. ".repeat(200)}`;
+    const input = {
+      questions: [
+        {
+          question: "Send this email now?",
+          header: "Send",
+          options: [
+            { label: "SEND", description: "Sends it as shown.", preview: email },
+            { label: "Do not send", description: "  ", preview: "" },
+          ],
+        },
+      ],
+    };
+    const described = describeRequest("AskUserQuestion", input);
+    expect(described).toMatchObject({ kind: "question", text: "Send this email now?", options: ["SEND", "Do not send"] });
+    expect(described.kind === "question" ? described.questions[0]?.optionDetails : null).toEqual([
+      { label: "SEND", description: "Sends it as shown.", preview: email },
+      { label: "Do not send" },
+    ]);
   });
 
   it("rejects malformed AskUserQuestion input", () => {

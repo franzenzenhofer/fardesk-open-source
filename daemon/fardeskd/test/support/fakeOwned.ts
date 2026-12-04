@@ -17,7 +17,7 @@ export async function startFakeOwned(
 ): Promise<TestDaemon> {
   const daemon = await startTestDaemon(config);
   await beforeSession(daemon);
-  const response = await daemon.call("POST", "/v1/sessions/new", { cwd: makeTempDir("fd-cwd-"), worktree: false, model: null, ...request });
+  const response = await daemon.call("POST", "/v1/sessions/new", { cwd: makeTempDir("fd-cwd-"), worktree: false, model: null, sessionId, ...request });
   expect(response.status).toBe(200);
   expect(actionResultSchema.parse(response.json).sessionId).toBe(sessionId);
   daemon.home.addTranscript({ fixture: "01b-minimal-session", sessionId });

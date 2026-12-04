@@ -5,13 +5,23 @@ import SwiftUI
 /// One toggle per notification type; every change re-registers this device.
 struct NotificationsSection: View {
     var body: some View {
+        #if os(macOS)
+        Section {
+            Text("Fardesk on the Mac gets no notifications. Choose them on your iPhone or iPad.")
+                .font(.body)
+                .accessibilityIdentifier("notifications-not-on-mac")
+        } header: {
+            Text("Tell me when")
+        }
+        #else
         Section {
             ForEach(NotificationPreferences.allTypes, id: \.self) { NotificationToggle(type: $0) }
         } header: {
             Text("Tell me when")
         } footer: {
-            SettingsFooter("Pick which events send a notification to this device.")
+            SettingsFooter("Choose which events notify this device.")
         }
+        #endif
     }
 }
 

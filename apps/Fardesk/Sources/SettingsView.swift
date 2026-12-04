@@ -11,10 +11,8 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                if model.isDemo { Section { DemoNoticeLine() } }
                 Section {
                     link("Machines", "desktopcomputer", .machines, detail: "\(model.state.machines.count)")
-                    link("Order in list", "arrow.up.arrow.down", .machineOrder)
                     link("This device", "iphone", .thisDevice)
                 }
                 Section {
@@ -31,10 +29,7 @@ struct SettingsView: View {
                 Section { link("About", "info.circle", .about) }
                 DangerZone()
             }
-            .navigationTitle("Settings")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
+            .settingsTitle("Settings")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .navigationDestination(for: SettingsPage.self) { $0.destination() }
         }
@@ -52,12 +47,10 @@ struct SettingsView: View {
     @ViewBuilder
     private var demoSection: some View {
         if model.isDemo {
-            Section {
-                Button("Leave demo") { demo.leave() }.accessibilityIdentifier("settings-demo-leave")
-            } header: {
-                Text("Demo")
-            } footer: {
-                SettingsFooter("This is sample data. Nothing leaves this device.")
+            if !DebugFlags.storePictures {
+                Section {
+                    Button("Leave demo") { demo.leave() }.accessibilityIdentifier("settings-demo-leave")
+                }
             }
         } else {
             Section {
@@ -67,7 +60,7 @@ struct SettingsView: View {
                 }
                 .accessibilityIdentifier("settings-demo")
             } footer: {
-                SettingsFooter("Sample sessions on pretend machines, without a computer.")
+                SettingsFooter("Sample chats on pretend machines, without a computer.")
             }
         }
     }

@@ -6,5 +6,5 @@ import type { App } from "../server/context.js";
 import { updateAll } from "../update/updateAll.js";
 
 export function registerUpdateAllRoute(app: App, services: LocalServices, config: Config): void {
-  app.post("/v1/hub/update-all", async (c) => c.json(await updateAll(machinesOf(config, services), config.name)));
+  app.post("/v1/hub/update-all", async (c) => c.json(await updateAll(machinesOf(config, services), config.name, services.verifyUpdatePackage)));
 }

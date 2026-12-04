@@ -1,0 +1,57 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { createCodexHome } from "../../../test/support/codexHome.js";
+import { makeTempDir } from "../../../test/support/env.js";
+import { lockedThreadIds, readThreads, stateDatabase } from "./threadIndex.js";
+
+const NOW = Date.UTC(2026, 10, 24, 10, 0, 0);
+
+describe("thread index", () => {
+  it("lists the newest chats, leaves out archived and sub-agent threads, and adds the loaded ones", () => {
+    const home = createCodexHome();
+    home.addThread({ id: "old", updatedAtMs: NOW - 5000, title: "Oldest" });
+    home.addThread({ id: "mid", updatedAtMs: NOW - 2000, name: "Named", title: "Mid", model: "gpt-x", firstUserMessage: "hello" });
+    home.addThread({ id: "new", updatedAtMs: NOW - 1000, title: "Newest" });
+    home.addThread({ id: "gone", updatedAtMs: NOW, archived: true });
+    home.addThread({ id: "child", updatedAtMs: NOW, source: '{"subagent":{"thread_spawn":{}}}' });
+    const threads = readThreads(home.dir, 2, new Set(["old", "gone"]));
+    expect(threads.map((thread) => thread.id)).toEqual(["new", "mid", "old"]);
+    expect(threads[1]).toMatchObject({ name: "Named", model: "gpt-x", firstUserMessage: "hello", rolloutPath: home.rolloutPath("mid"), updatedAtMs: NOW - 2000 });
+  });
+
+  it("makes a relative rollout path absolute inside the home", () => {
+    const home = createCodexHome();
+    home.addThread({ id: "rel", relativePath: true });
+    expect(readThreads(home.dir, 5, new Set())[0]?.rolloutPath).toBe(home.rolloutPath("rel"));
+  });
+
+  it("lists nothing for a home without a state database, and picks the newest database version", () => {
+    const empty = makeTempDir("fd-codex-");
+    expect(stateDatabase(empty)).toBeNull();
+    expect(readThreads(empty, 5, new Set())).toEqual([]);
+    expect(stateDatabase(join(empty, "missing"))).toBeNull();
+    writeFileSync(join(empty, "state_5.sqlite"), "");
+    writeFileSync(join(empty, "state_12.sqlite"), "");
+    writeFileSync(join(empty, "state_5.sqlite-wal"), "");
+    expect(stateDatabase(empty)).toBe(join(empty, "state_12.sqlite"));
+  });
+
+  it("fails loudly on a database that is not a thread index", () => {
+    const dir = makeTempDir("fd-codex-");
+    writeFileSync(join(dir, "state_5.sqlite"), "not a database");
+    expect(() => readThreads(dir, 5, new Set())).toThrow();
+  });
+
+  it("reads the writer locks and ignores the coordination lock", () => {
+    const home = createCodexHome();
+    home.lock("abc");
+    writeFileSync(join(home.dir, "thread-writer-locks", ".coordination.lock"), "");
+    writeFileSync(join(home.dir, "thread-writer-locks", "notes.txt"), "");
+    expect([...lockedThreadIds(home.dir)]).toEqual(["abc"]);
+    const bare = makeTempDir("fd-codex-");
+    expect(lockedThreadIds(bare).size).toBe(0);
+    mkdirSync(join(bare, "thread-writer-locks"));
+    expect(lockedThreadIds(bare).size).toBe(0);
+  });
+});

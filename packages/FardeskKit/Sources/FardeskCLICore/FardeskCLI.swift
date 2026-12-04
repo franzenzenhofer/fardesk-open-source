@@ -28,7 +28,7 @@ public struct FardeskCommand: AsyncParsableCommand {
 
 public enum FardeskCLI {
     /// What `errors --report` tells the daemon about this tool.
-    public static let version = "4.4.1"
+    public static let version = "4.43.0"
     public static let build = "cli"
 
     /// Parses and runs one command line and returns the process exit status:
@@ -51,6 +51,10 @@ public enum FardeskCLI {
                 }
                 return ExitStatus.ok
             } catch is CancellationError {
+                return ExitStatus.ok
+            } catch let error as URLError where error.code == .cancelled {
+                // A cancel that lands while a request is on its way surfaces as the request's own "cancelled" error,
+                // not as a CancellationError: ending a follow at that moment is still a clean end, not a failure.
                 return ExitStatus.ok
             } catch {
                 return report(error, arguments: arguments, context: context)

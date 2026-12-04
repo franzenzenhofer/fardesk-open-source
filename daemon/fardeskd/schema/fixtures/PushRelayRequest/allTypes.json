@@ -1,0 +1,12 @@
+{
+  "relayUrl": "https://relay.example.com",
+  "relayId": "RRRRRRRRRRRRRRRRRRRRRR",
+  "sendSecret": "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+  "key": "KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK",
+  "notifications": [
+    "done",
+    "permission",
+    "question",
+    "ended"
+  ]
+}

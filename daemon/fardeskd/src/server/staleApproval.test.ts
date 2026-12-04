@@ -10,7 +10,7 @@ import { hookSocket, startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { sleep, waitUntil } from "../../test/support/env.js";
 import { HOOK_SESSION_ID, fireHook, hookFixtureText, pendingRequestId, seedHookSession } from "../../test/support/hookSession.js";
-import { buildHookCommand } from "../hooks/command.js";
+import { buildHookCommand } from "../agents/claude/hooks/command.js";
 import { runHook } from "../../test/support/hookRun.js";
 import { createLogger } from "../core/log.js";
 import { HAND_OFF_LEAD } from "../push/notifier.js";

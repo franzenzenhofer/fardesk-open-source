@@ -38,7 +38,7 @@ export async function startInbox(deliver: boolean, transcriptPath: string | null
   };
 }
 
-function appendPeerMessage(path: string, text: string): void {
+export function appendPeerMessage(path: string, text: string): void {
   const line = {
     type: "user",
     uuid: `peer-${randomUUID()}`,

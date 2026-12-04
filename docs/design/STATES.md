@@ -37,10 +37,11 @@ user's colour, no black or grey bar.
 | ID | State (daemon) | List icon + colour | Status word + sentence | Colour bar | Swipe left to right | Swipe right to left |
 |----|----------------|--------------------|------------------------|------------|---------------------|---------------------|
 | S1 | working | `ellipsis.circle.fill`, green, pulses | "Working" · what it does now (daemon `summary`) | black; manual colour if set | Pin / Unpin | End this chat |
-| S2 | working in the background (idle, a background job of the agent still runs; A3) | `ellipsis.circle`, green outline, no pulse | "In background" · what runs | black; manual colour | Pin / Unpin | End this chat |
+| S2 | working in the background (idle, a background job of the agent still runs; A3) | `ellipsis.circle`, green outline, no pulse | "Your turn · 1 job running" (green, no dot; "2 jobs" for more) · what runs | black; manual colour | Pin / Unpin | End this chat |
 | S3 | waiting, permission | `exclamationmark.circle.fill`, orange | "Needs your approval" · `<tool>: <summary>` | black; manual colour | Pin / Unpin | End this chat |
 | S4 | waiting, question | `exclamationmark.circle.fill`, orange | "Needs your answer" · the question | black; manual colour | Pin / Unpin | End this chat |
 | S5 | waiting, terminal (any source, see S5a-c) | `desktopcomputer`, orange | "Needs you at the computer" · the dialog text, if known | black; manual colour | Pin / Unpin | End this chat |
+| S5d | waiting, terminal, dismissed from a phone (#260, feature `dismiss-attention`) | `desktopcomputer` badge, grey | "Waiting at the computer" · the dialog text, if known; not in "N need you", not under "Only chats that need you", no push | black; manual colour | Pin / Unpin | End this chat |
 | S6 | idle | `arrowshape.turn.up.left.circle.fill`, black | "Your turn" · last line of the answer | black; manual colour | Pin / Unpin | End this chat |
 | S7 | ended | `stop.circle`, grey | "Stopped" (no sentence) · 2h | grey; plus the manual colour bar next to it if set | Pin / Unpin | Remove from list |
 | S8 | hidden (removed from list, new daemon set) | not in the list | - | - | - | - |
@@ -70,14 +71,16 @@ Notes:
 | ID | Chat header (under the title) | Chat card (what to act on) | Chat footer | Push text | Tapping the push opens |
 |----|-------------------------------|----------------------------|-------------|-----------|------------------------|
 | S1 | "Working" (green) · machine | none | composer + Stop button; if the terminal cannot be typed into: "Running in a terminal" + "Take over" | none | - |
-| S2 | "In background" (green) · machine | none | composer | "done" push waits until the background job ends | - |
+| S2 | "Your turn · 1 job running" (green) · machine | none | composer | "done" push waits until the background job ends | - |
 | S3 | "Needs your approval" (orange) · machine | Permission card: tool, what it will do, folder; buttons Allow, Deny (Allow always when offered) | composer stays below the card | title: chat title; body: `<tool>: <summary>`; actions Allow, Deny | the chat, scrolled to the card |
 | S4 | "Needs your answer" (orange) · machine | Question card: the question; one button per option | composer (free answer) | title: chat title; body: the question; action Reply | the chat, scrolled to the card |
 | S4b | "Needs your answer" (orange) · machine | Dialog card (feature `claude-dialogs`): Claude Code's own title and words, one button per choice it offers. "Resume this conversation?": "This conversation has been inactive for 3 h and is 426k tokens long. Resuming it will use about 12% of your 5-hour usage limit." with Resume, Start a new conversation, Resume from summary, Not now. A dialog kind this app cannot show: "Claude Code asks something this app version cannot show. Answer at the computer or update the app." with only Not now | composer stays below the card | none from the app | the chat, scrolled to the card |
-| S5a | "Needs you at the computer" (orange) · machine | Terminal card (hand-off, terminal can be typed into): "Waiting at the computer", the dialog text, one button per option (question) or Allow / Deny (permission) | composer | "Still waiting at the computer: <request>" (replaces the request push, same collapse id); no actions | the chat, scrolled to the card |
+| S5a | "Needs you at the computer" (orange) · machine | Terminal card (hand-off, terminal can be typed into): "Waiting at the computer", the dialog text, one button per option (question) or Allow / Deny (permission), then "Take over" (where the session allows taking it over) and "Fix it" | composer | "Still waiting at the computer: <request>" (replaces the request push, same collapse id); no actions | the chat, scrolled to the card |
 | S5b | same | Terminal card (hand-off, cannot be typed into): "Waiting at the computer", the dialog text, buttons "Take over" (continue the chat on this device; Claude asks again here) and "Fix it", line "Or answer at the computer." On the Mac app, when the session runs on this Mac, "Take over" becomes "Show in terminal" | "Running in a terminal" + "Take over" (the chat cannot be typed into while the dialog waits) | as S5a | the chat, scrolled to the card |
-| S5c | same | Terminal card from the registry alone (no request held by the daemon, e.g. after a daemon restart or a dialog that never asked the phone): "Waiting at the computer", the dialog name if the registry gives one, else "A dialog is open in the terminal", buttons "Take over" and "Fix it", line "Or answer at the computer." | as S5b | none (product decision: no push for registry-only waits in 4.1.0) | - |
-| S9 | "Needs you" (orange) · machine | the S5c card | as S5b | none | - |
+| S5c | same | Terminal card from the registry alone (no request held by the daemon, e.g. after a daemon restart or a dialog that never asked the phone): "Waiting at the computer", the dialog name if the registry gives one, else "A dialog is open in the terminal", buttons "Take over" and "Fix it", line "Or answer at the computer." | as S5b | "Needs you at the computer: <dialog name>", once, when the wait has lasted 20 s (`push.terminalWaitAfterSeconds`); none when the hand-off push already said it | the chat, the card visible |
+| S5d | "Waiting at the computer" (grey) · machine | The same card as S5a-c with a grey title "Waiting at the computer" and no Dismiss. Before it is dismissed, S5a-c show "Dismiss" last on the card and as a chip directly under the row's line (only on a computer that lists `dismiss-attention`): it dismisses this one wait for every device; nothing reaches the dialog, the chat is not muted, a new wait shows as normal | as S5b | none | the chat, the card visible |
+| S9 | "Needs you" (orange) · machine | "Needs you" card (#101): "Claude Code waits for something this app cannot tell. Tap Fix it and a new Claude looks into it." with Fix it; it never says "at the computer" | as S5b | "Needs you" (none for a reason the daemon did not name) | the chat, the card visible |
+| S10 | "No progress for N min" (orange) · machine (4.5.0) | Stalled card: "No progress for N min. Tap Fix it and a new Claude looks into it." with Fix it | composer + Stop as in S1 | "No progress for N min: <summary>", once per stall | the chat, the card visible |
 | S6 | "Your turn" (black) · machine | none | composer; a message is sent at once, the app asks nothing first | "done": title: chat title; body: last answer, up to 160 characters; actions Reply, Open | the chat, at the end |
 | S7 | "Stopped" (grey) · machine | none | status line "Stopped 2 h ago", then buttons Resume, Resume from summary, Start fresh here (no composer) | "ended": body: session summary or "Session ended" | the chat, at the end, footer visible |
 | S8 | (opened from Settings > Sessions > Hidden chats) as S7 + "Restore to list" | none | as S7 | none | - |
@@ -96,6 +99,101 @@ Notes:
   S9). It starts a new chat with a fix prompt (what the stuck chat waits on, its folder, its id) on the session's
   machine; if that machine is offline, on the coordinator's machine; both offline: "Fix it needs <machine> or the
   coordinator online. Both are offline." and nothing starts. Fork moves under "More".
+
+## Never a dead end (4.5.0)
+
+Rule: every state in which a session wants something ends in an answer control or a "Fix it" button, and the owner
+hears about it without having the app open. The rule is a test (`NoDeadEndTests`): a new card case that offers
+neither does not pass.
+
+- Fix it is on every card that cannot be answered from the phone: the hand-off that cannot be typed into (S5b), the
+  registry-only wait (S5c), the wait of an unknown reason (S9), "Loading the approval it waits for...", the dialog kind this app cannot show, and the
+  stalled card (S10).
+- A permission that waits at the computer and can be answered from the phone (S5a, #240) shows Deny and Allow first,
+  the command or file they approve above them, and Fix it underneath as a full flat button (one decision:
+  `TerminalRequestPresentation.actions(for:)`). Fix it never types into a terminal blind: its helper reads the
+  screen first and presses a key only when the dialog it answers is on it.
+- A plan that waits at the computer (#204) shows the plan card: "Ready to code?", the plan with "Show the whole plan",
+  and, when the daemon read the dialog on the screen and can type into it (feature `plan-at-terminal`), the dialog's own
+  buttons in its order ("Yes, and use auto mode", "Yes, manually approve edits", "Tell Claude what to change" through the
+  composer), Fix it underneath as a full flat button. When it cannot be typed: the plan, "Or answer at the computer." and Take over; where
+  the chat cannot be taken over either, the card says why it cannot be answered from here, with Fix it. Fix it alone,
+  without that reason, is never the card of a plan or a permission (`NoDeadEndTests`).
+- One card, one button stack (owner, 2026-12-02: "DRY code! DRY UI!"): every card that waits for the owner and the card
+  of a failed start is drawn in one frame (`CardFrame`) from one `CardFace`: title line, where line, the card's content,
+  its notes, its buttons. One order rule (`CardFace.stack`): the answers first (the affirmative one solid, Deny red, the
+  other choices flat; Deny and Allow side by side), then the ways on in one order, Load again, Chat about this, Fix it,
+  each a full-width button. Fix it is the solid button only where nothing else on the card is. A card says "Tap Fix it"
+  only when it shows the Fix it button (`CardFaceTests`).
+- Stalled (S10): a session that says Working but wrote no transcript line and changed nothing in its registry file for
+  10 minutes, or 60 minutes while a tool call runs (`sessions.stallAfterMinutes`, `stallToolAfterMinutes`). The
+  daemon reports `stalledSince` only while that holds. The clock starts no earlier than the start of the turn as the
+  daemon saw it: a chat resumed days after its last line is not stalled for its first 10 minutes. The push goes once
+  per stall and never on the first sight of a turn; the app drops a stall that comes in the same update as the start
+  of the turn (an older daemon sent one for a resumed chat, #236).
+- A registry status word the daemon does not know is never "Your turn": it shows as a wait at the computer with the
+  word, so Fix it is offered.
+- Right after an answer from the phone the row does not flash "Needs you at the computer": the registry gets three
+  polls to follow.
+- A request of a session the daemon owns that got no answer in time ends as expired: nothing waits at a computer
+  for it.
+- A question with several questions, or with choices of which several may be picked, shows all of them and sends
+  one answer per question (feature `question-parts`).
+- A question shows what the terminal shows next to its options: each option's description, and its preview (the
+  email, code or mock-up being decided) in a monospace box, whole (feature `question-previews`).
+- Machine header (feature `machine-health`): "Approvals from <home> do not reach this phone." with Repair (installs
+  the hooks, with the usual backup of the settings file), and "N sessions could not be read."
+- A message that was not confirmed in time and arrived later is not sent a second time by Retry.
+- A session whose process went away in the middle of work says so: `endedWhile` (working or waiting); the ended
+  push starts with "Stopped while working" or "Stopped while it waited for you".
+
+## A failure of a computer: Try again, Report (4.24.0, #218)
+
+Rule: every failure that comes from a computer offers Try again, and "Report to the Coordinator" when the computer
+wrote a failure record for it (its error answer names a `failureId`, feature `failure-records`). Close or OK alone is
+a dead end. The surfaces are one list, `FailureSurface`, and every one draws its controls from `FailureWays`
+(`FailureWaysView` in the app); `NoDeadEndTests` fails on a surface without them and on any other view that reads a
+failure the model holds.
+
+| Surface | Where | Controls |
+|---|---|---|
+| Alert "Something went wrong" (a call the owner tapped, outside a chat) | `MachinesView` | Try again, Report to the Coordinator, OK |
+| Failed line in a chat or at the top of the list | `NoticeRow` in `StatusViews` | Try again, Report to the Coordinator (small, under the line), Dismiss |
+| Failed step (a start, resume, take over, clear, fork, compact, load) | `StepLogView` in `StatusViews` | Try again, Report to the Coordinator, under the step |
+| Message "Not sent" | `PendingMessageRow` | a tap on the message and Try Again in its menu; Report to the Coordinator under its footer |
+| New chat that could not start (#217) | `NewChatFailureCard` | Try again, Change something, Start with another agent, Report to the Coordinator, Close last |
+
+- One tap, nothing typed. The control then says "Reporting...", then "Reported" (a tap opens the chat that got it and
+  sends nothing) or "Kept, sends later". A second tap never sends a second report. From the alert, which closes with
+  the tap, the list says what became of it.
+- The report goes to the Coordinator when its computer is online, the Coordinator is on and it has
+  `failure-records` (its tool `read_failure`). Else to a helper chat on the computer that failed, named
+  "Report: could not <action>", started in the home folder (the way Fix it starts one). Else it is kept on the phone,
+  on disk next to the offline cache, and goes the next time a computer answers the app: its live connection opens,
+  the hub lists it online again, or any call to it works.
+- The report text names the record id and the computer, and adds what only the phone knows: what was tapped, the
+  screen, the chat id, the app's version, build and system, the time of the failure and of the tap (and of the send,
+  when it was kept). Never the text of a message, never a token: the shown reason is cut to 300 characters and
+  cleaned like the daemon cleans a record.
+- An older computer sends no record id: no Report, Try again stays. The Report control wears the Coordinator's symbol
+  and is off in the demo like every session action.
+
+## The list shows what is going on (4.6.0)
+
+- Listed: every session that works or waits, every session with something running in the background, and idle
+  sessions that moved within the last 72 hours (`sessions.listQuietAfterHours`). A quiet one returns by itself the
+  moment it moves again.
+- Stopped sessions: the newest 10 that stopped within the last 28 hours (`listEnded`, `listEndedWithinHours`; an older
+  config's `listEndedWithinDays` still counts in days). The helper chats that
+  "Fix it" starts leave the list when they end.
+- The app shows fewer of them when a computer has many live chats: stopped chats fill its list up to 10 rows, and
+  there are always up to 5 of them, so at most max(5, 10 - live chats), the newest first. Pinned chats and chats that
+  need the owner are not counted. The stopped chats left out are in "Older chats" (`StoppedChatsLimit`).
+- Pinned sessions always stay. Everything else is found under "Older chats" and by the coordinator
+  (`search_sessions`), which can also resume it.
+- Every chat has a picture: its own, or a default one from its session id (no model call): an emoji picture drawn
+  by the app, or the colourful pattern the machine generates (Settings > Appearance > Pictures).
+  A stopped chat shows its picture in grey.
 
 ## Opening a chat (owner item 21: fast, never stuck)
 
@@ -137,7 +235,7 @@ Tickets: a, b, h -> #109; c, d, e -> #110; f, g -> #112; background work -> #111
 | M3 | offline: Tailscale off on this device | every machine: grey word "Offline"; one line at the top of the list: "Tailscale is off on this phone." | cached, dimmed | reason sheet | "Tailscale is off on this phone. Fardesk works only over Tailscale. Open the Tailscale app and turn it on." (from `TailscaleRequirement`) |
 | M4 | offline: Tailscale off on that computer, or it is asleep / off | grey word "Offline" · "since 5m" | cached, dimmed | reason sheet | Hub knows (its Tailscale shows the peer offline): "<machine> is not on Tailscale. It is asleep or off, or Tailscale is stopped there. On that computer, turn Tailscale on." Direct mode, no answer: "No answer from <machine>. It is asleep or off, or Tailscale is stopped there." |
 | M5 | offline: daemon not running (connection refused) | grey word "Offline" | cached, dimmed | reason sheet | "<machine> is on Tailscale, but Fardesk is not running there. On that computer, run `fardeskd status`." |
-| M6 | refused token (logged out) | orange word "Pair again" | cached, dimmed | reason sheet with button "Pair again" (opens the scanner) | "<machine> no longer accepts this device: the pairing was removed, or Tailscale was reinstalled here. Pair again: on that computer run `fardeskd pair`." |
+| M6 | refused token (logged out) | orange word "Pair again" | cached, dimmed | reason sheet with button "Pair again" (opens the scanner) | "<machine> no longer accepts this device: the pairing was removed, or Tailscale was reinstalled here. Pair again: on that computer run `fardeskd pair`. Or, on a device that is still paired, open Settings > Machines > Pair another device." |
 | M7 | unknown (no answer yet, no reason known) | grey word "Connecting", after 10 s "No answer" | cached, dimmed | reason sheet | "No answer from <machine> since <time>. Fardesk cannot tell why yet. Check that the computer is awake and Tailscale runs there." |
 
 Notes:
@@ -152,15 +250,15 @@ Notes:
 
 | ID | State | Toolbar button | Tap opens |
 |----|-------|----------------|-----------|
-| K1 | available (hub machine online, coordinator enabled) | black | the coordinator chat |
-| K2 | turned off on the hub | grey with a small dot | sheet: "The coordinator is off on <hub>. It can run commands and answer for your sessions, so it starts only when you turn it on on that computer." |
+| K1 | available (the Coordinator's machine online and running it: the hub, or the computer that reports one when there is no hub) | black | the coordinator chat |
+| K2 | turned off on the hub (`coordinator.enabled: false`) | grey with a small dot | sheet: "The Coordinator is turned off on <hub>: its config.json says "coordinator.enabled": false. Remove that line there and restart fardeskd to have it back." |
 | K3 | hub offline | grey with a small dot | the hub's reason sheet (M2-M7) |
 
 ## Demo
 
 | ID | State | What shows | What is greyed out and not tappable |
 |----|-------|------------|-------------------------------------|
-| D1 | demo world (fake data) | one small inline line at the top of the list content: "Demo content", never floating over anything; all rows S1-S7 and machines M1-M7 for browsing; chats open read-only | composer and send, swipe buttons, Actions menu, New session, Fix it, card buttons (Allow, Deny, options, Take over), footer buttons (Resume, Resume from summary, Start fresh here), Pair again, notification settings, add / remove machine |
+| D1 | demo world (fake data) | one small inline line at the top of the list content: "Demo content", never floating over anything; all rows S1-S7 and machines M1-M7 for browsing; chats open read-only | composer and send, swipe buttons, Actions menu, New session, Fix it, Report to the Coordinator, card buttons (Allow, Deny, options, Take over), footer buttons (Resume, Resume from summary, Start fresh here), Pair again, notification settings, add / remove machine |
 
 ## Settings (one level down, iOS-style drill-down)
 

@@ -9,6 +9,8 @@
 # address is; the source-level gates over the tree stay the main guard.
 set -euo pipefail
 umask 077
+# shellcheck source=lib/fardesk-env.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/fardesk-env.sh"
 
 die() { printf '[check-app-tailnet] ERROR: %s\n' "$*" >&2; exit 2; }
 
@@ -23,6 +25,8 @@ TARGET=${1:-}
 
 if [ -z "$OUT" ]; then
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/fardesk-tailnet.XXXXXX")
+  # The strings of the app stay out of the temp folder when the run ends: the folder moves to <repo>/trash.
+  trap 'fardesk_trash "$WORK"' EXIT
   OUT="$WORK/strings.txt"
 fi
 if [ -d "$TARGET" ]; then
@@ -37,7 +41,12 @@ fi
 # app on purpose (the ATS exception that lets the app talk to tailnet addresses only): it names no machine, so that one
 # literal is removed before the scan; any concrete tailnet address still fails.
 TAILNET='(^|[^0-9.])100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}($|[^0-9])'
-if lines=$(sed 's#100\.64\.0\.0/10##g' "$OUT" | grep -n -E "$TAILNET" | cut -d: -f1 | tr '\n' ' ') && [ -n "$lines" ]; then
+# The strings are bytes, not text: in a UTF-8 locale sed stops at the first byte that is no valid UTF-8 ("illegal byte
+# sequence") and the rest of the build would pass unread. So the scan runs in the C locale, and a scan that fails is
+# an error, never "clean" (grep's exit 1 only says "no match").
+scan() { LC_ALL=C sed 's#100\.64\.0\.0/10##g' "$OUT" | { LC_ALL=C grep -a -n -E "$TAILNET" || [ $? -eq 1 ]; } | cut -d: -f1 | tr '\n' ' '; }
+lines=$(scan) || die "the scan of the strings failed: nothing is proven about $TARGET"
+if [ -n "$lines" ]; then
   echo "HIT tailnet address, strings lines: $lines"
   exit 1
 fi

@@ -2,8 +2,11 @@
 # Usage: scripts/testflight.sh [ios|macos]   (default ios; macos ships the Mac app through TestFlight for Mac)
 # Ships the Fardesk app to the internal TestFlight group: archive, upload, wait for processing,
 # make sure the internal group and its tester exist. Never submits for review, no external testers.
-# Resumable: after a successful upload the build number is stored in $FARDESK_BUILD_DIR/pending-build;
-# a re-run skips archive and upload and continues polling.
+# Resumable: after a successful upload the version and the build number are stored in
+# $FARDESK_BUILD_DIR/pending-build-<platform>; a re-run of the SAME version skips archive and upload and continues
+# polling. A pending file of another version (or in the old format) is moved aside and ignored, so a new version always
+# gets the already-released check and a fresh build. A build that ends INVALID or FAILED clears the pending file, so
+# the next run builds again. Sourced (by the tests) the script only defines its functions.
 set -euo pipefail
 # Build output must stay world-readable: App Store Connect refuses a macOS installer package with files only the
 # owner can read ("only readable by the root user", 409). Secret files are written with explicit modes below.
@@ -33,14 +36,19 @@ case "$PLATFORM" in
   *) printf '[testflight] ERROR: platform must be ios or macos, got %s\n' "$PLATFORM" >&2; exit 1 ;;
 esac
 PENDING_FILE="$BUILD_DIR/pending-build-$PLATFORM"
+RELEASE_VERSION="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION")"
+ASC_PAGE_LIMIT=50
 
 log() { printf '[testflight] %s\n' "$*"; }
 die() { printf '[testflight] ERROR: %s\n' "$*" >&2; exit 1; }
 
-# asc METHOD PATH [BODY_FILE]: prints the JSON response, shows the error body on failure.
+# asc METHOD PATH [BODY_FILE]: prints the JSON response on stdout and nothing else. What asc.mjs says on stderr (the
+# retry notices) goes to this script's stderr, on success and on failure; on failure the error body is shown there too.
 asc() {
-  local out
-  if ! out="$(bash "$SCRIPT_DIR/asc-env.sh" "$@" 2>&1)"; then
+  local out code=0 notices="$BUILD_DIR/asc-stderr.log"
+  out="$(bash "$SCRIPT_DIR/asc-env.sh" "$@" 2> "$notices")" || code=$?
+  [[ ! -s "$notices" ]] || cat "$notices" >&2
+  if [[ "$code" -ne 0 ]]; then
     printf '%s\n' "$out" >&2
     die "ASC API call failed: $1 $2"
   fi
@@ -52,11 +60,19 @@ auth_flags() {
     -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 }
 
+# The highest build number of the app over ALL pages of builds (App Store Connect pages its answers; links.next is the
+# absolute address of the next page, so only its path and query are used).
 next_build_number() {
-  local current
-  current="$(asc GET "/v1/builds?filter%5Bapp%5D=$APP_ID&limit=200" \
-    | jq '[.data[].attributes.version | tonumber] | max // 0')"
-  echo $((current + 1))
+  local path="/v1/builds?filter%5Bapp%5D=$APP_ID&limit=200" page highest=0 pages=0 page_highest
+  while [[ -n "$path" ]]; do
+    pages=$((pages + 1))
+    [[ "$pages" -le "$ASC_PAGE_LIMIT" ]] || die "more than $ASC_PAGE_LIMIT pages of builds: refusing to guess the next build number"
+    page="$(asc GET "$path")"
+    page_highest="$(jq '[.data[].attributes.version | tonumber] | max // 0' <<< "$page")"
+    [[ "$page_highest" -le "$highest" ]] || highest="$page_highest"
+    path="$(jq -r '.links.next // empty' <<< "$page" | sed -E 's#^https?://[^/]+##')"
+  done
+  echo $((highest + 1))
 }
 
 write_export_options() {
@@ -130,7 +146,9 @@ wait_for_processing() {
     log "build $number processingState=$state ($attempt/$POLL_LIMIT)"
     case "$state" in
       VALID) return 0 ;;
-      INVALID | FAILED) die "build $number processing ended in $state" ;;
+      INVALID | FAILED)
+        set_pending_aside "failed-build" "build $number ended in $state"
+        die "build $number processing ended in $state: the pending build is cleared, the next run builds again" ;;
     esac
     sleep "$POLL_SECONDS"
   done
@@ -213,20 +231,32 @@ print_summary() {
 # Every release ships a higher version (scripts/version.sh): a marketing version that already has a build on this
 # platform was released before, so a new upload needs a higher VERSION first. Resuming our own upload is exempt.
 require_unreleased_version() {
-  local version count
-  version="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION")"
+  local version="$RELEASE_VERSION" count
   count="$(asc GET "/v1/preReleaseVersions?filter%5Bapp%5D=$APP_ID&filter%5Bversion%5D=$version&filter%5Bplatform%5D=$ASC_PLATFORM&include=builds&limit=1" \
     | jq '[.data[]?.relationships.builds.data[]?] | length')"
   [[ "$count" == 0 ]] || die "version $version already has a $PLATFORM build in TestFlight: raise VERSION first (bash scripts/version.sh bump, or a new minor/major)"
   log "version $version has no $PLATFORM build yet"
 }
 
-choose_build_number() {
-  if [[ -f "$PENDING_FILE" ]]; then
-    cat "$PENDING_FILE"
-  else
-    next_build_number
+# The pending file says "<version> <build number>". Nothing is deleted: a file that no longer applies is moved aside
+# into the build folder under KIND with a time stamp.
+set_pending_aside() {
+  local kind="$1" reason="$2"
+  [[ -f "$PENDING_FILE" ]] || return 0
+  mv "$PENDING_FILE" "$BUILD_DIR/$kind-$PLATFORM-$(date +%Y%m%d-%H%M%S)"
+  log "pending build set aside ($reason)" >&2
+}
+
+# The build number of an upload of THIS version that is waiting for processing; empty when there is none.
+pending_build_number() {
+  local version number extra
+  [[ -f "$PENDING_FILE" ]] || return 0
+  read -r version number extra < "$PENDING_FILE" || true
+  if [[ "$version" == "$RELEASE_VERSION" && "$number" =~ ^[0-9]+$ && -z "$extra" ]]; then
+    echo "$number"
+    return 0
   fi
+  set_pending_aside "stale-pending-build" "it is for version ${version:-unknown}, this is $RELEASE_VERSION"
 }
 
 main() {
@@ -234,14 +264,15 @@ main() {
   mkdir -p "$BUILD_DIR" && chmod 700 "$BUILD_DIR"   # holds the account holder file and API answers: owner only
   auth_flags
   local number group
-  number="$(choose_build_number)"
-  if [[ -f "$PENDING_FILE" ]]; then
-    log "build $number already uploaded, resuming at processing"
+  number="$(pending_build_number)"
+  if [[ -n "$number" ]]; then
+    log "build $number of version $RELEASE_VERSION already uploaded, resuming at processing"
   else
     require_unreleased_version
+    number="$(next_build_number)"
     archive_app "$number"
     export_and_upload "$number"
-    echo "$number" > "$PENDING_FILE"
+    echo "$RELEASE_VERSION $number" > "$PENDING_FILE"
   fi
   wait_for_processing "$number"
   set_export_compliance "$number"
@@ -255,4 +286,4 @@ main() {
 # change, minor for features, patch for fixes) and the same version ships on every platform of that release. This
 # script only checks it (require_unreleased_version); it never bumps.
 
-main "$@"
+[[ "${BASH_SOURCE[0]}" != "$0" ]] || main "$@"

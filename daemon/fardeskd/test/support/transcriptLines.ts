@@ -1,8 +1,8 @@
 // Builds real transcript lines (raw JSON in Claude Code's shape, parsed by the real parser) for tests.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseLine } from "../../src/transcript/lineSchema.js";
-import type { TranscriptLine } from "../../src/transcript/lineTypes.js";
+import { parseLine } from "../../src/agents/claude/transcript/lineSchema.js";
+import type { TranscriptLine } from "../../src/agents/claude/transcript/lineTypes.js";
 import { fixturePath, makeTempDir } from "./env.js";
 
 const BASE_TIME_MS = Date.parse("2026-01-01T10:00:00.000Z");

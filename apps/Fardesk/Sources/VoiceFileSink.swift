@@ -33,6 +33,16 @@ final class VoiceFileSink: @unchecked Sendable {
         converter = BufferConverter(from: microphone, to: format)
     }
 
+    /// Recordings of an earlier run that were never sent or discarded (the app was killed first). Nothing refers to them
+    /// at a launch: the outbox is memory only. Called once at start.
+    static func removeLeftovers() {
+        let folder = FileManager.default.temporaryDirectory
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in names where name.hasPrefix("voice-") && name.hasSuffix(".m4a") {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
     func write(_ buffer: AVAudioPCMBuffer) {
         lock.lock()
         defer { lock.unlock() }

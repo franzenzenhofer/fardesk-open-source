@@ -45,9 +45,9 @@ struct ComposerAddMenu: View {
             importFiles(result)
         }
         #if os(iOS)
-        .fullScreenCover(isPresented: $showsCamera) {
-            CameraPicker { photo in addCameraPhoto(photo) }
-            .ignoresSafeArea()
+        .cameraCover(isPresented: $showsCamera) { data in
+            guard let data, let image = await Self.convert(data) else { return }
+            onAddImages([image])
         }
         #endif
         .onChange(of: picked) { _, items in loadPhotos(items) }
@@ -73,18 +73,6 @@ struct ComposerAddMenu: View {
     private nonisolated static func convert(_ data: Data) async -> ComposerImage? {
         await Task.detached(priority: .userInitiated) { ComposerImageLoader.make(from: data) }.value
     }
-
-    #if os(iOS)
-    private func addCameraPhoto(_ photo: UIImage) {
-        Task {
-            let image = await Task.detached(priority: .userInitiated) { () -> ComposerImage? in
-                guard let data = photo.jpegData(compressionQuality: 0.95) else { return nil }
-                return ComposerImageLoader.make(from: data)
-            }.value
-            if let image { onAddImages([image]) }
-        }
-    }
-    #endif
 
     private func importFiles(_ result: Result<[URL], Error>) {
         switch result {

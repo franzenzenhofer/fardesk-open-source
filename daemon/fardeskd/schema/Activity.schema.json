@@ -20,6 +20,40 @@
         },
         "text": {
           "type": "string"
+        },
+        "pictures": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "width": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "height": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "blur": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            },
+            "required": [
+              "path",
+              "width",
+              "height"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
@@ -187,6 +221,63 @@
             "minLength": 1
           }
         },
+        "questions": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "multiSelect": {
+                "type": "boolean"
+              },
+              "header": {
+                "type": "string",
+                "minLength": 1
+              },
+              "optionDetails": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "preview": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "label"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "text",
+              "options",
+              "multiSelect"
+            ],
+            "additionalProperties": false
+          }
+        },
         "state": {
           "type": "string",
           "enum": [
@@ -198,6 +289,14 @@
         },
         "typable": {
           "type": "boolean"
+        },
+        "answer": {
+          "type": "string",
+          "minLength": 1
+        },
+        "toolUseId": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [
@@ -256,6 +355,42 @@
             "answered",
             "expired"
           ]
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "clientMessageId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "held",
+                  "not_sent",
+                  "sent"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "clientMessageId",
+              "state"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
@@ -331,9 +466,14 @@
             "enum": [
               "approve_bypass",
               "approve_manual",
-              "revise"
+              "revise",
+              "approve_auto"
             ]
           }
+        },
+        "toolUseId": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [

@@ -61,9 +61,9 @@ struct LabelPaletteTests {
         }
     }
 
-    @Test func theQuickPresetsAreAllInThePalette() {
-        #expect(LabelPalette.quick.count == LabelPalette.quickNames.count)
-        #expect(LabelPalette.quick.count >= 6)
+    @Test func theQuickColoursAreTheEightVividSystemColours() {
+        #expect(LabelPalette.quick.map(\.name) == ["Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink"])
+        #expect(Set(LabelPalette.quick.map(\.color)).count == LabelPalette.quick.count)
     }
 
     @Test func aColourIsHashAndSixUpperCaseHexDigitsOnTheWire() throws {

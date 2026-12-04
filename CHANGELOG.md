@@ -6,9 +6,456 @@ All notable changes to Fardesk are in this file. The format follows
 minor number, a fix the patch number, and every release ships a higher version than the one before.
 The daemon, the app and the command-line tool share one version and are updated together.
 
-## [Unreleased]
+## [4.43.0] - 2026-12-04
+
+### Added
+- Updates are signed: daemons install only release packages signed with the publisher key (see docs/RELEASE-SIGNING.md).
+- A hub's "could not reach" answer carries the optional field `lastAnswered`; the app shows the time in the phone's own time zone ("It last answered at 14:42.").
+
+### Changed
+- The app's privacy manifest declares the one collected data type: the push address the optional relay keeps (Device ID, app functionality, not linked, no tracking).
+- The hub tries an action for a computer it last saw away with one fresh check instead of refusing it from the old state; the action goes through when the computer answers.
+- A probe answer that breaks off half way counts as a late answer, not as a computer that is gone, and the hub's away and back log lines follow the state it reports.
+- The hub's message for an unreachable computer says plainly that the hub could not reach it.
 
 ### Fixed
+- Chat search, the folder finder and the tunnel retry no longer crash in debug builds (a compiler fault with a sleep closure as a default argument).
+
+## [4.42.1] - 2026-12-03
+
+### Fixed
+- The logos on the computer chips stand on the middle of the capital letters of the text beside them.
+
+## [4.42.0] - 2026-12-03
+
+### Added
+- Each computer chip shows the system of its computer as a logo in place of the status dot, in the dot's colours: the Apple logo, the logo of the Linux distribution, the Windows logo, or a plain computer when unknown.
+- The daemon reports its Linux distribution as the optional field `distro` of the machine info (feature `os-distro`).
+
+### Changed
+- The computer chips scroll sideways in one line again; the wrapping and folding of 4.41.0 are gone.
+
+## [4.41.0] - 2026-12-03
+
+### Added
+- The hub keeps a message for a computer that is away when the app asks, and delivers it once when the computer is back; the bubble says where the message waits.
+- The app keeps unsent messages on disk, so they survive a restart.
+- Dismiss on a "Needs you at the computer" wait clears it on every device; a new wait shows again; the dialog at the computer is untouched.
+
+### Changed
+- The computer chips wrap and go compact when that saves a line; more than five computers fold to four chips and "+N".
+
+### Fixed
+- A tap on a computer without chats now scrolls to its header.
+- A filter that hides all chats of a computer now says so.
+- The update swap ends by its own deadline, and the installer waits for the daemon after its last restart.
+
+## [4.40.0] - 2026-12-02
+
+### Added
+- The phone shows the words and choices of a dialog that no request describes, and types the chosen one.
+- The new-chat sheet says why an agent cannot start.
+
+### Changed
+- Button labels on cards wrap instead of being cut.
+- Checks and test runs are faster; no check was dropped.
+
+### Fixed
+- Under "Only chats that need you" the list shows exactly the chats the count counts.
+- Every process start of the daemon failed with a descriptor error when the tmux folder held thousands of stale socket files; the scan now holds at most 16 at a time.
+
+## [4.38.1] - 2026-12-02
+
+### Added
+- The daemon reads a dialog that no request describes and types a chosen answer only into that very dialog.
+
+### Changed
+- Chats that Fardesk starts use the classic terminal look.
+
+### Fixed
+- A long Bash dialog in the fullscreen look is proven by the end of its command before a phone answer is typed.
+
+## [4.38.0] - 2026-12-02
+
+### Changed
+- One card build for every "needs you" card: one frame, one button stack, one order rule.
+- Fix it is a full button everywhere, and its helper gets the chat going instead of only reporting.
+
+### Fixed
+- The chat header's state line fits between its buttons at 320 pt, and the failed-start card shows every way on.
+- A first message that a young chat refuses because a dialog is open waits and goes again.
+- A dialog taller than the terminal is read as far back as it reaches before a phone answer is typed.
+- The daemon looks up an agent's program at every start and reports one it cannot find; the installers write the user's own bin folder into the service's search path.
+
+## [4.37.1] - 2026-12-02
+
+### Changed
+- An update package is checked before and after it is unpacked (size, count and kinds of entries).
+- The sensitive actions ask Tailscale afresh.
+
+### Fixed
+- The Mac chat header shows its title once and its state line whole.
+
+## [4.37.0] - 2026-12-02
+
+### Changed
+- There is always one Coordinator: on the hub, or on the only computer when there is no hub. It is on by default with limited rights; `coordinator.enabled: false` turns it off.
+
+## [4.36.1] - 2026-12-02
+
+### Fixed
+- A name or picture the user asks for now shows; it is stored as the user's own choice.
+- The name request asks for a different name than the chat has; the same name twice is an error the app shows.
+- A request that the system refuses while the tunnel comes back is tried again after 0.25, 0.75 and 2 seconds; if it stays, the app says so in plain words.
+
+## [4.36.0] - 2026-12-02
+
+### Added
+- A bug report looks for an open issue first and can be added to it as a comment, only after the user's tap.
+
+### Changed
+- App, API routes and contract schema are split by responsibility; no change of meaning.
+
+## [4.35.0] - 2026-12-01
+
+### Changed
+- The Codex app-server path knows a third recorded Codex version.
+
+### Fixed
+- The selected chat row can be read in the dark look (its words were white on white on the iPad and the Mac).
+
+## [4.34.0] - 2026-12-01
+
+### Changed
+- A request answered at the terminal is matched only inside its dialog and on the whole path.
+- The relay is checked by every address it resolves to, and the connection goes to the checked address.
+- A member computer takes the master token from the hub only from the pinned Tailscale node.
+
+## [4.33.1] - 2026-12-01
+
+### Changed
+- The Codex app-server path knows Codex 0.172.0 next to 0.170.0.
+
+## [4.33.0] - 2026-12-01
+
+### Added
+- Full uninstall: a plain uninstall keeps the pairing, `--purge` removes config and state too, a state folder elsewhere is removed only when it carries Fardesk's marker, and `scripts/uninstall.sh` works after the program is gone.
+
+### Changed
+- The public security documents say what the code does.
+- A warning shows while signing is off and enforces nothing.
+- Failure records reach the Coordinator as data.
+
+### Fixed
+- The pairing route refuses a body that is not marked as JSON.
+- The model check of a terminal chat and the helper folder name are hardened.
+
+## [4.32.0] - 2026-12-01
+
+### Added
+- The Coordinator can file a bug report: the text is checked for private values, the user sees it whole and taps Send, or gets a prefilled link where the GitHub command line is not logged in. Daemon only.
+
+## [4.31.0] - 2026-12-01
+
+### Added
+- Approvals and questions of Codex chats can be answered from the phone; the switch is off by default.
+
+### Changed
+- The row being read stays put, and updates wait while a finger is on the feed.
+- Older messages load by themselves.
+
+## [4.30.0] - 2026-12-01
+
+### Changed
+- A tap on a folder in the new-chat sheet chooses it, and a new chat says how its start goes.
+- An answered question shows once; a settled plan keeps its row.
+- Every answer a computer gives to a fleet request has one size limit.
+
+### Fixed
+- The name prompt always renames a title that is shared with other chats.
+- Update All skips a computer that cannot prove its version.
+- Held messages go with a revoked sender.
+- The screen is read before a key is typed for a question.
+
+## [4.29.1] - 2026-12-01
+
+### Fixed
+- The daemon reads a process's start time in the C locale. On a computer set to German, from 1 December on no chat counted as running and every new chat failed.
+
+## [4.29.0] - 2026-12-01
+
+### Added
+- A plan approved from the phone closes its dialog in the terminal, and a plan that waits at the terminal is answered from the phone.
+
+### Changed
+- A working chat shows one moving sign of work and the running step's words once.
+- A message that is on its way keeps the app awake when it goes to the background.
+- Ticks follow state changes, buttons release softly, and the "new" pill counts new rows.
+
+### Fixed
+- The install waits for the daemon by the clock, up to 90 seconds, and says how long it took.
+- The report to the Coordinator takes only a real record id and a cleaned computer name.
+
+## [4.28.0] - 2026-12-01
+
+### Added
+- Setup and `fardeskd update` install only a verified package while a publisher key is trusted; the app passes the signature on.
+
+### Fixed
+- A message held by the cold question shows in the chat it went to, and the Coordinator follows a clear.
+- A new chat of an agent other than Claude Code has its reply field.
+- An empty new chat says that it waits for its first message, and the keyboard goes when a start fails.
+- A search hit keeps space above and below it at 320 pt.
+- No key is typed into a terminal that has two open requests.
+
+## [4.27.0] - 2026-12-01
+
+### Changed
+- The pairing chain is recorded: who opened a pairing window is kept, and a revoke also takes the devices that device paired.
+
+### Fixed
+- A tap on a chat row opens the chat again, and the rows have their own insets back.
+
+## [4.26.0] - 2026-12-01
+
+### Added
+- "Report to the Coordinator" on every failure of a computer.
+
+## [4.25.0] - 2026-12-01
+
+### Added
+- Signed update packages, checked before unpacking. The check is enforced only when a publisher key is trusted.
+
+## [4.24.0] - 2026-12-01
+
+### Added
+- Failure records on the computer, and a Coordinator tool to read them.
+
+### Changed
+- The README says what the push relay is and keeps.
+
+## [4.23.0] - 2026-12-01
+
+### Added
+- Chats that belong together get a family look: the same colour and emoji with a small variation; a look the user picked is never touched.
+- Licences in Settings.
+- Privacy manifests for the app's extensions, and the relay screen says what the relay keeps.
+
+### Fixed
+- Resend works on a message that holds only pictures.
+
+## [4.22.0] - 2026-12-01
+
+### Added
+- Every waiting permission can be allowed or denied from the phone: a request waits 12 hours instead of 15 minutes, a chat in a Ghostty tab is answered after a screen read, open requests survive a restart, and the card shows Deny and Allow first.
+- The phone shows a held message and a message that was not sent; a restart no longer sends a message twice.
+- Resend in the long-press menu of an own message.
+- `fardeskd uninstall` removes Fardesk from a computer with one command.
+
+## [4.20.0] - 2026-12-01
+
+### Added
+- The reply field grows from 35 to 98 pt (142 pt on iPad and Mac) and has a place for quote and edit banners.
+- Unsent text, pictures and files are kept per chat, also across a restart.
+- The row under every search result list opens the Coordinator with a prepared text that the user sends.
+
+### Changed
+- A lighter chat list: a row redraws only when its own content changes.
+
+## [4.19.0] - 2026-12-01
+
+### Added
+- Info in the long-press menu of a message shows each step of its way with the time and the reason of a wait or failure.
+
+### Changed
+- Small motion: the working dots pulse as a wave only while in view, the step that runs is named while a message waits behind it, the upload ring has no jump, and notices slide in.
+
+## [4.18.1] - 2026-11-30
+
+### Added
+- Find a folder in the new-chat sheet: a name searches, a path lists the folders inside.
+
+### Changed
+- Search ranks every match first, marks only the shown hits and shows at most 50 per section.
+
+## [4.18.0] - 2026-11-30
+
+### Added
+- The daemon browses folders by path.
+- "Generate name" sits on a row of its own under the name field.
+
+### Changed
+- The new-chat sheet has choices only and one Create button.
+- A failed start shows a card with a way on; a failed pi start says why.
+
+### Fixed
+- An empty chat is listed, can be ended and leaves no hidden process.
+
+## [4.17.5] - 2026-11-30
+
+### Changed
+- Fardesk asks before a message re-reads a cold chat, and waiting messages survive a restart.
+
+### Fixed
+- A new chat starts only in a folder of that computer and says which folder is missing; the sheet shows only that computer's folders.
+
+## [4.17.4] - 2026-11-30
+
+### Changed
+- The feed rebuilds once per burst of changes, and only a row added at the end animates.
+
+### Fixed
+- The "No machine answers" banner no longer flashes on start or resume.
+- A chat that is resumed after days of rest no longer shows a false stall alert.
+
+## [4.17.3] - 2026-11-30
+
+### Added
+- Pictures in a chat carry their size and a blur preview, reserve their space and fade in.
+- Rows are measured before they are drawn.
+
+### Changed
+- Search on the main list and in Older chats runs through one engine and no longer rebuilds the list under typed words.
+- The computer chips are navigation only, so the needs-you count shows once; New takes a tap on its whole capsule.
+
+## [4.17.2] - 2026-11-30
+
+### Added
+- A failed own message shows a red badge, "Not sent" and a tap to try again; the upload ring has Cancel.
+
+### Changed
+- A failed send says why; a slow upload has 15 minutes; the hub says why a forward failed.
+
+## [4.17.1] - 2026-11-30
+
+### Fixed
+- With a picture attached and the keyboard open, the reply field and Send are no longer hidden under the keyboard.
+- The reply field is empty after Send.
+- The feed follows a streamed answer again.
+- A message to an ended Coordinator chat resumes it, and a chat just created keeps its summary.
+- A cancelled follow ends cleanly.
+- A sleeping computer no longer fills the hub log.
+
+## [4.17.0] - 2026-11-30
+
+### Added
+- Measurements of how fast a chat feels: tap to rows drawn, send to bubble on screen, stream event to row drawn, and scroll smoothness.
+
+### Changed
+- The ring of a message that is being sent takes its turn from the shared motion presets.
+
+### Fixed
+- A running chat is recognised by the process start its record names.
+- The Coordinator survives a restart, and a message to an ended Coordinator chat resumes it.
+
+## [4.16.1] - 2026-11-30
+
+### Fixed
+- A chat in a second Claude home uses the account of that home and no longer inherits a login token from the daemon's environment.
+- The address check before an upload reads the whole build and treats a failed scan as an error.
+
+## [4.16.0] - 2026-11-26
+
+### Changed
+- A chat opens on its newest row, and the feed follows its end. Only the user's own scrolling stops the following.
+- Load earlier keeps the place while the older rows settle.
+- Delivery marks have two states: moving dots while the agent works, a hard edge under the header.
+
+## [4.15.2] - 2026-11-26
+
+### Changed
+- The line for a quiet turn takes its words from the same state as the check marks and shows only after 45 seconds of quiet.
+
+### Fixed
+- A long pasted message shows clean.
+- After a send the chat rests on its real end, also under a long own message.
+- A queued message says the true reason: it goes after the message above, the connection is slow, or the computer does not answer.
+- The chat's navigation bar has a solid background, so chat text no longer shows through the title.
+
+## [4.15.1] - 2026-11-26
+
+### Added
+- "Still working. Your message is read at the next step." under the last message while the agent works without a word.
+
+### Changed
+- A picture from a PNG source is sent as PNG only when that is the smaller file; a phone screenshot of 2,654 KB goes out as a JPEG of about 194 KB.
+
+### Fixed
+- A chat opened from the list is no longer blank or resting below its last row.
+- The daemon logs the message of an unexpected request error, not only its name.
+
+## [4.15.0] - 2026-11-26
+
+### Added
+- Change model: Actions > More > Change model lists Default and the computer's models and marks the current one. A chat the daemon started keeps the model across a resume.
+- A small muted agent mark under the time of every chat row.
+
+### Changed
+- The list header is one toolbar item with exactly four fixed icons (filter, Coordinator, notifications, settings), so nothing slides into an overflow menu at any width.
+- The filter menu names every item once: All, the agents, then homes only for an agent that has several.
+- About 95 texts are shorter, and "chat" replaces "session" in visible labels.
+- A faster chat: the feed no longer redraws on every scroll frame, an open chat fetches its newest page on return and on reconnect, and a message typed into a stopped chat is a bubble at once.
+- A haptic tap on every Actions item.
+
+### Fixed
+- The first prompt of every chat the daemon starts is streamed to the phone.
+- A Claude chat in the system temp folder is refused at once instead of starting a hidden chat.
+
+## [4.14.0] - 2026-11-25
+
+### Added
+- New chat asks which agent runs it when the computer has more than one: Claude Code, Codex or pi. A computer with
+  the Codex CLI starts Codex chats and takes messages for them (one `codex exec` turn at a time, sandbox from
+  `codex.sandbox`, default `workspace-write`); a computer with pi and `agents.pi.enabled` starts pi chats.
+
+### Fixed
+- One oversized or malformed stream frame from a paired device no longer ends the daemon.
+- Push through the relay works for every computer of a phone, not only the last one registered; a refused push no
+  longer removes the registration at once; cleared notifications no longer use up the hourly budget.
+- A message that failed over the network is sent again on its own; messages of one chat keep their order.
+- Logging out, a remote wipe and forgetting a machine clear the widget, the Live Activity and unsent messages.
+- App lock: nothing stays visible above the lock screen, and a cold start keeps notifications and the widget
+  redacted.
+- A tool that still runs is no longer shown as failed when a parallel tool finished first; a chat is not shown as
+  ended because of one unreadable poll; a crashed Codex chat no longer stays "working".
+- The hub passes what a newer machine sends through untouched, keeps revokes and device registrations for a machine
+  that is offline, and gives attachment downloads the same limits as uploads.
+- A `+` in a path or search text arrives as a `+`; long names with emoji are cut where the daemon cuts them.
+- Install: dependencies are installed next to the running daemon and swapped in only when complete; the launchd
+  job is never stopped for a file that cannot be loaded; Linux installs keep running after logout.
+- Many smaller fixes in the daemon, the app, the command-line tool and the setup scripts.
+
+## [4.11.3] - 2026-11-25
+
+### Fixed
+- New Session no longer fails while macOS waits for Allow on "node wants access to control Ghostty": without
+  Ghostty control (not yet allowed, refused, or the dialog still open) or without a running Ghostty, the chat starts
+  without a terminal tab and the app says why. The daemon asks once at start, so the dialog appears at install
+  time; error texts name the dialog and the System Settings path; the machine's settings show the state with
+  Check again; while the dialog waits, no further AppleScript calls pile up behind it (#157).
+- "Chat about this" on every question, also on one that waits at the computer: Escape goes to that terminal
+  first, then the message (#143).
+- The Mac app no longer hangs at launch behind a keychain password dialog (#156).
+
+## [4.7.0] - 2026-11-24
+
+### Changed
+- Snappier everywhere. In the app: approval, plan and question cards leave the moment they are answered; a working
+  chat no longer re-sorts the list on every line; coming back to the app never flickers to "Connecting"; pull to
+  refresh shows each machine as it answers; opening a chat asks the machine and reads its cache at the same time.
+  On the computer: new lines reach the phone through a file watcher, a finished turn and a delivered message update
+  the status at once, connections stay open between requests, the daemon answers sooner after a restart, and the
+  "done" notification comes after 8 seconds instead of 20 ("needs you at the computer" after 20 instead of 60).
+
+### Added
+- Emoji pictures: a chat without its own picture shows a big emoji with a small companion on a soft colour, a little
+  tilted, drawn by the app from the chat's id. Settings > Appearance > Pictures chooses between Emojis (the default)
+  and Abstract patterns.
+
+### Fixed
+- A release to TestFlight no longer stops on one dropped connection to App Store Connect: such a call is tried three times (#90).
+- A request that carries the machine token no longer starts two helper processes each time: the daemon remembers for a few seconds that Tailscale runs.
+- The daemon's error lines in its log carry a time, like its other lines (#128).
 - The command-line tool says why it cannot reach the daemon (Tailscale down, daemon not running after waiting a few
   seconds for a restart, request timed out, or the daemon's own error code and message) instead of always "no daemon answers" (#97).
 - Demo mode: the "Demo" tag no longer floats over the navigation bar and blocks zoom. The notice is content now: the
@@ -20,6 +467,20 @@ The daemon, the app and the command-line tool share one version and are updated 
   blank white button is gone.
 - Demo mode: what does nothing in the demo (Coordinator, Live Activity pin, notification switches, Add Machine, Delete
   machine, Log Out, the Devices section) is greyed out, decided in one place; what works stays enabled.
+
+## [4.6.0] - 2026-11-24
+
+### Added
+- Row actions happen at once: Remove from list, Pin, Unpin and End this chat change the list in the moment of the tap,
+  animated and with a haptic. The computer is told after; when it refuses, the change is undone and the list says why.
+  The same holds for a new name or colour, for the request cards (Allow, Deny, answers) and for the rows in Settings.
+- Chat pictures are colourful: a chat without its own picture shows a disc in one of twelve clear colours with a
+  pattern, so chats are told apart at a glance. A stopped chat shows its picture in grey.
+- A chat whose title does not say what it is about (it usually comes from the terminal tab) gets a short name of its
+  own, like chats that share a title already did. A fitting title is kept; your own name is never replaced.
+- The update notice says which machines can be updated, from which version to which, and what the update does. It
+  has a calm button and, below it, "Talk with the coordinator about this".
+- New app icon: a chat bubble with a desktop screen inside, on orange.
 
 ## [4.0.0] - 2026-11-21
 

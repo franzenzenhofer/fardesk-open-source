@@ -99,7 +99,7 @@ describe("POST /v1/hub/update-all", () => {
     const { hub } = await startRig({ version: "4.2.0", release: null }, { version: "4.3.0", release: null });
     const response = await updateAllOn(hub);
     expect(response.status).toBe(404);
-    expect(errorResponseSchema.parse(response.json).error.message).toContain("no machine with the newest version can give its release package");
+    expect(errorResponseSchema.parse(response.json).error.message).toContain("no machine can give a release package that verifies, so no machine was updated (Peer A: ");
   });
 });
 

@@ -2,57 +2,44 @@ import FardeskModels
 import FardeskStore
 import SwiftUI
 
-/// The card for a question or permission that was handed off to the computer: it names what the dialog asks and, when
-/// the daemon can type into that terminal, answers it from here. Orange, like every "needs you" state.
+/// The card for a question, permission or plan that was handed off to the computer: it names what the dialog asks and,
+/// when the daemon can type into that terminal, answers it from here. A chat that can be taken over has its one Take
+/// over button in the bottom area, not here. In the one card frame (`CardFrame`).
 struct TerminalRequestCard: View {
     @Environment(AppModel.self) private var model
     let presentation: TerminalRequestPresentation
     let ref: SessionRef
+    let session: SessionSummary
+    @State private var gate = PendingChoice()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(TerminalRequestPresentation.title, systemImage: FardeskSymbol.question)
-                .font(.headline)
-                .foregroundStyle(StateColor.needsYou)
-            Text(presentation.text)
-                .font(presentation.isPermission ? .system(.body, design: .monospaced) : .body)
-                .textSelection(.enabled)
-            if presentation.choices.isEmpty {
-                ForEach(presentation.options, id: \.self) { option in
-                    Text(option).font(.body).foregroundStyle(.secondary)
-                }
-            }
-            ForEach(presentation.choices, id: \.self) { choice in
-                Button { tap(choice) } label: { Text(label(choice)).frame(maxWidth: .infinity) }
-                    .buttonStyle(.fardeskSecondary)
-                    .controlSize(.large)
-            }
-            if let footnote = presentation.footnote {
-                Text(footnote).font(.footnote).foregroundStyle(.secondary)
+        CardFrame(face: .terminal(presentation, session: session, dismissable: model.dismissesWaits(on: ref.machineID)), ref: ref, gate: gate, perform: send) {
+            if let plan = presentation.plan {
+                Text(CardWords.readyToCode).font(.headline)
+                PlanText(plan: plan.plan)
+            } else if let details = presentation.details {
+                QuestionDetailsView(details: details) { option in optionRow(option) }
+            } else {
+                Text(presentation.text)
+                    .font(presentation.isPermission ? .system(.body, design: .monospaced) : .body)
+                    .textSelection(.enabled)
+                ForEach(presentation.options, id: \.self) { option in optionRow(option) }
             }
         }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: .rect(cornerRadius: 20))
         .disabledInDemo(.sessionActions)
     }
 
-    private func label(_ choice: TerminalRequestPresentation.Choice) -> String {
-        switch choice {
-        case .option(let option): option
-        case .allow: "Allow"
-        case .deny: "Deny"
+    /// An option of a question: a button when the daemon can type it, else words to read.
+    @ViewBuilder
+    private func optionRow(_ option: String) -> some View {
+        if presentation.choices.contains(.option(option)) {
+            CardChoiceButton(text: option, isBusy: gate.isChosen(option)) { send(.option(option)) }
+        } else {
+            Text(option).font(.body.weight(.semibold))
         }
     }
 
-    private func tap(_ choice: TerminalRequestPresentation.Choice) {
-        let id = presentation.requestID
-        Task {
-            switch choice {
-            case .option(let option): await model.answer(option, requestID: id, in: ref)
-            case .allow: await model.decide(.allow, requestID: id, in: ref)
-            case .deny: await model.decide(.deny, requestID: id, in: ref)
-            }
-        }
+    private func send(_ kind: CardButton.Kind) {
+        $gate.send(kind, requestID: presentation.requestID, in: ref, model: model)
     }
 }

@@ -7,12 +7,31 @@ extension Error {
         if case .transport? = self as? FardeskAPIError { true } else { false }
     }
 
+    /// The computer refused because of the state the chat is in (409).
+    var isConflict: Bool {
+        guard case .server(_, let response)? = self as? FardeskAPIError else { return false }
+        return response.error.code == .conflict
+    }
+
+    var isNotFound: Bool {
+        guard case .server(_, let response)? = self as? FardeskAPIError else { return false }
+        return response.error.code == .notFound
+    }
+
     /// The hub's sentence when a call was refused because the target machine is offline.
     public var machineOfflineMessage: String? {
         guard case .server(_, let response)? = self as? FardeskAPIError, response.error.code == .machineOffline else {
             return nil
         }
         return response.error.message
+    }
+
+    /// The hub's sentence plus when the computer last answered, in this device's time zone: "... It last answered at 14:42."
+    /// Without that time (an older hub, or no answer since the hub started) the hub's sentence alone.
+    public func machineOfflineNotice(timeZone: TimeZone = .current, now: Date = .now) -> String? {
+        guard let message = machineOfflineMessage else { return nil }
+        guard case .server(_, let response)? = self as? FardeskAPIError, let last = response.error.lastAnswered else { return message }
+        return "\(message) It last answered at \(OfflineReason.clock(last, timeZone: timeZone, now: now))."
     }
 }
 
@@ -33,6 +52,7 @@ extension AppModel {
     /// Polls the hub now and then every `hubPollInterval` until `stop()`.
     func startHubPolling() {
         hubPoll?.cancel()
+        hubFailureRun = nil
         let interval = configuration.hubPollInterval
         hubPoll = Task { [weak self] in
             while !Task.isCancelled {
@@ -43,18 +63,30 @@ extension AppModel {
     }
 
     /// Asks the hub who is online and applies the answer. An unreachable hub shows every machine
-    /// offline and says so in words; the poll gives up after `hubPollTimeout`, not the 15 s default.
+    /// offline and says so in words, but only after the hub failed for `hubFailureGrace`; the poll gives up after
+    /// `hubPollTimeout`, not the 15 s default.
     public func pollHub() async {
         guard let hub = access.hubEndpoint else { return }
         let started = Date()
         do {
-            let answer = try await access.api(for: hub, timeout: configuration.hubPollTimeout).hub()
+            let api = try access.api(for: hub, timeout: configuration.hubPollTimeout)
+            let answer = try await api.hub()
             knownHubName = answer.hub
+            hubFailureRun = nil
             setHubStatus(.reachable, since: started)
             applyHub(answer)
+            if outbox.hasKeptOnHub { await followKeptMessages(api) }
         } catch {
             handleHubFailure(error, since: started)
         }
+    }
+
+    /// Reads what became of the messages the hub keeps for an away computer (#261), only while there are some. A hub that
+    /// cannot say (an error) changes nothing: the next poll asks again.
+    private func followKeptMessages(_ api: FardeskAPI) async {
+        let asked = outbox.keptOnHubIDs
+        guard let list = try? await api.hubMessages() else { return }
+        outbox.applyHubOutcomes(list.messages, askedFor: asked)
     }
 
     /// The name shown for the hub: what the hub called itself, else its machine in the list, else its address.
@@ -99,11 +131,17 @@ extension AppModel {
                 try? state.apply(hub: info, on: machineID)
                 changed = true
             }
+            heardFrom(machineID)
             if before != nil, wasOnline != info.online {
                 recordEvent("hub", "\(info.name) went \(info.online ? "online" : "offline")\(info.problem.map { ": \($0)" } ?? "")", machineID: machineID)
             }
             guard let endpoint = endpoints.first(where: { $0.id == machineID }) else { continue }
-            if info.online, !wasOnline { Task { await flushOutbox(on: machineID) } }
+            if info.online, !wasOnline {
+                Task {
+                    await flushOutbox(on: machineID)
+                    sendKeptReports()
+                }
+            }
             if info.online, streams[machineID] == nil { openStream(for: endpoint) }
             if !info.online { closeStream(of: machineID) }
         }
@@ -114,12 +152,24 @@ extension AppModel {
         do {
             try state.markOffline(machineID: machineID, problem: problem, now: Date())
             persist(machineID)
+            heardFrom(machineID)
         } catch {
-            raise(ErrorText.message(machine: machineName(machineID), action: "update the machine state", error: error), area: "update the machine state", error: error, machineID: machineID)
+            raiseFailure(error, machineID: machineID, action: "update the machine state")
         }
     }
 
+    /// Takes the hub's list as the machine list. A machine the hub no longer lists is gone: its stream is closed (it
+    /// would reconnect forever and raise list notices), and everything held for it leaves memory and disk.
     private func adoptHubMachines(_ endpoints: [MachineEndpoint], added: [MachineEndpoint]) {
+        let listed = Set(endpoints.map(\.id))
+        for gone in machines.endpoints where !listed.contains(gone.id) {
+            forgetMachineInMemory(gone.id)
+            do {
+                try cacheWriter.forget(machineID: gone.id)
+            } catch {
+                raiseFailure(error, machineID: gone.id, action: "forget the machine")
+            }
+        }
         machines.replaceEndpoints(endpoints)
         state.sync(endpoints: endpoints)
         for endpoint in added {
@@ -131,7 +181,7 @@ extension AppModel {
 
     /// The hub refused the token (not revoked, not reachable): streams stop and the pairing screen asks for a new pairing link.
     private func signOutLocally(_ reason: String) {
-        stop()
+        suspendConnections()
         phase = .loggedOut
         loginError = reason
         recordEvent("hub", reason)
@@ -142,8 +192,18 @@ extension AppModel {
         if error.isDeviceMoved { return wipeEverything(reason: error.deviceMovedMessage) }
         if error.meansLoggedOut { return signOutLocally("The hub did not accept this login. Log in again.") }
         if error.isCancellation { return }
+        var run = hubFailureRun ?? HubFailureRun(startedAt: started)
+        run.recordFailure()
+        hubFailureRun = run
+        guard run.graceIsOver(grace: configuration.hubFailureGrace, now: Date()) else {
+            // Within the grace the last known state stays; the wait is written down once per run.
+            if run.isFirst {
+                recordEvent("hub", "the hub did not answer, waiting \(Int(configuration.hubFailureGrace)) s before saying so: \(ErrorText.detail(error))", since: started)
+            }
+            return
+        }
         let first = !(hubStatus?.isUnreachable ?? false)
-        setHubStatus(.unreachable(reason: ErrorText.detail(error)), since: started)
+        setHubStatus(.unreachable(reason: ErrorText.detail(error)), since: run.startedAt)
         if first { report(error, area: "reach the hub") }
         for endpoint in machines.endpoints { markOffline(endpoint.id, after: error) }
     }

@@ -11,11 +11,21 @@ public struct OutgoingAttachment: Sendable {
     public let source: Source
     public let mediaType: String
     public let filename: String
+    /// The picture-cache key under which the composer already stored the decoded picture, so the sent thumbnail
+    /// draws in its first frame. nil: the thumbnail decodes the bytes itself (`SentPictureKey`).
+    public let previewKey: String?
 
-    public init(source: Source, mediaType: String, filename: String) {
+    public init(source: Source, mediaType: String, filename: String, previewKey: String? = nil) {
         self.source = source
         self.mediaType = mediaType
         self.filename = filename
+        self.previewKey = previewKey
+    }
+
+    /// The name of the composer's picture `number` (from 1): "picture-1.jpg" for a JPEG, "picture-1.png" for a PNG.
+    /// A JPEG is named ".jpg", the daemon's own extension for it, so the stored file carries one extension only.
+    public static func pictureFilename(number: Int, mediaType: String) -> String {
+        "picture-\(number).\(mediaType.lowercased() == "image/png" ? "png" : "jpg")"
     }
 
     func bytes() throws -> Data {
@@ -37,6 +47,12 @@ public struct OutgoingMessage: Sendable {
     public init(text: String, attachments: [OutgoingAttachment] = []) {
         self.text = text
         self.attachments = attachments
+    }
+
+    /// Only the attachments, under the attachments-only line: what is left to send once the text went out another way
+    /// (the coordinator's first message is asked as a prompt; its files go to the new session afterwards).
+    var attachmentsOnly: OutgoingMessage {
+        OutgoingMessage(text: Self.attachmentsOnlyText, attachments: attachments)
     }
 
     /// Typing exactly `/clear` (nothing else) asks for a fresh conversation instead of sending text.

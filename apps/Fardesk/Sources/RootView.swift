@@ -6,6 +6,7 @@ struct RootView: View {
     @Environment(SessionCoordinator.self) private var coordinator
     @Environment(\.scenePhase) private var scenePhase
     @State private var isStopped = false
+    @State private var launchFinished = false
 
     var body: some View {
         Group {
@@ -15,16 +16,20 @@ struct RootView: View {
             case .loggedOut, .loggingIn: OnboardingView()
             }
         }
-        .task { await startModel() }
+        .frame(maxWidth: DebugFlags.width.map { CGFloat($0) })
+        .shrinksPicturesOnMemoryWarning()
+        .task(id: model.phase) { await finishLaunch() }
         .onChange(of: model.phase) { _, phase in
             coordinator.reset()
             if !model.isDemo { PlatformPush.phaseChanged(to: phase) }
+            if phase == .ready, !model.isDemo { AppServices.shared.lock.offerIfDue() }
         }
         .onChange(of: scenePhase) { _, phase in
             model.noteActivity(phase == .active ? .active : .away)
+            if phase == .background { PictureMemory.shrink() }
             guard model.phase == .ready else { return }
             if phase == .background {
-                model.stop()
+                stopForBackground()
                 isStopped = true
             } else if phase == .active, isStopped {
                 isStopped = false
@@ -33,8 +38,33 @@ struct RootView: View {
         }
     }
 
-    private func startModel() async {
-        while model.phase == .launching { try? await Task.sleep(for: .milliseconds(50)) }
+    /// Going to the background returns at once: the cache is written on its own queue, and iOS is asked for the
+    /// moment that write needs, so the last rows are on disk when the app is suspended. A message that is on its way
+    /// keeps the app awake until its answer came (at most `AppModel.sendsOnTheirWayWait`): it is not frozen half way.
+    private func stopForBackground() {
+        #if os(iOS)
+        let task = UIApplication.shared.beginBackgroundTask(withName: "Fardesk writes its cache")
+        model.stop()
+        let writer = model.cacheWriter
+        let drafts = model.drafts.writer
+        let outbox = model.outboxKeeper.writer
+        let model = model
+        Task.detached {
+            writer.flush()
+            drafts.flush()
+            outbox.flush()
+            await model.sendsOnTheirWayEnd()
+            await MainActor.run { UIApplication.shared.endBackgroundTask(task) }
+        }
+        #else
+        model.stop()
+        #endif
+    }
+
+    /// Runs once, the moment the phase first leaves `.launching`: the task restarts on every phase change, no polling.
+    private func finishLaunch() async {
+        guard model.phase != .launching, !launchFinished else { return }
+        launchFinished = true
         if !model.isDemo { PlatformPush.phaseChanged(to: model.phase) }
         #if DEBUG
         if model.phase != .ready, let link = UserDefaults.standard.string(forKey: "FardeskPairLink") {
@@ -42,11 +72,14 @@ struct RootView: View {
         }
         try? await Task.sleep(for: .seconds(1))
         showDebugScreen()
+        #if os(macOS)
+        DebugSnapshot.runIfAsked()
+        #endif
         #endif
     }
 
     #if DEBUG
-    /// Launch argument `-FardeskScreen new|settings`, `-FardeskOpenSession <id prefix>` (with `-FardeskScreen terminal` for the terminal sheet) opens that sheet, for screenshots without clicking.
+    /// Launch argument `-FardeskScreen new|settings|info`, `-FardeskOpenSession <id prefix>` (with `-FardeskScreen terminal` for the terminal sheet) opens that sheet, for screenshots without clicking.
     private func showDebugScreen() {
         switch UserDefaults.standard.string(forKey: "FardeskScreen") {
         case "new": coordinator.showsNewSession = true

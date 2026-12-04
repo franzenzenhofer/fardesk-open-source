@@ -14,14 +14,29 @@ public struct DialogPresentation: Equatable, Sendable {
     }
 
     public static let coldResumeKind = "cold_resume_quota"
-    static let unknownKindText = "Claude Code asks something this app version cannot show. Answer at the computer or update the app."
+    static let unknownKindText = "Claude Code asks something this app cannot show. Answer at the computer or update the app."
 
     public let title: String
     public let text: String
     public let buttons: [Button]
+    /// False for a dialog kind this app version cannot word.
+    public let isKnownKind: Bool
+    /// The words of the messages the daemon's own cold question still holds, in order (L-6): what an answer sends.
+    /// Empty for every other dialog, and from a daemon that sends no words.
+    public let heldTexts: [String]
+
+    /// A button that really answers the dialog ("Not now" of an unknown kind only closes the card).
+    public var hasAnswerControl: Bool { isKnownKind && !buttons.isEmpty }
+    /// Without an answer control the card offers Fix it (STATES.md: no dead end).
+    public var offersFixIt: Bool { !hasAnswerControl }
 
     public init(_ dialog: DialogActivity, now: Date) {
-        if dialog.dialogKind == Self.coldResumeKind {
+        isKnownKind = dialog.dialogKind == Self.coldResumeKind
+        heldTexts = (dialog.messages ?? []).compactMap { outcome in
+            guard outcome.state == .held, let text = outcome.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+            return text
+        }
+        if isKnownKind {
             title = "Resume this conversation?"
             text = Self.coldResumeText(dialog.payload, now: now)
             let focused = dialog.payload["focusedAction"]?.string
@@ -33,7 +48,8 @@ public struct DialogPresentation: Equatable, Sendable {
         }
     }
 
-    private static let dismiss = "dismiss"
+    /// "Not now": it closes the card and answers nothing.
+    static let dismiss = "dismiss"
 
     static func buttonTitle(_ choice: String) -> String {
         switch choice {
@@ -41,21 +57,31 @@ public struct DialogPresentation: Equatable, Sendable {
         case "new_conversation": "Start a new conversation"
         case "compact": "Resume from summary"
         case dismiss: "Not now"
+        case "discard": "Don't send"
         default: choice
         }
     }
 
-    /// "This conversation has been inactive for 3 h and is 426k tokens long. Resuming it will use about 12% of your
-    /// 5-hour usage limit." Each half is left out when the payload does not carry its numbers.
+    /// "This chat was idle for 3 h and holds 426k tokens. Resuming uses about 12% of your
+    /// 5-hour usage limit." Each half is left out when the payload does not carry its numbers. When the daemon asks itself
+    /// (`askedBy` "fardesk", #237) a message waits: the text says so, or says what failed when it asks again (`problem`).
     static func coldResumeText(_ payload: [String: JSONValue], now: Date) -> String {
         var sentences: [String] = []
         if let since = payload["inactiveSince"]?.number, let tokens = payload["contextTokens"]?.number {
             let idle = UsageLabels.idle(since: Date(timeIntervalSince1970: since / 1_000), now: now)
-            sentences.append("This conversation has been inactive for \(idle) and is \(UsageLabels.tokens(Int(tokens))) tokens long.")
+            sentences.append("This chat was idle for \(idle) and holds \(UsageLabels.tokens(SafeInt.clamped(tokens))) tokens.")
         }
         if let percent = payload["percentOfFiveHourLimit"]?.number {
-            sentences.append("Resuming it will use about \(Int(percent.rounded()))% of your 5-hour usage limit.")
+            sentences.append("Resuming uses about \(SafeInt.clamped(percent.rounded()))% of your 5-hour usage limit.")
+        }
+        if let problem = payload["problem"]?.string {
+            sentences.append(problem)
+        } else if payload["askedBy"]?.string == askedByDaemon {
+            sentences.append(waitingLine)
         }
         return sentences.joined(separator: " ")
     }
+
+    static let askedByDaemon = "fardesk"
+    static let waitingLine = "Your message waits until you choose."
 }

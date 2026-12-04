@@ -68,9 +68,15 @@ public final class CacheWriter: Sendable {
         }
     }
 
-    /// Writes everything pending now and returns when it is on disk.
+    /// Writes everything pending now and returns when it is on disk. It blocks the caller, so never on the main
+    /// thread while the user waits: tests and a termination that must have the files use it.
     public func flush() {
         queue.sync { writePending() }
+    }
+
+    /// Queues the write of everything pending on the writer queue and returns at once (the app goes to the background).
+    public func flushInBackground() {
+        queue.async { self.writePending() }
     }
 
     /// Drops everything pending, then runs `work` (the wipe) on the writer queue: no write can come after it.
@@ -79,6 +85,23 @@ public final class CacheWriter: Sendable {
             state.withLock { $0 = State() }
             try work()
         }
+    }
+
+    /// Forget-machine: drops what is pending for the machine, then deletes its files on the writer queue, so no queued
+    /// write brings them back.
+    public func forget(machineID: UUID) throws {
+        try queue.sync {
+            state.withLock { state in
+                Self.drop(machineID, from: &state.pending)
+                Self.drop(machineID, from: &state.written)
+            }
+            try cache.removeMachine(machineID)
+        }
+    }
+
+    private static func drop(_ machineID: UUID, from book: inout Book) {
+        book.snapshots[machineID] = nil
+        book.feeds = book.feeds.filter { $0.key.machineID != machineID }
     }
 
     private func enqueue(_ change: (inout Book, Book) -> Void) {
@@ -99,7 +122,7 @@ public final class CacheWriter: Sendable {
             state.pending = Book()
             return taken
         }
-        for snapshot in book.snapshots.values { attempt("cache the sessions") { try cache.save(snapshot) } record: { $0.snapshots[snapshot.machineID] = snapshot } }
+        for snapshot in book.snapshots.values { attempt("cache the chats") { try cache.save(snapshot) } record: { $0.snapshots[snapshot.machineID] = snapshot } }
         for (key, feed) in book.feeds {
             attempt("cache the activity") { try cache.saveFeed(feed, machineID: key.machineID, sessionID: key.sessionID) } record: { $0.feeds[key] = feed }
         }

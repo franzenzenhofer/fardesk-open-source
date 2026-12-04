@@ -52,10 +52,10 @@ describe("waitForAddress", () => {
     expect(lines).toEqual([]);
   });
 
-  it("doubles the pause from 2 s up to the 60 s cap", async () => {
+  it("doubles the pause from 2 s up to the 5 s cap, so a daemon that starts before Tailscale follows it within seconds", async () => {
     const { watch, pauses } = rig((call) => (call < 8 ? { kind: "stopped" } : running("100.64.0.4")), { ...DEFAULT_TAILNET_TIMING });
     await waitForAddress(watch);
-    expect(pauses).toEqual([2000, 4000, 8000, 16_000, 32_000, 60_000, 60_000, 60_000]);
+    expect(pauses).toEqual([2000, 4000, 5000, 5000, 5000, 5000, 5000, 5000]);
   });
 
   it("returns null when told to stop", async () => {

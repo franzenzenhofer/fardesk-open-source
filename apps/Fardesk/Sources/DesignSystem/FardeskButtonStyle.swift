@@ -16,9 +16,11 @@ enum FardeskButtonRole {
 /// button; nothing changes on hover.
 struct FardeskButtonStyle: ButtonStyle {
     let role: FardeskButtonRole
+    /// A taller button than the usual 50 pt (Create chat at the bottom of the New chat sheet: 56 pt).
+    var minHeight: CGFloat?
 
     func makeBody(configuration: Configuration) -> some View {
-        FardeskButtonBody(role: role, configuration: configuration)
+        FardeskButtonBody(role: role, minHeight: minHeight, configuration: configuration)
     }
 }
 
@@ -27,6 +29,7 @@ struct FardeskButtonStyle: ButtonStyle {
 private struct FardeskButtonBody: View {
     @Environment(\.colorScheme) private var scheme
     let role: FardeskButtonRole
+    let minHeight: CGFloat?
     let configuration: ButtonStyleConfiguration
 
     private var ink: Color { scheme == .dark ? .white : .black }
@@ -36,14 +39,21 @@ private struct FardeskButtonBody: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: isChip ? 22 : 12, style: .continuous)
         configuration.label
-            .font(isChip ? .subheadline.weight(.semibold) : .body.weight(.semibold))
+            .font(font)
             .foregroundStyle(text)
             .padding(.horizontal, isChip ? 14 : 20)
             .padding(.vertical, isChip ? 10 : 12)
-            .frame(minWidth: isChip ? 44 : 88, minHeight: isChip ? 44 : 50)
+            .frame(minWidth: isChip ? 44 : 88, minHeight: minHeight ?? (isChip ? 44 : 50))
             .background(fill, in: shape)
-            .opacity(configuration.isPressed ? 0.7 : 1)
+            .pressLook(configuration.isPressed)
             .contentShape(shape)
+    }
+
+    private var font: Font {
+        switch role {
+        case .chip: .subheadline.weight(.semibold)
+        case .primary, .secondary, .destructive: .body.weight(.semibold)
+        }
     }
 
     private var fill: Color {
@@ -60,6 +70,30 @@ private struct FardeskButtonBody: View {
         case .destructive: StateColor.broken
         }
     }
+}
+
+/// A button that floats over tappable content (New over the chat list, #215): the whole capsule is the button. Its
+/// padding, size, glass and tap shape are part of the button itself, never put around it from outside, and the tap
+/// area reaches `reach` beyond the capsule, so a thumb on the rim never opens the row behind it.
+struct FloatingButtonStyle: ButtonStyle {
+    static let minHeight: CGFloat = 56
+    static let minWidth: CGFloat = 112
+    static let reach: CGFloat = 8
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline)
+            .padding(.horizontal, 20)
+            .frame(minWidth: Self.minWidth, minHeight: Self.minHeight)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .pressLook(configuration.isPressed)
+            .padding(Self.reach)
+            .contentShape(.capsule)
+    }
+}
+
+extension ButtonStyle where Self == FloatingButtonStyle {
+    static var fardeskFloating: FloatingButtonStyle { FloatingButtonStyle() }
 }
 
 extension ButtonStyle where Self == FardeskButtonStyle {

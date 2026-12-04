@@ -1,0 +1,13 @@
+{
+  "name": "Laptop",
+  "online": false,
+  "hub": false,
+  "lastSeen": null,
+  "latencyMs": null,
+  "problem": "not checked yet",
+  "detail": null,
+  "sessions": 0,
+  "waiting": 0,
+  "working": 0,
+  "reason": "unknown"
+}

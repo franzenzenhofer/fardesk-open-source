@@ -13,28 +13,49 @@ extension AppModel {
         do {
             _ = try state.machine(id: machineID)
         } catch {
-            return raise(ErrorText.message(machine: machineName(machineID), action: "update the sessions", error: error), area: "update the sessions", error: error, machineID: machineID)
+            return raiseFailure(error, machineID: machineID, action: "update the chats")
         }
+        if let resolved = PushWithdrawal.requestID(resolvedBy: activity) { onRequestResolved?(resolved) }
         guard feeds.upsert(activity, for: ref) else { return }
+        feeds.box(for: ref).noteStreamed(at: Date())
         scheduleFeedSave(ref)
         reconcileOutbox(ref)
         rowsArrived(for: ref)
         onFeedChange?(ref, feeds.feed(for: ref))
     }
 
+    /// Notes the chat as opened and drops the rows of chats beyond the recent ones from memory, after writing what is
+    /// not on disk yet. The pending outbox lives in `outbox`, not in the feed, so it is not touched.
+    func trimFeeds(opening ref: SessionRef) {
+        feeds.markOpened(ref)
+        let stale = feeds.evictionCandidates()
+        guard !stale.isEmpty else { return }
+        if stale.contains(where: dirtyFeeds.contains) {
+            flushFeeds()
+            cacheWriter.flushInBackground()
+        }
+        feeds.evict(stale)
+    }
+
     /// Puts the cached rows of a session on screen, unless it already shows some.
     func restoreCachedFeed(_ ref: SessionRef) async {
+        feedCacheReads += 1
         let cache = configuration.cache
         let snapshot = await Task.detached { cache.loadFeed(machineID: ref.machineID, sessionID: ref.sessionID) }.value
         guard let snapshot else { return }
         feeds.restore(snapshot, for: ref)
     }
 
-    /// Folds the newest page into the shown rows and writes the result to the cache soon.
-    func refreshFeed(with page: ActivityPage, of ref: SessionRef) {
+    /// Folds the newest page into the shown rows and writes the result to the cache soon. `generation` is the chat's
+    /// stream count when the read started: when the stream delivered rows since, the page is older than what is shown
+    /// and only adds the rows the feed does not hold yet (see `AppModel+Generations.swift`). `load`: what the open screen
+    /// makes of it (`FeedLoadRequest`): a chat opened or reloaded, or the newest page read again (back online).
+    func refreshFeed(with page: ActivityPage, of ref: SessionRef, readAt generation: Int, as load: FeedLoadRequest = .newest) {
         Breadcrumbs.mark("refresh feed")
         defer { Breadcrumbs.mark("idle") }
-        if feeds.refresh(with: page, for: ref) {
+        let changed = feedGeneration(ref) == generation
+            ? feeds.refresh(with: page, for: ref, as: load) : feeds.fillIn(from: page, for: ref, as: load)
+        if changed {
             scheduleFeedSave(ref)
             onFeedChange?(ref, feeds.feed(for: ref))
         }

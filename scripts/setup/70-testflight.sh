@@ -12,7 +12,9 @@ fardesk_require ASC_APP_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_PATH FARDESK_TEAM_ID
 [[ -f "$ASC_KEY_PATH" ]] || die "the key file $ASC_KEY_PATH does not exist"
 ok "key file $ASC_KEY_PATH"
 
-if bundle="$(bash "$REPO_ROOT/scripts/asc-env.sh" GET "/v1/apps/$ASC_APP_ID" 2>&1 | jq -r '.data.attributes.bundleId' 2> /dev/null)" && [[ "$bundle" == "$FARDESK_BUNDLE_PREFIX.fardesk" ]]; then
+# The JSON comes from stdout only; a retry notice of asc.mjs goes to the terminal's stderr and cannot break jq.
+answer="$(bash "$REPO_ROOT/scripts/asc-env.sh" GET "/v1/apps/$ASC_APP_ID")" || answer=""
+if bundle="$(jq -r '.data.attributes.bundleId' <<< "$answer" 2> /dev/null)" && [[ "$bundle" == "$FARDESK_BUNDLE_PREFIX.fardesk" ]]; then
   ok "App Store Connect app $ASC_APP_ID has the bundle id $bundle"
 else
   problem "App Store Connect does not return app $ASC_APP_ID with the bundle id $FARDESK_BUNDLE_PREFIX.fardesk (got \"${bundle:-nothing}\")"

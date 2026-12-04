@@ -8,13 +8,17 @@ import {
   revokeResultFixtures,
 } from "./fixturesAuth.js";
 import { activityDetailFixtures } from "./fixturesDetail.js";
-import { activityFixtures, activityPageFixtures } from "./fixturesActivity.js";
+import { activityFixtures, activityPageFixtures, agentRequestActivityFixtures, coldAskActivityFixtures, heldMessageActivityFixtures } from "./fixturesActivity.js";
 import {
   actionResultFixtures,
   coordinatorRequestFixtures,
   answerRequestFixtures,
+  chatRequestFixtures,
+  nameResultFixtures,
   dialogAnswerRequestFixtures,
+  setModelRequestFixtures,
   deviceRequestFixtures,
+  pushRelayRequestFixtures,
   errorResponseFixtures,
   messageRequestFixtures,
   muteRequestFixtures,
@@ -30,8 +34,10 @@ import {
   folderSearchFixtures,
   coordinatorStateFixtures,
 } from "./fixturesRequests.js";
-import { machineFixtures, sessionSummaryFixtures } from "./fixturesSessions.js";
+import { machineFixtures, machineHealthFixtures, sessionSummaryFixtures } from "./fixturesSessions.js";
 import { streamEventFixtures } from "./fixturesStream.js";
+import { screenDialogAnswerRequestFixtures, screenDialogResultFixtures } from "./fixturesScreenDialog.js";
+import { dismissAttentionRequestFixtures } from "./fixturesAttention.js";
 import {
   attachmentResultFixtures,
   ghosttyProbeResultFixtures,
@@ -42,13 +48,15 @@ import {
   telemetryReportFixtures,
   telemetryResultFixtures,
 } from "./fixturesRound2.js";
-import { hiddenSessionListFixtures, hubMachineFixtures, hubStateFixtures, machineUpdateResultFixtures, notificationPauseRequestFixtures, notificationStateFixtures, updateAllResultFixtures } from "./fixturesRound3.js";
+import { hiddenSessionListFixtures, hubMachineFixtures, hubMessageListFixtures, hubStateFixtures, machineUpdateResultFixtures, notificationPauseRequestFixtures, notificationStateFixtures, updateAllResultFixtures } from "./fixturesRound3.js";
+import { machineNameRequestFixtures } from "./fixturesMachineName.js";
 import type { ContractFixtures } from "./fixtureTypes.js";
 
 export const contractFixtures: ContractFixtures = {
   Machine: machineFixtures,
+  MachineHealth: machineHealthFixtures,
   SessionSummary: sessionSummaryFixtures,
-  Activity: activityFixtures,
+  Activity: { ...activityFixtures, ...coldAskActivityFixtures, ...agentRequestActivityFixtures, ...heldMessageActivityFixtures },
   ActivityPage: activityPageFixtures,
   ActivityDetail: activityDetailFixtures,
   RecentFolders: recentFoldersFixtures,
@@ -65,16 +73,24 @@ export const contractFixtures: ContractFixtures = {
   TelemetryList: telemetryListFixtures,
   PermissionRequest: permissionRequestFixtures,
   AnswerRequest: answerRequestFixtures,
+  ChatRequest: chatRequestFixtures,
   DialogAnswerRequest: dialogAnswerRequestFixtures,
+  ScreenDialogResult: screenDialogResultFixtures,
+  ScreenDialogAnswerRequest: screenDialogAnswerRequestFixtures,
+  SetModelRequest: setModelRequestFixtures,
   MuteRequest: muteRequestFixtures,
+  DismissAttentionRequest: dismissAttentionRequestFixtures,
   LabelRequest: labelRequestFixtures,
+  MachineNameRequest: machineNameRequestFixtures,
   LabelPalette: labelPaletteFixtures,
   NewSessionRequest: newSessionRequestFixtures,
   CoordinatorRequest: coordinatorRequestFixtures,
   DeviceRequest: deviceRequestFixtures,
+  PushRelayRequest: pushRelayRequestFixtures,
   ActionResult: actionResultFixtures,
   HubMachine: hubMachineFixtures,
   HubState: hubStateFixtures,
+  HubMessageList: hubMessageListFixtures,
   MachineUpdateResult: machineUpdateResultFixtures,
   UpdateAllResult: updateAllResultFixtures,
   NotificationPauseRequest: notificationPauseRequestFixtures,
@@ -82,6 +98,7 @@ export const contractFixtures: ContractFixtures = {
   HiddenSessionList: hiddenSessionListFixtures,
   OkResult: okResultFixtures,
   ImageResult: imageResultFixtures,
+  NameResult: nameResultFixtures,
   MessageResult: messageResultFixtures,
   ErrorResponse: errorResponseFixtures,
   StreamEvent: streamEventFixtures,

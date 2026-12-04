@@ -1,7 +1,6 @@
 import CoreGraphics
+import FardeskStore
 import Foundation
-import ImageIO
-import UniformTypeIdentifiers
 
 /// Decoding, downscaling and JPEG encoding of a chat's own image. Pure functions with no UI types, so they run
 /// on any thread; callers keep them off the main thread.
@@ -15,32 +14,14 @@ enum ChatImageCodec {
 
     /// The picked or photographed image as a JPEG for upload: long side at most 512 px, quality 0.8.
     static func uploadJPEG(from data: Data) -> Data? {
-        guard let image = downscaled(from: data, longSide: uploadLongSide) else { return nil }
-        return jpeg(image, quality: uploadQuality)
+        guard let image = ImageCodec.downscaled(from: data, longSide: uploadLongSide) else { return nil }
+        return ImageCodec.jpeg(image, quality: uploadQuality)
     }
 
     /// The centre square of the image at `cacheSide` px, ready to draw in the list.
     static func square(from data: Data) -> CGImage? {
-        guard let image = downscaled(from: data, longSide: cacheSide * 2) else { return nil }
+        guard let image = ImageCodec.downscaled(from: data, longSide: cacheSide * 2) else { return nil }
         return square(image, side: cacheSide)
-    }
-
-    static func downscaled(from data: Data, longSide: Int) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: longSide,
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-    }
-
-    static func jpeg(_ image: CGImage, quality: Double) -> Data? {
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
-        return CGImageDestinationFinalize(destination) ? output as Data : nil
     }
 
     private static func square(_ image: CGImage, side: Int) -> CGImage? {

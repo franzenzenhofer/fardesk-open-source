@@ -1,0 +1,37 @@
+{
+  "type": "activity",
+  "sessionId": "sess_7f3a91",
+  "activity": {
+    "id": "act_0022",
+    "ts": "2026-11-14T09:04:20.000Z",
+    "kind": "question",
+    "requestId": "req_a6",
+    "text": "Send this email now?",
+    "options": [
+      "SEND",
+      "Do not send"
+    ],
+    "questions": [
+      {
+        "text": "Send this email now?",
+        "options": [
+          "SEND",
+          "Do not send"
+        ],
+        "multiSelect": false,
+        "header": "Send",
+        "optionDetails": [
+          {
+            "label": "SEND",
+            "description": "Sends the email as shown.",
+            "preview": "To: someone@example.com\nSubject: Re: Export settings\n\nHello,\n\nhere are the export settings we agreed on.\n\nBest regards"
+          },
+          {
+            "label": "Do not send"
+          }
+        ]
+      }
+    ],
+    "state": "pending"
+  }
+}

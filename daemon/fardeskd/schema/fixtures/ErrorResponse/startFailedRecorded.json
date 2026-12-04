@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "conflict",
+    "message": "Pi ended while starting: no provider is set up",
+    "failureId": "f-0b7d2e94c1a85f36"
+  }
+}

@@ -8,16 +8,16 @@
     "name": "Studio",
     "hostname": "studio.demo.invalid",
     "os": "macos",
-    "version": "4.3.0",
+    "version": "4.10.0",
     "claudeVersion": "2.1.325",
-    "sessionsCount": 3,
+    "sessionsCount": 6,
     "models": [
      "claude-opus-5-5",
      "claude-sonnet-5-5"
     ],
     "ghosttyAutomation": "ok",
     "allowBypass": true,
-    "coordinatorEnabled": false,
+    "coordinatorEnabled": true,
     "homes": [
      "Personal",
      "Work"
@@ -26,7 +26,18 @@
      "chat-image",
      "self-update",
      "cold-last-turn",
-     "plan-approval"
+     "plan-approval",
+     "question-parts",
+     "question-previews",
+     "question-notes",
+     "generate-name",
+     "tasklist",
+     "open-terminal",
+     "start-empty",
+     "chat-emoji",
+     "machine-display-name",
+     "screen-dialogs",
+     "dismiss-attention"
     ],
     "update": {
      "state": "idle",
@@ -61,9 +72,9 @@
     "name": "Laptop",
     "hostname": "laptop.demo.invalid",
     "os": "macos",
-    "version": "4.3.0",
+    "version": "4.10.0",
     "claudeVersion": "2.1.325",
-    "sessionsCount": 4,
+    "sessionsCount": 5,
     "models": [
      "claude-opus-5-5",
      "claude-sonnet-5-5"
@@ -78,7 +89,16 @@
      "chat-image",
      "self-update",
      "cold-last-turn",
-     "plan-approval"
+     "plan-approval",
+     "question-parts",
+     "question-previews",
+     "question-notes",
+     "generate-name",
+     "tasklist",
+     "open-terminal",
+     "start-empty",
+     "chat-emoji",
+     "machine-display-name"
     ],
     "update": {
      "state": "idle",
@@ -113,9 +133,10 @@
     "name": "Build server",
     "hostname": "build-server.demo.invalid",
     "os": "linux",
-    "version": "4.3.0",
+    "distro": "ubuntu",
+    "version": "4.10.0",
     "claudeVersion": "2.1.325",
-    "sessionsCount": 2,
+    "sessionsCount": 3,
     "models": [
      "claude-opus-5-5",
      "claude-sonnet-5-5"
@@ -130,7 +151,16 @@
      "chat-image",
      "self-update",
      "cold-last-turn",
-     "plan-approval"
+     "plan-approval",
+     "question-parts",
+     "question-previews",
+     "question-notes",
+     "generate-name",
+     "tasklist",
+     "open-terminal",
+     "start-empty",
+     "chat-emoji",
+     "machine-display-name"
     ],
     "update": {
      "state": "idle",
@@ -153,6 +183,380 @@
      "agoSec": 2400
     }
    ]
+  },
+  {
+   "key": "slow",
+   "machine": {
+    "contractVersion": 4,
+    "name": "Busy Mini",
+    "hostname": "slow.demo.invalid",
+    "os": "macos",
+    "version": "4.10.0",
+    "claudeVersion": "2.1.325",
+    "sessionsCount": 0,
+    "models": [
+     "claude-opus-5-5",
+     "claude-sonnet-5-5"
+    ],
+    "ghosttyAutomation": "ok",
+    "allowBypass": true,
+    "coordinatorEnabled": false,
+    "homes": [
+     "Personal"
+    ],
+    "features": [
+     "chat-image",
+     "self-update",
+     "cold-last-turn",
+     "plan-approval",
+     "question-parts",
+     "question-previews",
+     "question-notes",
+     "generate-name",
+     "tasklist",
+     "open-terminal",
+     "start-empty",
+     "chat-emoji",
+     "machine-display-name"
+    ],
+    "update": {
+     "state": "idle",
+     "message": null,
+     "version": null,
+     "packageSha256": null,
+     "at": null
+    },
+    "tailscale": {
+     "state": "running"
+    }
+   },
+   "folders": [],
+   "hub": {
+    "name": "Busy Mini",
+    "online": true,
+    "hub": false,
+    "lastSeenAgoSec": 4,
+    "latencyMs": null,
+    "problem": "This computer is slow to answer, still trying.",
+    "detail": "no answer within 5 s",
+    "reason": "slow",
+    "sessions": 0,
+    "waiting": 0,
+    "working": 0,
+    "os": "macos"
+   }
+  },
+  {
+   "key": "notontailscale",
+   "machine": {
+    "contractVersion": 4,
+    "name": "Sleepy iMac",
+    "hostname": "notontailscale.demo.invalid",
+    "os": "macos",
+    "version": "4.10.0",
+    "claudeVersion": "2.1.325",
+    "sessionsCount": 0,
+    "models": [
+     "claude-opus-5-5",
+     "claude-sonnet-5-5"
+    ],
+    "ghosttyAutomation": "ok",
+    "allowBypass": true,
+    "coordinatorEnabled": false,
+    "homes": [
+     "Personal"
+    ],
+    "features": [
+     "chat-image",
+     "self-update",
+     "cold-last-turn",
+     "plan-approval",
+     "question-parts",
+     "question-previews",
+     "question-notes",
+     "generate-name",
+     "tasklist",
+     "open-terminal",
+     "start-empty",
+     "chat-emoji",
+     "machine-display-name"
+    ],
+    "update": {
+     "state": "idle",
+     "message": null,
+     "version": null,
+     "packageSha256": null,
+     "at": null
+    },
+    "tailscale": {
+     "state": "running"
+    }
+   },
+   "folders": [],
+   "hub": {
+    "name": "Sleepy iMac",
+    "online": false,
+    "hub": false,
+    "lastSeenAgoSec": 300,
+    "latencyMs": null,
+    "problem": "This computer is not on Tailscale or is asleep.",
+    "detail": "tailscale status: peer Online=false",
+    "reason": "not-on-tailscale",
+    "sessions": 0,
+    "waiting": 0,
+    "working": 0,
+    "os": "macos"
+   }
+  },
+  {
+   "key": "notreachable",
+   "machine": {
+    "contractVersion": 4,
+    "name": "Travel Laptop",
+    "hostname": "notreachable.demo.invalid",
+    "os": "macos",
+    "version": "4.10.0",
+    "claudeVersion": "2.1.325",
+    "sessionsCount": 0,
+    "models": [
+     "claude-opus-5-5",
+     "claude-sonnet-5-5"
+    ],
+    "ghosttyAutomation": "ok",
+    "allowBypass": true,
+    "coordinatorEnabled": false,
+    "homes": [
+     "Personal"
+    ],
+    "features": [
+     "chat-image",
+     "self-update",
+     "cold-last-turn",
+     "plan-approval",
+     "question-parts",
+     "question-previews",
+     "question-notes",
+     "generate-name",
+     "tasklist",
+     "open-terminal",
+     "start-empty",
+     "chat-emoji",
+     "machine-display-name"
+    ],
+    "update": {
+     "state": "idle",
+     "message": null,
+     "version": null,
+     "packageSha256": null,
+     "at": null
+    },
+    "tailscale": {
+     "state": "running"
+    }
+   },
+   "folders": [],
+   "hub": {
+    "name": "Travel Laptop",
+    "online": false,
+    "hub": false,
+    "lastSeenAgoSec": 7200,
+    "latencyMs": null,
+    "problem": "This computer is not reachable. It may be asleep, offline or without Tailscale.",
+    "detail": "cannot connect (EHOSTUNREACH)",
+    "reason": "not-reachable",
+    "sessions": 0,
+    "waiting": 0,
+    "working": 0,
+    "os": "macos"
+   }
+  },
+  {
+   "key": "daemondown",
+   "machine": {
+    "contractVersion": 4,
+    "name": "Home server",
+    "hostname": "daemondown.demo.invalid",
+    "os": "linux",
+    "distro": "fedora",
+    "version": "4.10.0",
+    "claudeVersion": "2.1.325",
+    "sessionsCount": 0,
+    "models": [
+     "claude-opus-5-5",
+     "claude-sonnet-5-5"
+    ],
+    "ghosttyAutomation": "ok",
+    "allowBypass": true,
+    "coordinatorEnabled": false,
+    "homes": [
+     "Personal"
+    ],
+    "features": [
+     "chat-image",
+     "self-update",
+     "cold-last-turn",
+     "plan-approval",
+     "question-parts",
+     "question-previews",
+     "question-notes",
+     "generate-name",
+     "tasklist",
+     "open-terminal",
+     "start-empty",
+     "chat-emoji",
+     "machine-display-name"
+    ],
+    "update": {
+     "state": "idle",
+     "message": null,
+     "version": null,
+     "packageSha256": null,
+     "at": null
+    },
+    "tailscale": {
+     "state": "running"
+    }
+   },
+   "folders": [],
+   "hub": {
+    "name": "Home server",
+    "online": false,
+    "hub": false,
+    "lastSeenAgoSec": 2400,
+    "latencyMs": null,
+    "problem": "Fardesk is not running on this computer.",
+    "detail": "connection refused (ECONNREFUSED)",
+    "reason": "daemon-not-running",
+    "sessions": 0,
+    "waiting": 0,
+    "working": 0,
+    "os": "linux",
+    "distro": "fedora"
+   }
+  },
+  {
+   "key": "refused",
+   "machine": {
+    "contractVersion": 4,
+    "name": "Old Laptop",
+    "hostname": "refused.demo.invalid",
+    "os": "macos",
+    "version": "4.10.0",
+    "claudeVersion": "2.1.325",
+    "sessionsCount": 0,
+    "models": [
+     "claude-opus-5-5",
+     "claude-sonnet-5-5"
+    ],
+    "ghosttyAutomation": "ok",
+    "allowBypass": true,
+    "coordinatorEnabled": false,
+    "homes": [
+     "Personal"
+    ],
+    "features": [
+     "chat-image",
+     "self-update",
+     "cold-last-turn",
+     "plan-approval",
+     "question-parts",
+     "question-previews",
+     "question-notes",
+     "generate-name",
+     "tasklist",
+     "open-terminal",
+     "start-empty",
+     "chat-emoji",
+     "machine-display-name"
+    ],
+    "update": {
+     "state": "idle",
+     "message": null,
+     "version": null,
+     "packageSha256": null,
+     "at": null
+    },
+    "tailscale": {
+     "state": "running"
+    }
+   },
+   "folders": [],
+   "hub": {
+    "name": "Old Laptop",
+    "online": false,
+    "hub": false,
+    "lastSeenAgoSec": 93600,
+    "latencyMs": null,
+    "problem": "This computer no longer accepts the hub. Link it again.",
+    "detail": "refused the hub's token (HTTP 401)",
+    "reason": "refused",
+    "sessions": 0,
+    "waiting": 0,
+    "working": 0,
+    "os": "macos"
+   }
+  },
+  {
+   "key": "unknown",
+   "machine": {
+    "contractVersion": 4,
+    "name": "New Studio",
+    "hostname": "unknown.demo.invalid",
+    "os": "macos",
+    "version": "4.10.0",
+    "claudeVersion": "2.1.325",
+    "sessionsCount": 0,
+    "models": [
+     "claude-opus-5-5",
+     "claude-sonnet-5-5"
+    ],
+    "ghosttyAutomation": "ok",
+    "allowBypass": true,
+    "coordinatorEnabled": false,
+    "homes": [
+     "Personal"
+    ],
+    "features": [
+     "chat-image",
+     "self-update",
+     "cold-last-turn",
+     "plan-approval",
+     "question-parts",
+     "question-previews",
+     "question-notes",
+     "generate-name",
+     "tasklist",
+     "open-terminal",
+     "start-empty",
+     "chat-emoji",
+     "machine-display-name"
+    ],
+    "update": {
+     "state": "idle",
+     "message": null,
+     "version": null,
+     "packageSha256": null,
+     "at": null
+    },
+    "tailscale": {
+     "state": "running"
+    }
+   },
+   "folders": [],
+   "hub": {
+    "name": "New Studio",
+    "online": false,
+    "hub": false,
+    "lastSeenAgoSec": null,
+    "latencyMs": null,
+    "problem": "not checked yet",
+    "detail": null,
+    "reason": "unknown",
+    "sessions": 0,
+    "waiting": 0,
+    "working": 0,
+    "os": "macos"
+   }
   }
  ],
  "sessions": [
@@ -178,11 +582,37 @@
      "color": "#389489",
      "pinned": false
     },
-    "autoColor": "#A899FA",
+    "autoColor": "#1AA1FB",
     "agent": "claude",
     "background": 0,
+    "tasks": [
+     {
+      "id": "1",
+      "subject": "Find where the chart builds its labels",
+      "status": "completed",
+      "activeForm": "Finding the chart labels"
+     },
+     {
+      "id": "2",
+      "subject": "Pass the city's time zone to formatHour",
+      "status": "completed",
+      "activeForm": "Passing the time zone through"
+     },
+     {
+      "id": "3",
+      "subject": "Show a sun icon between sunrise and sunset",
+      "status": "in_progress",
+      "activeForm": "Adding the sun icon"
+     },
+     {
+      "id": "4",
+      "subject": "Update the chart tests",
+      "status": "pending",
+      "activeForm": "Updating the chart tests"
+     }
+    ],
     "home": "Personal",
-    "startedAgoSec": 375,
+    "startedAgoSec": 681,
     "updatedAgoSec": 120,
     "cacheExpiresInSec": null
    },
@@ -191,65 +621,155 @@
      "kind": "user",
      "id": "c531f6a1-f20e-44c0-848a-156d821c6036",
      "text": "The hourly chart on the dashboard shows UTC times. Can you make it use the city's local time zone?",
-     "ts": 375
+     "ts": 681
     },
     {
      "kind": "assistant",
      "id": "5b8bd02c-5652-4fd5-8e69-f10b5e56285f",
      "text": "I'll start by finding where the chart builds its x-axis labels.",
-     "ts": 358
+     "ts": 664
     },
     {
      "kind": "tool",
      "id": "toolu_6b07d38e70aa4b99886b56d6",
+     "tool": "TaskCreate",
+     "title": "Used TaskCreate",
+     "status": "ok",
+     "hasDetail": true,
+     "durationMs": 17000,
+     "ts": 647
+    },
+    {
+     "kind": "tool",
+     "id": "toolu_8ed4064516044c738e7e5c63",
+     "tool": "TaskCreate",
+     "title": "Used TaskCreate",
+     "status": "ok",
+     "hasDetail": true,
+     "durationMs": 17000,
+     "ts": 613
+    },
+    {
+     "kind": "tool",
+     "id": "toolu_7d65b6feed7e430b8ddb4e34",
+     "tool": "TaskCreate",
+     "title": "Used TaskCreate",
+     "status": "ok",
+     "hasDetail": true,
+     "durationMs": 17000,
+     "ts": 579
+    },
+    {
+     "kind": "tool",
+     "id": "toolu_2f719a27b2ba43668a3ce741",
+     "tool": "TaskCreate",
+     "title": "Used TaskCreate",
+     "status": "ok",
+     "hasDetail": true,
+     "durationMs": 17000,
+     "ts": 545
+    },
+    {
+     "kind": "tool",
+     "id": "toolu_006a9a3fee0b4a8288badb74",
+     "tool": "TaskUpdate",
+     "title": "Used TaskUpdate",
+     "status": "ok",
+     "hasDetail": true,
+     "durationMs": 17000,
+     "ts": 511
+    },
+    {
+     "kind": "tool",
+     "id": "toolu_01d5c6ae0bd84879826d8ac2",
      "tool": "Read",
      "title": "Looked through 2 files",
      "status": "ok",
      "hasDetail": true,
      "durationMs": null,
-     "ts": 341
+     "ts": 477
+    },
+    {
+     "kind": "tool",
+     "id": "toolu_2332165b968f46738a029580",
+     "tool": "TaskUpdate",
+     "title": "Used TaskUpdate",
+     "status": "ok",
+     "hasDetail": true,
+     "durationMs": 17000,
+     "ts": 409
+    },
+    {
+     "kind": "tool",
+     "id": "toolu_a5310ed7772f4d678f0c50be",
+     "tool": "TaskUpdate",
+     "title": "Used TaskUpdate",
+     "status": "ok",
+     "hasDetail": true,
+     "durationMs": 17000,
+     "ts": 375
     },
     {
      "kind": "assistant",
-     "id": "779d24e2-cd8c-4238-8c48-17b6589d05e7",
+     "id": "a4073487-b969-40d0-892b-6f9056347e8b",
      "text": "`formatHour` formats in the browser's zone, and the API sends UTC. I'll pass the city's IANA zone through instead.",
-     "ts": 273
+     "ts": 341
     },
     {
      "kind": "files",
-     "id": "toolu_2f719a27b2ba43668a3ce741",
+     "id": "toolu_fab90c5721fe4cb28c8fe818",
      "title": "Edited 2 files",
      "changed": [
       "src/lib/time.ts",
       "src/components/HourlyChart.tsx"
      ],
-     "ts": 256
+     "ts": 324
     },
     {
      "kind": "tool",
-     "id": "toolu_01d5c6ae0bd84879826d8ac2",
+     "id": "toolu_2633d57dfe0c43d5881cc197",
      "tool": "Bash",
      "title": "Ran npm test -- time - 4 passed",
      "status": "ok",
      "hasDetail": true,
      "durationMs": 17000,
-     "ts": 188
+     "ts": 256
     },
     {
      "kind": "assistant",
-     "id": "4ff34d8c-b5fd-4094-8697-b7af8fa5446f",
+     "id": "595c5975-63c3-4fce-8701-9132e24921bc",
      "text": "The hourly chart now labels each hour in the city's own time zone. Tokyo reads 09:00 where it used to read 00:00. I added `date-fns-tz` and updated the four time tests; all of them pass.",
-     "ts": 154
+     "ts": 222
+    },
+    {
+     "kind": "tool",
+     "id": "toolu_2db6823f90eb414e803bd7f5",
+     "tool": "TaskUpdate",
+     "title": "Used TaskUpdate",
+     "status": "ok",
+     "hasDetail": true,
+     "durationMs": 17000,
+     "ts": 205
     },
     {
      "kind": "user",
-     "id": "97247092-fb03-4353-842d-0744fabdf2bc",
+     "id": "f25c91db-a588-46dd-8e0a-aca95d549c6d",
      "text": "Nice. Can you also show a small sun icon for the hours between sunrise and sunset?",
-     "ts": 137
+     "ts": 171
+    },
+    {
+     "kind": "tool",
+     "id": "toolu_bf34ca3f0d854b2a87844887",
+     "tool": "TaskUpdate",
+     "title": "Used TaskUpdate",
+     "status": "ok",
+     "hasDetail": true,
+     "durationMs": 17000,
+     "ts": 154
     },
     {
      "kind": "assistant",
-     "id": "843add89-f116-4454-8d2c-5f2e928a85f5",
+     "id": "b2f51a77-624f-4b36-80db-d91ef7309c21",
      "text": "Sure. I'm reading the sunrise and sunset fields from the forecast response first.",
      "ts": 120
     }
@@ -257,6 +777,106 @@
    "details": {
     "toolu_6b07d38e70aa4b99886b56d6": {
      "activityId": "toolu_6b07d38e70aa4b99886b56d6",
+     "kind": "output",
+     "truncated": false,
+     "sections": [
+      {
+       "title": "Used TaskCreate",
+       "subtitle": "",
+       "added": 0,
+       "removed": 0,
+       "lines": [
+        {
+         "number": null,
+         "sign": " ",
+         "text": "Task #1 created successfully: Find where the chart builds its labels"
+        }
+       ]
+      }
+     ]
+    },
+    "toolu_8ed4064516044c738e7e5c63": {
+     "activityId": "toolu_8ed4064516044c738e7e5c63",
+     "kind": "output",
+     "truncated": false,
+     "sections": [
+      {
+       "title": "Used TaskCreate",
+       "subtitle": "",
+       "added": 0,
+       "removed": 0,
+       "lines": [
+        {
+         "number": null,
+         "sign": " ",
+         "text": "Task #2 created successfully: Pass the city's time zone to formatHour"
+        }
+       ]
+      }
+     ]
+    },
+    "toolu_7d65b6feed7e430b8ddb4e34": {
+     "activityId": "toolu_7d65b6feed7e430b8ddb4e34",
+     "kind": "output",
+     "truncated": false,
+     "sections": [
+      {
+       "title": "Used TaskCreate",
+       "subtitle": "",
+       "added": 0,
+       "removed": 0,
+       "lines": [
+        {
+         "number": null,
+         "sign": " ",
+         "text": "Task #3 created successfully: Show a sun icon between sunrise and sunset"
+        }
+       ]
+      }
+     ]
+    },
+    "toolu_2f719a27b2ba43668a3ce741": {
+     "activityId": "toolu_2f719a27b2ba43668a3ce741",
+     "kind": "output",
+     "truncated": false,
+     "sections": [
+      {
+       "title": "Used TaskCreate",
+       "subtitle": "",
+       "added": 0,
+       "removed": 0,
+       "lines": [
+        {
+         "number": null,
+         "sign": " ",
+         "text": "Task #4 created successfully: Update the chart tests"
+        }
+       ]
+      }
+     ]
+    },
+    "toolu_006a9a3fee0b4a8288badb74": {
+     "activityId": "toolu_006a9a3fee0b4a8288badb74",
+     "kind": "output",
+     "truncated": false,
+     "sections": [
+      {
+       "title": "Used TaskUpdate",
+       "subtitle": "",
+       "added": 0,
+       "removed": 0,
+       "lines": [
+        {
+         "number": null,
+         "sign": " ",
+         "text": "Updated task #1 status"
+        }
+       ]
+      }
+     ]
+    },
+    "toolu_01d5c6ae0bd84879826d8ac2": {
+     "activityId": "toolu_01d5c6ae0bd84879826d8ac2",
      "kind": "output",
      "truncated": false,
      "sections": [
@@ -280,8 +900,48 @@
       }
      ]
     },
-    "toolu_2f719a27b2ba43668a3ce741": {
-     "activityId": "toolu_2f719a27b2ba43668a3ce741",
+    "toolu_2332165b968f46738a029580": {
+     "activityId": "toolu_2332165b968f46738a029580",
+     "kind": "output",
+     "truncated": false,
+     "sections": [
+      {
+       "title": "Used TaskUpdate",
+       "subtitle": "",
+       "added": 0,
+       "removed": 0,
+       "lines": [
+        {
+         "number": null,
+         "sign": " ",
+         "text": "Updated task #1 status"
+        }
+       ]
+      }
+     ]
+    },
+    "toolu_a5310ed7772f4d678f0c50be": {
+     "activityId": "toolu_a5310ed7772f4d678f0c50be",
+     "kind": "output",
+     "truncated": false,
+     "sections": [
+      {
+       "title": "Used TaskUpdate",
+       "subtitle": "",
+       "added": 0,
+       "removed": 0,
+       "lines": [
+        {
+         "number": null,
+         "sign": " ",
+         "text": "Updated task #2 status"
+        }
+       ]
+      }
+     ]
+    },
+    "toolu_fab90c5721fe4cb28c8fe818": {
+     "activityId": "toolu_fab90c5721fe4cb28c8fe818",
      "kind": "diff",
      "truncated": false,
      "sections": [
@@ -373,8 +1033,8 @@
       }
      ]
     },
-    "toolu_01d5c6ae0bd84879826d8ac2": {
-     "activityId": "toolu_01d5c6ae0bd84879826d8ac2",
+    "toolu_2633d57dfe0c43d5881cc197": {
+     "activityId": "toolu_2633d57dfe0c43d5881cc197",
      "kind": "output",
      "truncated": false,
      "sections": [
@@ -413,6 +1073,46 @@
          "number": null,
          "sign": " ",
          "text": "Tests: 4 passed, 4 total"
+        }
+       ]
+      }
+     ]
+    },
+    "toolu_2db6823f90eb414e803bd7f5": {
+     "activityId": "toolu_2db6823f90eb414e803bd7f5",
+     "kind": "output",
+     "truncated": false,
+     "sections": [
+      {
+       "title": "Used TaskUpdate",
+       "subtitle": "",
+       "added": 0,
+       "removed": 0,
+       "lines": [
+        {
+         "number": null,
+         "sign": " ",
+         "text": "Updated task #2 status"
+        }
+       ]
+      }
+     ]
+    },
+    "toolu_bf34ca3f0d854b2a87844887": {
+     "activityId": "toolu_bf34ca3f0d854b2a87844887",
+     "kind": "output",
+     "truncated": false,
+     "sections": [
+      {
+       "title": "Used TaskUpdate",
+       "subtitle": "",
+       "added": 0,
+       "removed": 0,
+       "lines": [
+        {
+         "number": null,
+         "sign": " ",
+         "text": "Updated task #3 status"
         }
        ]
       }
@@ -938,7 +1638,7 @@
      "color": null,
      "pinned": false
     },
-    "autoColor": "#D490F7",
+    "autoColor": "#105A84",
     "agent": "claude",
     "background": 0,
     "home": "Personal",
@@ -1206,7 +1906,7 @@
      "color": "#8E0443",
      "pinned": false
     },
-    "autoColor": "#1AA1FB",
+    "autoColor": "#045B45",
     "agent": "claude",
     "background": 0,
     "home": "Personal",
@@ -1219,6 +1919,14 @@
      "kind": "user",
      "id": "bb95a81c-f6c4-4acb-844a-101d87a4d15d",
      "text": "Here is the hero draft. Can you rebuild it in our Astro layout? Headline left, image right.\nAttached image: /tmp/fardesk-demo/laptop/code/marketing-site/.fardesk/attachments/hero.png",
+     "pictures": [
+      {
+       "path": "/tmp/fardesk-demo/laptop/code/marketing-site/.fardesk/attachments/hero.png",
+       "width": 1200,
+       "height": 800,
+       "blur": "YxgSFYRpiJePh3hleHeIeFiTcFUI"
+      }
+     ],
      "ts": 275
     },
     {
@@ -1694,7 +2402,7 @@
     "owned": true,
     "replyMode": "composer",
     "canStop": false,
-    "summary": "How should API keys be grouped for the rate limit?",
+    "summary": "Post this exactly as shown?",
     "model": "claude-opus-5-5",
     "pid": null,
     "muted": false,
@@ -1705,7 +2413,7 @@
      "color": "#BA75FE",
      "pinned": false
     },
-    "autoColor": "#8E0443",
+    "autoColor": "#39BFA4",
     "agent": "claude",
     "background": 0,
     "home": "Personal",
@@ -1753,7 +2461,7 @@
     {
      "kind": "assistant",
      "id": "8dc2f789-827f-43b7-8e3e-91550bbc29e2",
-     "text": "Limits are now per API key (requests without a key fall back to the IP), 100 per minute. All 9 tests pass. Before I touch the staging config, I have a question about how keys should be grouped.",
+     "text": "Limits are now per API key (requests without a key fall back to the IP), 100 per minute. All 9 tests pass. I drafted the announcement post for the change. Before it goes out, I have two questions.",
      "ts": 105
     },
     {
@@ -1761,11 +2469,55 @@
      "id": "demo-question",
      "kind": "question",
      "requestId": "demo-question",
-     "text": "How should API keys be grouped for the rate limit?",
+     "text": "Post this exactly as shown?",
      "options": [
-      "Per key",
-      "Per customer",
-      "Per key and route"
+      "Send",
+      "Do not send / change"
+     ],
+     "questions": [
+      {
+       "text": "Post this exactly as shown?",
+       "options": [
+        "Send",
+        "Do not send / change"
+       ],
+       "multiSelect": false,
+       "header": "Approve",
+       "optionDetails": [
+        {
+         "label": "Send",
+         "description": "Publishes the announcement with this text.",
+         "preview": "New: fairer rate limits for the gateway\n\nStarting today the limit counts per API key, not per IP.\nEvery key gets 100 requests per minute, so one busy\noffice no longer slows down its neighbours.\n\nWhat changes for you:\n- Requests without a key still fall back to the IP.\n- Over the limit you get “429 Too Many Requests”.\n- The “Retry-After” header says when to try again.\n- Nothing to do if your client already sends a key.\n\nDetails and examples: https://example.com/blog/rate-limits\nQuestions? Just reply to this post."
+        },
+        {
+         "label": "Do not send / change"
+        }
+       ]
+      },
+      {
+       "text": "Where should it go?",
+       "options": [
+        "Blog",
+        "Newsletter",
+        "Status page"
+       ],
+       "multiSelect": true,
+       "header": "Channels",
+       "optionDetails": [
+        {
+         "label": "Blog",
+         "description": "The public blog on example.com."
+        },
+        {
+         "label": "Newsletter",
+         "description": "The monthly mail to all subscribers."
+        },
+        {
+         "label": "Status page",
+         "description": "A short entry on the status page."
+        }
+       ]
+      }
      ],
      "state": "pending"
     }
@@ -2116,7 +2868,7 @@
      "color": null,
      "pinned": false
     },
-    "autoColor": "#105A84",
+    "autoColor": "#1AA1FB",
     "agent": "claude",
     "background": 0,
     "home": "Personal",
@@ -2148,6 +2900,252 @@
       "revise"
      ],
      "ts": 45
+    }
+   ],
+   "details": {}
+  },
+  {
+   "machine": "studio",
+   "summary": {
+    "id": "c1c1c1c1-c1c1-4c1c-81c1-c1c1c1c1c1c1",
+    "title": "Pick the thumbnail size",
+    "cwd": "/Users/dev/code/photo-gallery",
+    "status": "waiting",
+    "waitingFor": "terminal",
+    "owned": true,
+    "replyMode": "composer",
+    "canStop": false,
+    "summary": "Which thumbnail size should I use?",
+    "model": "claude-opus-5-5",
+    "pid": null,
+    "muted": false,
+    "permissionMode": "default",
+    "contextTokens": null,
+    "label": {
+     "name": null,
+     "color": null,
+     "pinned": false
+    },
+    "autoColor": "#A899FA",
+    "agent": "claude",
+    "background": 0,
+    "home": "Personal",
+    "startedAgoSec": 900,
+    "updatedAgoSec": 50,
+    "cacheExpiresInSec": null
+   },
+   "activities": [
+    {
+     "kind": "user",
+     "id": "c1c1c1c1-c1c1-4c1c-81c1-c1c1c1c1c1c1-prompt",
+     "text": "Make the gallery grid load faster on slow connections.",
+     "ts": 900
+    },
+    {
+     "kind": "question",
+     "id": "demo-terminal-typable",
+     "requestId": "demo-terminal-typable",
+     "text": "Which thumbnail size should I use?",
+     "options": [
+      "256 px",
+      "512 px"
+     ],
+     "state": "terminal",
+     "typable": true,
+     "ts": 50
+    }
+   ],
+   "details": {}
+  },
+  {
+   "machine": "laptop",
+   "summary": {
+    "id": "c2c2c2c2-c2c2-4c2c-82c2-c2c2c2c2c2c2",
+    "title": "Run the migration",
+    "cwd": "/Users/dev/code/photo-gallery-api",
+    "status": "waiting",
+    "waitingFor": "terminal",
+    "owned": true,
+    "replyMode": "takeover",
+    "canStop": false,
+    "summary": "Wants to run npm run migrate",
+    "model": "claude-opus-5-5",
+    "pid": null,
+    "muted": false,
+    "permissionMode": "default",
+    "contextTokens": null,
+    "label": {
+     "name": null,
+     "color": null,
+     "pinned": false
+    },
+    "autoColor": "#D490F7",
+    "agent": "claude",
+    "background": 0,
+    "home": "Personal",
+    "startedAgoSec": 900,
+    "updatedAgoSec": 50,
+    "cacheExpiresInSec": null
+   },
+   "activities": [
+    {
+     "kind": "user",
+     "id": "c2c2c2c2-c2c2-4c2c-82c2-c2c2c2c2c2c2-prompt",
+     "text": "Move the gallery tables to the new schema.",
+     "ts": 900
+    },
+    {
+     "kind": "permission",
+     "id": "demo-terminal-fixed",
+     "requestId": "demo-terminal-fixed",
+     "tool": "Bash",
+     "title": "Run npm run migrate",
+     "summary": "npm run migrate",
+     "cwd": "/Users/dev/code/photo-gallery-api",
+     "destructive": false,
+     "state": "terminal",
+     "typable": false,
+     "ts": 50
+    }
+   ],
+   "details": {}
+  },
+  {
+   "machine": "studio",
+   "summary": {
+    "id": "c4c4c4c4-c4c4-4c4c-84c4-c4c4c4c4c4c4",
+    "title": "Plan the lazy loading",
+    "cwd": "/Users/dev/code/photo-gallery",
+    "status": "waiting",
+    "waitingFor": "terminal",
+    "owned": true,
+    "replyMode": "composer",
+    "canStop": false,
+    "summary": "Ready to code?",
+    "model": "claude-opus-5-5",
+    "pid": null,
+    "muted": false,
+    "permissionMode": "default",
+    "contextTokens": null,
+    "label": {
+     "name": null,
+     "color": null,
+     "pinned": false
+    },
+    "autoColor": "#742E53",
+    "agent": "claude",
+    "background": 0,
+    "home": "Personal",
+    "startedAgoSec": 900,
+    "updatedAgoSec": 50,
+    "cacheExpiresInSec": null
+   },
+   "activities": [
+    {
+     "kind": "user",
+     "id": "c4c4c4c4-c4c4-4c4c-84c4-c4c4c4c4c4c4-prompt",
+     "text": "Plan how the gallery loads images lazily, then wait for my go.",
+     "ts": 900
+    },
+    {
+     "kind": "permission",
+     "id": "demo-terminal-plan",
+     "requestId": "demo-terminal-plan",
+     "tool": "ExitPlanMode",
+     "title": "Ready to code?",
+     "summary": "Load gallery images lazily",
+     "cwd": "/Users/dev/code/photo-gallery",
+     "destructive": false,
+     "state": "terminal",
+     "typable": true,
+     "plan": "# Load gallery images lazily\n\n1. Add `loading=\"lazy\"` to every thumbnail in `Grid.tsx`.\n2. Keep the first row eager so the page does not jump.\n3. Check the grid on a slow connection in the browser tools.",
+     "planChoices": [
+      "approve_auto",
+      "approve_manual",
+      "revise"
+     ],
+     "ts": 50
+    }
+   ],
+   "details": {}
+  },
+  {
+   "machine": "server",
+   "summary": {
+    "id": "c3c3c3c3-c3c3-4c3c-83c3-c3c3c3c3c3c3",
+    "title": "Resize the archive",
+    "cwd": "/Users/dev/code/photo-gallery-worker",
+    "status": "waiting",
+    "waitingFor": "terminal",
+    "owned": true,
+    "replyMode": "takeover",
+    "canStop": false,
+    "summary": "",
+    "model": "claude-opus-5-5",
+    "pid": null,
+    "muted": false,
+    "permissionMode": "default",
+    "contextTokens": null,
+    "label": {
+     "name": null,
+     "color": null,
+     "pinned": false
+    },
+    "autoColor": "#8E0443",
+    "agent": "claude",
+    "background": 0,
+    "home": "Personal",
+    "startedAgoSec": 900,
+    "updatedAgoSec": 50,
+    "cacheExpiresInSec": null
+   },
+   "activities": [
+    {
+     "kind": "user",
+     "id": "c3c3c3c3-c3c3-4c3c-83c3-c3c3c3c3c3c3-prompt",
+     "text": "Resize the old photo archive to the new sizes.",
+     "ts": 900
+    }
+   ],
+   "details": {}
+  },
+  {
+   "machine": "studio",
+   "summary": {
+    "id": "c5c5c5c5-c5c5-4c5c-85c5-c5c5c5c5c5c5",
+    "title": "Pick the model",
+    "cwd": "/Users/dev/code/photo-gallery",
+    "status": "waiting",
+    "waitingFor": "terminal",
+    "owned": true,
+    "replyMode": "composer",
+    "canStop": false,
+    "summary": "Needs you at the computer: dialog open",
+    "attentionId": "demo-wait-model-picker",
+    "model": "claude-opus-5-5",
+    "pid": null,
+    "muted": false,
+    "permissionMode": "default",
+    "contextTokens": null,
+    "label": {
+     "name": null,
+     "color": null,
+     "pinned": false
+    },
+    "autoColor": "#2E8B57",
+    "agent": "claude",
+    "background": 0,
+    "home": "Personal",
+    "startedAgoSec": 300,
+    "updatedAgoSec": 40,
+    "cacheExpiresInSec": null
+   },
+   "activities": [
+    {
+     "kind": "user",
+     "id": "c5c5c5c5-c5c5-4c5c-85c5-c5c5c5c5c5c5-prompt",
+     "text": "Switch to a faster model for the thumbnails.",
+     "ts": 300
     }
    ],
    "details": {}

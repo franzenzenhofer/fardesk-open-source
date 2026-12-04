@@ -33,6 +33,12 @@ describe("request bodies with an unknown extra field", () => {
     expect((await daemon.call("POST", "/v1/devices", device)).status).toBe(200);
   });
 
+  it("register a device that asks for a notification type this daemon does not know: the unknown type is dropped, the known ones kept", async () => {
+    const device = { apnsToken: "cd".repeat(32), environment: "sandbox", name: "Phone", notifications: ["done", "someTypeFromANewerApp", "ended"] };
+    expect((await daemon.call("POST", "/v1/devices", device)).status).toBe(200);
+    expect((await daemon.call("POST", "/v1/devices", { ...device, name: "n".repeat(81) })).status).toBe(400);
+  });
+
   it("get past validation on the routes that need more state (never a 400 for the extra field)", async () => {
     const path = (suffix: string): string => `/v1/sessions/${sessionId}/${suffix}`;
     const bodies: [string, unknown][] = [

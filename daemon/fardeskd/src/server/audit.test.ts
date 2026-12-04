@@ -1,13 +1,19 @@
-import { readFileSync, statSync } from "node:fs";
+import * as realFs from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { pairAs } from "../../test/support/auth.js";
-import { startTestDaemon } from "../../test/support/daemon.js";
+import { TEST_TOKEN, startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { makeTempDir, waitUntil } from "../../test/support/env.js";
 import { HOOK_SESSION_ID, fireHook, pendingRequestId, seedHookSession } from "../../test/support/hookSession.js";
 import { AUDIT_FILE, UNAUTHENTICATED_AUDIT_FILE, auditEntrySchema, createAuditLog, readAudit } from "../audit/store.js";
-import type { AuditEntry } from "../audit/store.js";
+import type { AuditEntry, AuditFiles } from "../audit/store.js";
+import { ACTING_DEVICE_HEADER } from "./context.js";
+
+const RECORDS = 50;
+/** mkdir, exists, chmod and stat, once per file. */
+const SETUP_CALLS = 4;
 
 let daemon: TestDaemon;
 
@@ -55,6 +61,26 @@ describe("audit log through the HTTP API", () => {
   });
 });
 
+describe("audit failures and forwarded requests", () => {
+  it("keeps the real answer when the audit row cannot be written (the pairing code is spent, the caller must still get its answer)", async () => {
+    daemon = await startTestDaemon();
+    mkdirSync(join(daemon.config.stateDir, AUDIT_FILE));
+    const response = await daemon.call("POST", "/v1/auth/pair-code");
+    expect(response.status).toBe(200);
+  });
+
+  it("records the paired device behind a hub-forwarded request next to the master token", async () => {
+    daemon = await startTestDaemon();
+    const response = await daemon.fetch("/v1/sessions/nope/mute", {
+      method: "POST",
+      headers: { authorization: `Bearer ${TEST_TOKEN}`, "content-type": "application/json", [ACTING_DEVICE_HEADER]: "dev_phone" },
+      body: JSON.stringify({ muted: true }),
+    });
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(auditLines()).toEqual([expect.objectContaining({ deviceId: "master", actingDevice: "dev_phone", sessionId: "nope" })]);
+  });
+});
+
 describe("audit store", () => {
   it("rotates at a fixed size and reads the rotated file first, filtered by --since", () => {
     const stateDir = makeTempDir("fd-audit-");
@@ -74,6 +100,36 @@ describe("audit store", () => {
     for (const entry of all) auditEntrySchema.parse(entry);
     const recent = readAudit(stateDir, new Date("2026-11-17T10:09:00.000Z"));
     expect(recent.map((entry) => entry.time)).toEqual(["2026-11-17T10:09:00.000Z", "2026-11-17T10:10:00.000Z"]);
+  });
+
+  it("makes one file call per record after the first: folder and mode are set once per file", () => {
+    const stateDir = makeTempDir("fd-audit-");
+    const counts = new Map<string, number>();
+    const counted = <Name extends keyof AuditFiles>(name: Name): AuditFiles[Name] =>
+      ((...args: unknown[]): unknown => {
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+        return (realFs[name] as (...rest: unknown[]) => unknown)(...args);
+      }) as AuditFiles[Name];
+    const files: AuditFiles = {
+      appendFileSync: counted("appendFileSync"),
+      chmodSync: counted("chmodSync"),
+      existsSync: counted("existsSync"),
+      mkdirSync: counted("mkdirSync"),
+      renameSync: counted("renameSync"),
+      statSync: counted("statSync"),
+    };
+    const lax = join(stateDir, AUDIT_FILE);
+    writeFileSync(lax, "", { mode: 0o644 });
+    const log = createAuditLog({ stateDir, files });
+    const input = { event: "request" as const, deviceId: "dev_1", method: "POST", route: "/v1/sessions/:id/stop", sessionId: "s1", result: 200, ip: "100.64.0.9" };
+    for (let index = 0; index < RECORDS; index += 1) log.record(input);
+    const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
+    expect(counts.get("appendFileSync")).toBe(RECORDS);
+    expect(total).toBeLessThanOrEqual(RECORDS + SETUP_CALLS);
+    expect(counts.get("mkdirSync")).toBe(1);
+    expect(counts.get("chmodSync")).toBe(1);
+    expect(statSync(lax).mode & 0o777).toBe(0o600);
+    expect(readAudit(stateDir, null)).toHaveLength(RECORDS);
   });
 
   it("keeps the authenticated trail when a caller without a valid bearer floods the log", () => {

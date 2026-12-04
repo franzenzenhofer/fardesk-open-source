@@ -60,18 +60,19 @@ struct MachineOrderingTests {
         #expect(AppState(endpoints: endpoints, machineOrder: ["Linux"]).machines.map(\.endpoint.name) == ["Linux", "Alpha", "Studio"])
     }
 
-    @Test("Live sessions all show; only the newest ended ones up to the cap")
-    func endedCap() throws {
+    @Test("Every live session the daemon lists shows; with many live ones only the 5 newest stopped ones do")
+    func stoppedCapOnly() throws {
         var machine = MachineState(endpoint: Fixtures.endpoint("Studio"))
         let live = try (0..<14).map { try session("live\($0)", "working", ago: Double($0)) }
         let ended = try (0..<15).map { try session("done\($0)", "ended", ago: Double(100 + $0)) }
         machine.apply(.hello(machine: try Fixtures.machine(), sessions: ended + live))
         #expect(machine.activeSessions.count == 14)
-        #expect(machine.endedSessions.map(\.id) == (0..<MachineState.endedRowLimit).map { "done\($0)" })
-        #expect(machine.listedSessions.count == 14 + MachineState.endedRowLimit)
+        #expect(machine.endedSessions.map(\.id) == (0..<15).map { "done\($0)" })
+        #expect(machine.listedSessions.count == 14 + 5)
+        #expect(machine.cutSessions.map(\.id) == (5..<15).map { "done\($0)" })
     }
 
-    @Test("Pinned sessions come first, and a pinned ended one stays listed past the ended cap")
+    @Test("Pinned sessions come first, also a pinned ended one")
     func pinnedFirst() throws {
         var machine = MachineState(endpoint: Fixtures.endpoint("Studio"))
         let pin: [String: any Sendable] = ["label": ["name": "Mine", "color": "#8E0443", "pinned": true] as [String: any Sendable]]
@@ -82,7 +83,7 @@ struct MachineOrderingTests {
         machine.apply(.hello(machine: try Fixtures.machine(), sessions: ended + live + [pinnedOld, pinnedLive]))
         #expect(Array(machine.listedSessions.prefix(2).map(\.id)) == ["live-pinned", "done-old-pinned"])
         #expect(machine.listedSessions.filter { $0.id == "live-pinned" }.count == 1)
-        #expect(machine.listedSessions.count == 2 + 3 + MachineState.endedRowLimit)
+        #expect(machine.listedSessions.count == 2 + 3 + 7, "3 counted live chats: up to 7 stopped ones, pinned not counted")
         #expect(machine.listedSessions.first?.displayTitle == "Mine")
     }
 

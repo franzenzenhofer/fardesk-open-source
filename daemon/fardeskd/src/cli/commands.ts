@@ -5,14 +5,16 @@ import { loadConfig, writeInitialConfig } from "../config/config.js";
 import type { Config } from "../config/config.js";
 import { daemonUrl } from "../pairing/index.js";
 import { startHub } from "../hub/hub.js";
+import { createTailnetPeers } from "../hub/tailnetPeers.js";
+import { createLogger, stderrSink } from "../core/log.js";
 import { createStreamRouter } from "../hub/relay.js";
 import { createApp } from "../server/app.js";
 import { startServer } from "../server/listen.js";
 import { createServices } from "../service/services.js";
-import { readCrossSessionInbound } from "../sessions/crossSession.js";
+import { AGENT_ADAPTERS } from "../agents/registry.js";
+import { trustedKeysOf } from "../update/publisherKey.js";
+import { signingLine } from "../update/signingState.js";
 import { serveOnAddresses } from "./serveLoop.js";
-import { printUnconfiguredHomes } from "./homesCommands.js";
-import { hookStateOf, settingsPathsOf } from "./hooks.js";
 import { EXIT_OK, EXIT_USAGE } from "./types.js";
 import type { CommandContext } from "./types.js";
 
@@ -23,7 +25,7 @@ export async function runServe(context: CommandContext): Promise<number> {
   const config = loadConfig(context.configPath);
   const literal = literalBindAddress(config);
   const services = await createServices(config, { createOwned: deps.createOwned, run: context.run, configPath: context.configPath });
-  const hub = startHub(config, services);
+  const hub = startHub(config, services, createTailnetPeers({ commands: context.tailscaleCommands, run: context.run, log: createLogger(stderrSink, context.now) }));
   try {
     const streamRouter = hub === null ? {} : { streamRouter: createStreamRouter(hub) };
     const wiring = hub === null ? null : { hub, config };
@@ -76,6 +78,7 @@ export async function runStatus(context: CommandContext): Promise<number> {
   const { io } = context;
   const config = loadConfig(context.configPath);
   io.stdout(`config: ${context.configPath}`);
+  io.stdout(signingLine(trustedKeysOf(config.update.trustedKeys, context.deps.publisherKeys)));
   try {
     const address = await statusAddress(context, config);
     if (address !== null) {
@@ -86,8 +89,6 @@ export async function runStatus(context: CommandContext): Promise<number> {
   } catch (error) {
     io.stdout(`bind address: not resolved (${(error as Error).message})`);
   }
-  for (const path of settingsPathsOf(config)) io.stdout(`hooks ${path}: ${hookStateOf(path, config)}`);
-  for (const { path: home } of config.claudeHomes) io.stdout(`crossSessionInbound ${home}: ${readCrossSessionInbound(home) ?? "not set"}`);
-  await printUnconfiguredHomes(context, config);
+  for (const adapter of AGENT_ADAPTERS) await adapter.cli?.status?.(context, config);
   return EXIT_OK;
 }

@@ -27,6 +27,14 @@
         "message": {
           "type": "string",
           "minLength": 1
+        },
+        "failureId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "lastAnswered": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [

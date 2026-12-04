@@ -1,0 +1,85 @@
+import Foundation
+
+/// One kept picture or file without its bytes: the bytes are a file of their own next to the index.
+public struct DraftFileRecord: Codable, Equatable, Sendable {
+    public let id: UUID
+    public let kind: DraftAttachment.Kind
+    public let name: String
+    public let mediaType: String
+    public let size: Int
+}
+
+/// One chat's draft in the index: its text, its pictures and files, and when it last changed.
+public struct DraftEntry: Codable, Equatable, Sendable {
+    public let key: DraftKey
+    public var text: String
+    public var files: [DraftFileRecord]
+    public var updated: Date
+
+    /// What the draft takes on disk: its text and its files.
+    public var bytes: Int { text.utf8.count + files.reduce(0) { $0 + $1.size } }
+
+    func holdsTheSame(as other: DraftEntry) -> Bool {
+        text == other.text && files == other.files
+    }
+}
+
+/// Every kept draft (pure: no disk, no clock). The whole store has a size limit: when it is passed, the oldest drafts
+/// go first; a single draft that is too big alone keeps its text and loses its newest pictures and files until it fits.
+public struct DraftIndex: Codable, Equatable, Sendable {
+    public private(set) var entries: [DraftKey: DraftEntry] = [:]
+
+    public init() {}
+
+    public func entry(_ key: DraftKey) -> DraftEntry? { entries[key] }
+
+    /// Whether a chat has a draft: one lookup (the chat list may show it later).
+    public func contains(_ key: DraftKey) -> Bool { entries[key] != nil }
+
+    public var bytes: Int { entries.values.reduce(0) { $0 + $1.bytes } }
+
+    /// The ids of every picture and file a draft holds: exactly the files that belong on disk.
+    public var fileIDs: Set<UUID> { Set(entries.values.flatMap { $0.files.map(\.id) }) }
+
+    mutating func put(_ entry: DraftEntry) { entries[entry.key] = entry }
+
+    mutating func remove(_ key: DraftKey) { entries[key] = nil }
+
+    mutating func removeAll(where drop: (DraftKey) -> Bool) {
+        entries = entries.filter { !drop($0.key) }
+    }
+
+    /// The draft goes along to another key (a new chat the computer gave another id); one already there is replaced.
+    mutating func move(_ from: DraftKey, to: DraftKey) {
+        guard from != to, let entry = entries.removeValue(forKey: from) else { return }
+        entries[to] = DraftEntry(key: to, text: entry.text, files: entry.files, updated: entry.updated)
+    }
+
+    /// Keeps the whole index at most `limit` bytes: the oldest drafts are dropped first, and the last one left is
+    /// shortened (newest files first, the text always stays) when it alone is too big.
+    mutating func trim(limit: Int) {
+        var oldestFirst = entries.values.sorted { $0.updated < $1.updated }
+        var total = bytes
+        while total > limit, oldestFirst.count > 1 {
+            let dropped = oldestFirst.removeFirst()
+            total -= dropped.bytes
+            entries[dropped.key] = nil
+        }
+        guard total > limit, var last = oldestFirst.first else { return }
+        while last.bytes > limit, !last.files.isEmpty { last.files.removeLast() }
+        entries[last.key] = last
+    }
+
+    // The index is saved as a list: a dictionary with keys that are not strings would be written as a flat array.
+    private enum CodingKeys: String, CodingKey { case drafts }
+
+    public init(from decoder: any Decoder) throws {
+        let list = try decoder.container(keyedBy: CodingKeys.self).decode([DraftEntry].self, forKey: .drafts)
+        entries = Dictionary(list.map { ($0.key, $0) }, uniquingKeysWith: { $0.updated >= $1.updated ? $0 : $1 })
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(entries.values.sorted { $0.updated < $1.updated }, forKey: .drafts)
+    }
+}

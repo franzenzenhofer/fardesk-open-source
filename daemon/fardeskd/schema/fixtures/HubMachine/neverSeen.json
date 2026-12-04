@@ -8,5 +8,6 @@
   "detail": "not linked: no token for it in coordinator.peerTokens",
   "sessions": 0,
   "waiting": 0,
-  "working": 0
+  "working": 0,
+  "reason": "refused"
 }

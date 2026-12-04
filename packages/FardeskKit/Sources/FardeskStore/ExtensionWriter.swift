@@ -44,6 +44,19 @@ public actor ExtensionWriter {
         schedule()
     }
 
+    /// Nobody is logged in any more (logout, wipe, revoke): the widget shows nothing waiting and the Live Activity
+    /// ends at once, with no debounce. A stale titles list or pinned session must not outlive the login.
+    public func submitLoggedOut() async {
+        pending?.cancel()
+        current = AppState()
+        toolTitles = [:]
+        pinned = nil
+        stateIsNew = true
+        liveIsStale = false
+        await onLiveActivity(nil)
+        await flush()
+    }
+
     /// Hands over a changed feed; only its newest tool title matters (the Live Activity line), and only when it differs.
     public func submit(feed: SessionFeed, of ref: SessionRef) {
         let title = LiveActivityContent.lastToolTitle(in: feed)

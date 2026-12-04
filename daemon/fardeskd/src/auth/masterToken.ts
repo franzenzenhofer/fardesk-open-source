@@ -1,7 +1,6 @@
 // The master token (config.token) as the daemon holds it: comparable in constant time, replaceable without a restart.
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-
-export const MASTER_TOKEN_BYTES = 32;
+import { timingSafeEqual } from "node:crypto";
+import { newTokenHex, sha256 } from "./tokenCrypto.js";
 
 export type MasterToken = {
   matches: (presented: string) => boolean;
@@ -9,18 +8,15 @@ export type MasterToken = {
   replace: (token: string) => void;
 };
 
-const digest = (value: string): Buffer => createHash("sha256").update(value).digest();
-
-export function newMasterToken(): string {
-  return randomBytes(MASTER_TOKEN_BYTES).toString("hex");
-}
+/** The only place a master token is made: `fardeskd init` and `rotate-token` both call it. */
+export const newMasterToken = newTokenHex;
 
 export function createMasterToken(initial: string): MasterToken {
-  let current = digest(initial);
+  let current = sha256(initial);
   return {
-    matches: (presented) => presented !== "" && timingSafeEqual(digest(presented), current),
+    matches: (presented) => presented !== "" && timingSafeEqual(sha256(presented), current),
     replace(token): void {
-      current = digest(token);
+      current = sha256(token);
     },
   };
 }

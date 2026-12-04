@@ -21,6 +21,34 @@ public enum AppFeature: CaseIterable, Sendable {
     case newSession
     /// Updating machines fetches a package from one real computer and installs it on others.
     case machineUpdate
+    /// Reordering machines (long press on a header, Settings > Order in list) rewrites the order kept for real machines.
+    case machineOrder
+}
+
+/// Every control the owner listed as greyed out in the demo (ticket #126), the feature that decides it, and the app
+/// source file that must guard it with `.disabledInDemo(<feature>)`. A test checks both halves, so a new control that
+/// is left out of the list, or a listed control that loses its guard, fails.
+public struct DemoLimitedControl: Sendable, Equatable {
+    public let name: String
+    public let feature: AppFeature
+    public let sourceFile: String
+
+    public static let all: [DemoLimitedControl] = [
+        .init(name: "composer and send", feature: .composer, sourceFile: "ComposerBar.swift"),
+        .init(name: "Resend in the message menu", feature: .composer, sourceFile: "SelectableTextSheet.swift"),
+        .init(name: "swipe buttons", feature: .sessionActions, sourceFile: "SessionRowSwipes.swift"),
+        .init(name: "Actions menu", feature: .sessionActions, sourceFile: "SessionActionButtons.swift"),
+        .init(name: "New chat", feature: .newSession, sourceFile: "SessionListView.swift"),
+        .init(name: "Fix it", feature: .sessionActions, sourceFile: "CardActionButton.swift"),
+        .init(name: "Report to the Coordinator", feature: .sessionActions, sourceFile: "FailureWaysView.swift"),
+        .init(name: "card buttons (Allow, Deny, options)", feature: .sessionActions, sourceFile: "RequestCard.swift"),
+        .init(name: "terminal card buttons (Allow, Deny, options)", feature: .sessionActions, sourceFile: "TerminalRequestCard.swift"),
+        .init(name: "choices of a dialog read from the screen", feature: .sessionActions, sourceFile: "SessionFeedOverlays.swift"),
+        .init(name: "Pair again", feature: .addMachine, sourceFile: "OfflineReasonSheet.swift"),
+        .init(name: "machine reorder", feature: .machineOrder, sourceFile: "MachineOrderSheet.swift"),
+        .init(name: "notification settings", feature: .notificationSettings, sourceFile: "NotificationsSection.swift"),
+        .init(name: "add and remove machine", feature: .addMachine, sourceFile: "Settings/MachinesSettings.swift")
+    ]
 }
 
 extension AppFeature {
@@ -31,6 +59,6 @@ extension AppFeature {
 extension AppModel {
     /// Whether `feature` works right now: always on a real model, only the demo-safe ones in the demo.
     public func isAvailable(_ feature: AppFeature) -> Bool {
-        !(isDemo && AppFeature.unavailableInDemo.contains(feature))
+        !(isDemo && !demoActionsAllowed && AppFeature.unavailableInDemo.contains(feature))
     }
 }

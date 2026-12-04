@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "machine_offline",
+    "message": "The hub could not reach Studio. Fardesk is not running on this computer. Detail: connection refused (ECONNREFUSED). It has not answered since the hub started."
+  }
+}

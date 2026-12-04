@@ -1,9 +1,10 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { FardeskError } from "../core/errors.js";
 import type { Config } from "./config.js";
 import { TAILSCALE_COMMAND, createTailscaleProbe, describeState } from "./tailscale.js";
 import { TAILSCALE_KEYWORD, bindAddressProblem } from "./tailnetOnly.js";
+import { startError } from "./workFolder.js";
 
 export type RunCommand = (command: string, args: string[]) => Promise<string>;
 
@@ -16,6 +17,8 @@ export type RunWithInput = (command: string, args: string[], input: string) => P
  * uninterruptible sleep ignores even SIGKILL, so waiting for its exit would hang again.
  */
 export const COMMAND_TIMEOUT_MS = 20_000;
+/** Output limit of a command: `tailscale status --json` grows with the peer list (about 2 KB per peer), far past execFile's default 1 MB on a big tailnet. */
+export const COMMAND_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
 
 // `input`, when given, is written to the command's stdin.
 function execute(command: string, args: string[], input: string | null, timeoutMs: number): Promise<string> {
@@ -27,7 +30,7 @@ function execute(command: string, args: string[], input: string | null, timeoutM
       clearTimeout(timer);
       finish();
     };
-    const child = execFile(command, args, (error, stdout, stderr) => {
+    const child = execFile(command, args, { maxBuffer: COMMAND_MAX_BUFFER_BYTES }, (error, stdout, stderr) => {
       settle(() => {
         if (error === null) resolve(stdout);
         else reject(new Error(stderr.trim() || error.message));
@@ -53,6 +56,81 @@ export async function runCommandWithInput(command: string, args: string[], input
   return execute(command, args, input, COMMAND_TIMEOUT_MS);
 }
 
+/** For the few callers that cannot be async (the registry read): same deadline and buffer as `runCommand`; a non-zero exit throws with its `status`. */
+/**
+ * The environment for a command whose output the daemon PARSES for dates or other words of the system: the C locale,
+ * whatever language the machine runs in. A machine in German printed the month of a process start as "Dez", which is no
+ * date to JavaScript: from 2026-12-01 on that machine no chat counted as running and no new chat could start.
+ */
+export const C_LOCALE_ENV: NodeJS.ProcessEnv = { LC_ALL: "C", LANG: "C" };
+
+/** `env`: added to the daemon's own environment for this one command (`C_LOCALE_ENV` for output that is parsed for dates). */
+export function runCommandSync(command: string, args: string[], env?: NodeJS.ProcessEnv): string {
+  return execFileSync(command, args, {
+    encoding: "utf8", timeout: COMMAND_TIMEOUT_MS, maxBuffer: COMMAND_MAX_BUFFER_BYTES, stdio: ["ignore", "pipe", "ignore"],
+    ...(env === undefined ? {} : { env: { ...process.env, ...env } }),
+  });
+}
+
+/**
+ * A short question to a program that may hang or print noise (the user's login shell asked for its PATH): what it
+ * printed, or nothing when it could not start or ran past the deadline. It runs in a group of its own without stdin
+ * (a profile that waits for input reads end of file), and on the deadline the whole group is killed. Never throws.
+ */
+export function runProbe(command: string, args: string[], timeoutMs: number, maxChars: number): Promise<string> {
+  return new Promise((resolve) => {
+    let output = "";
+    let done = false;
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(output);
+    };
+    const child = spawn(command, args, { stdio: ["ignore", "pipe", "ignore"], detached: true });
+    const timer = setTimeout(() => {
+      output = "";
+      try { if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL"); } catch { /* the group is gone already */ }
+      finish();
+    }, timeoutMs);
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => { output = (output + chunk).slice(-maxChars); });
+    child.on("error", () => { output = ""; finish(); });
+    child.on("close", finish);
+  });
+}
+
+
+export type StreamedJob = {
+  command: string;
+  args: string[];
+  env: NodeJS.ProcessEnv;
+  timeoutMs: number;
+  /** Receives the child's stdout and stderr as they come (long jobs whose output the user watches). */
+  attach(stdout: NodeJS.ReadableStream, stderr: NodeJS.ReadableStream): void;
+};
+
+/** A long command whose output streams to the user (`fardeskd update`), with its own, longer deadline. Resolves the
+ * exit code, null when it was killed by a signal or the deadline, or the start error. */
+export function runStreamed(job: StreamedJob): Promise<number | null | Error> {
+  return new Promise((resolve) => {
+    const child = spawn(job.command, job.args, { stdio: ["ignore", "pipe", "pipe"], env: job.env });
+    job.attach(child.stdout, child.stderr);
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      resolve(new Error(`${job.command} did not finish within ${job.timeoutMs / 1000} s`));
+    }, job.timeoutMs);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      resolve(error);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve(code);
+    });
+  });
+}
+
 export type DetachedJob = { command: string; args: string[]; env: NodeJS.ProcessEnv; logPath: string; onError: (error: Error) => void };
 
 /**
@@ -66,6 +144,85 @@ export function spawnDetached(job: DetachedJob): void {
   child.once("error", job.onError);
   child.unref();
 }
+
+export type OwnedProcess = {
+  /** undefined when the process could not be started (`exited` then holds the error). */
+  pid: number | undefined;
+  /** Writes one line (LF added) to the process's stdin. */
+  send(line: string): void;
+  /** Closes stdin: the orderly end of a process that reads its commands from it. */
+  closeInput(): void;
+  /** SIGTERM now, SIGKILL when it is still there after `graceMs`. */
+  terminate(graceMs: number): void;
+  /** Resolves once the process has ended: its exit code, null when a signal ended it, or the start error. */
+  exited: Promise<number | null | Error>;
+  /** The last `ERROR_TAIL_CHARS` characters the process wrote to stderr: why it ended, when it ends early (#217). */
+  errorOutput(): string;
+};
+
+/** How much of a process's stderr is kept: enough for the reason it gives, bounded for a process that writes a lot. */
+export const ERROR_TAIL_CHARS = 2000;
+
+export type OwnedJob = {
+  command: string;
+  args: string[];
+  env: NodeJS.ProcessEnv;
+  cwd: string;
+  /** Every complete line (LF) of the process's stdout; with `mergeStderr` also of its stderr. */
+  onLine(line: string): void;
+  /** true: stderr lines go to `onLine` too (default: only its last part is kept, `errorOutput`). */
+  mergeStderr?: boolean;
+};
+
+export type SpawnOwned = (job: OwnedJob) => OwnedProcess;
+
+/** Hands every complete line of a stream to `onLine`; what follows the last LF waits for the next chunk. */
+function lineSplitter(onLine: (line: string) => void): (chunk: string) => void {
+  let pending = "";
+  return (chunk) => {
+    const lines = (pending + chunk).split("\n");
+    pending = lines.pop() ?? "";
+    for (const line of lines) if (line !== "") onLine(line);
+  };
+}
+
+/**
+ * The second kind of process the daemon starts: one that lives as long as the chat it carries (an agent's RPC process
+ * for a chat Fardesk runs itself) and is spoken to over stdin and stdout. It has no deadline of its own: its owner ends
+ * it (`closeInput`, then `terminate`) and the agent's `close` ends every owner. The last part of its stderr is kept
+ * (`errorOutput`), complete once `exited` resolves. A process that cannot start ends with the reason in words
+ * (`startError`): the folder or the program that is not there.
+ */
+export const spawnOwned: SpawnOwned = (job) => {
+  const child = spawn(job.command, job.args, { cwd: job.cwd, env: job.env, stdio: ["pipe", "pipe", "pipe"] });
+  const exited = new Promise<number | null | Error>((resolve) => {
+    child.on("error", (error) => { resolve(startError(error, job)); });
+    child.on("close", resolve);
+  });
+  let ended = false;
+  let errors = "";
+  void exited.then(() => { ended = true; });
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", lineSplitter((line) => { job.onLine(line); }));
+  child.stderr.setEncoding("utf8");
+  const merged = job.mergeStderr === true ? lineSplitter((line) => { job.onLine(line); }) : null;
+  child.stderr.on("data", (chunk: string) => {
+    errors = (errors + chunk).slice(-ERROR_TAIL_CHARS);
+    merged?.(chunk);
+  });
+  child.stdin.on("error", () => undefined);
+  return {
+    pid: child.pid,
+    send: (line): void => { child.stdin.write(`${line}\n`); },
+    closeInput: (): void => { child.stdin.end(); },
+    terminate(graceMs): void {
+      child.kill("SIGTERM");
+      setTimeout(() => { if (!ended) child.kill("SIGKILL"); }, graceMs).unref();
+    },
+    exited,
+    errorOutput: () => errors,
+  };
+};
 
 /** The checked literal bind address (a test daemon's loopback), or null when the config says "tailscale" (the address then comes from the tailnet). */
 export function literalBindAddress(config: Config): string | null {

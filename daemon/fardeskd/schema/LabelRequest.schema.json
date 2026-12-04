@@ -27,6 +27,41 @@
     },
     "pinned": {
       "type": "boolean"
+    },
+    "emoji": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "main": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16
+            },
+            "companion": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16
+            }
+          },
+          "required": [
+            "main",
+            "companion"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "by": {
+      "type": "string",
+      "enum": [
+        "user",
+        "auto",
+        "auto-on-request"
+      ]
     }
   },
   "additionalProperties": false

@@ -9,10 +9,9 @@ import type { SessionSummary, StreamEvent } from "../contract/schema.js";
 import { createBus } from "../core/bus.js";
 import { FardeskError } from "../core/errors.js";
 import { createLogger } from "../core/log.js";
-import type { FinishedToolCall } from "../transcript/index.js";
-import type { PendingKind } from "./status.js";
+import type { FinishedToolCall } from "../agents/claude/transcript/index.js";
 import { createSessionStore } from "./store.js";
-import type { SessionStore, StoreDeps } from "./store.js";
+import type { PendingKind, SessionStore, StoreDeps } from "./store.js";
 
 const homes: ClaudeHome[] = [];
 const stores: SessionStore[] = [];
@@ -52,6 +51,7 @@ function setup(claudeHomes: ClaudeHome[], overrides: Partial<StoreDeps> = {}): H
     transcriptPollMs: 20,
     summaryMaxChars: 80,
     limits: { maxEnded: 100, maxEndedReadsPerRefresh: 100, maxFolders: 10 },
+    commonFolders: () => [],
     isOwned: (id) => overlay.owned.has(id),
     isBusy: (id) => overlay.busy.has(id),
     pendingKind: (id) => overlay.pending.get(id) ?? null,
@@ -202,7 +202,7 @@ describe("order, folders and limits", () => {
     expect(ids(store.list())).toEqual([waiting, working, idleNew, idleOld, endedNew, endedOld]);
   });
 
-  it("lists distinct recent folders newest first, capped", () => {
+  it("lists distinct folders most used first (ties: newest), capped, then the common start folders", () => {
     const home = newHome();
     const make = (cwd: string, secondsFromNow: number): void => {
       const { path } = home.addTranscript({ fixture: "01b-minimal-session" });
@@ -213,9 +213,12 @@ describe("order, folders and limits", () => {
     make("/b", 30);
     make("/a", 20);
     make("/c", 5);
-    const { store } = setup([home], { limits: { maxEnded: 100, maxEndedReadsPerRefresh: 100, maxFolders: 2 } });
-    expect(store.recentFolders().folders.map((folder) => folder.path)).toEqual(["/b", "/a"]);
+    const { store } = setup([home], { limits: { maxEnded: 100, maxEndedReadsPerRefresh: 100, maxFolders: 2 }, commonFolders: () => ["/home", "/a"] });
+    expect(store.recentFolders().folders.map((folder) => folder.path)).toEqual(["/a", "/b", "/home"]);
     expect(store.recentFolders().folders[0]?.lastUsedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
+    // on a real machine the used folders are tidied (#214): these invented folders are not there, so only the places stay
+    const tidy = setup([home], { tidyFolders: true, commonFolders: () => ["/home"] }).store;
+    expect(tidy.recentFolders().folders).toEqual([{ path: "/home", lastUsedAt: expect.any(String) as string, group: "place" }]);
   });
 
   it("keeps only the newest maxEnded ended sessions but every live one", () => {
@@ -382,11 +385,12 @@ describe("moot requests (#87)", () => {
     expect(finished).toEqual([`${sessionId} Bash {"command":"npm test"} 2026-11-15T12:15:00.000Z`]);
   });
 
-  it("does not report a call without a result when a parallel call's result arrives (it only looks overtaken)", async () => {
+  it("does not report a call without a result when a parallel call's result arrives, and it keeps running", async () => {
     const { sessionId, path, store, finished } = liveSessionWithFinishedLog((_id, call) => call.id);
     appendFileSync(path, `${askToolUse(900, "toolu_ls")}\n${askToolUse(901, "toolu_rm")}\n${toolOk(902, "toolu_ls")}\n`);
     await waitUntil(() => finished.length > 0);
-    await waitUntil(() => store.activities(sessionId).some((activity) => activity.kind === "tool" && activity.status === "error"));
+    await waitUntil(() => store.activities(sessionId).some((activity) => activity.id === "toolu_ls" && activity.kind === "tool" && activity.status === "ok"));
+    expect(store.activities(sessionId).find((activity) => activity.id === "toolu_rm")).toMatchObject({ kind: "tool", status: "running" });
     expect(finished).toEqual(["toolu_ls"]);
   });
 

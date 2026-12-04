@@ -1,9 +1,8 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { TEST_TOKEN, startTestDaemon } from "../../test/support/daemon.js";
+import { TEST_TOKEN, addEndedSession, startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
-import { waitUntil } from "../../test/support/env.js";
 import { errorResponseSchema, imageResultSchema } from "../contract/schema.js";
 import { MAX_IMAGE_BYTES, imageHash } from "../service/imageStore.js";
 
@@ -25,11 +24,7 @@ const upload = async (id: string, type: string, body: Uint8Array): Promise<Respo
 const download = async (id: string): Promise<Response> => daemon.fetch(`/v1/sessions/${id}/image`, { headers: { authorization: `Bearer ${TEST_TOKEN}` } });
 const labelImage = (id: string): string | null | undefined => daemon.services.sessions().find((session) => session.id === id)?.label.image;
 
-async function seed(): Promise<string> {
-  const { sessionId } = daemon.home.addTranscript({ fixture: "01b-minimal-session" });
-  await waitUntil(() => daemon.services.sessions().some((session) => session.id === sessionId));
-  return sessionId;
-}
+const seed = (): Promise<string> => addEndedSession(daemon);
 
 describe("chat image routes", () => {
   it("stores a JPEG, shows its hash in the label and serves the same bytes with caching headers", async () => {

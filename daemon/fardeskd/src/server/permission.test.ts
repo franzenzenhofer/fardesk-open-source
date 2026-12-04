@@ -91,10 +91,10 @@ describe("permission round trip through the real hook command", () => {
     await waitUntil(() => requestStates("question").includes("answered"));
   });
 
-  it("rejects an option that is not offered and keeps the request pending", async () => {
+  it("rejects a blank answer and keeps the request pending", async () => {
     const hook = fireHook(daemon, "PermissionRequest-askuserquestion.json");
     const requestId = await pendingRequestId(daemon, "question");
-    expect((await daemon.call("POST", answerPath(requestId), { option: "Cocoa" })).status).toBe(400);
+    expect((await daemon.call("POST", answerPath(requestId), { option: "   " })).status).toBe(400);
     expect((await daemon.call("POST", permissionPath(requestId), { decision: "allow" })).status).toBe(400);
     await daemon.call("POST", answerPath(requestId), { option: "Coffee" });
     expect(decision(await hook).behavior).toBe("allow");

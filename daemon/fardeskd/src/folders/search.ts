@@ -1,36 +1,18 @@
-// Finds folders by name: recently used ones first, then git repos, then plain folders under the scan roots.
+// Finds folders by name: recently used ones first, then git repos, then plain folders under the scan roots (rank.ts says
+// the order inside each). A query that looks like a path lists the folders in that folder instead (browse.ts).
 import { existsSync, readdirSync } from "node:fs";
-import { basename, join } from "node:path";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { z } from "zod";
 import type { FolderSearch, RecentFolders } from "../contract/schema.js";
+import { browseFolders, isPathQuery } from "./browse.js";
+import { byRank, byStart, hitOf, wordsOf } from "./rank.js";
+import type { Hit } from "./rank.js";
+import { isScannable } from "./skip.js";
 
 export const DEFAULT_FOLDER_LIMIT = 10;
 export const MAX_FOLDER_LIMIT = 30;
 export const SCAN_CACHE_MS = 10_000;
-/**
- * Never opened by the scan. On macOS, the first `readdirSync` of a privacy-protected folder (Desktop,
- * Documents, Downloads, ...) by a launchd daemon shows a permission dialog and blocks the daemon's only
- * thread until someone answers it: in practice a Mac daemon hung for 1.3 h on
- * kTCCServiceSystemPolicyDesktopFolder. Cloud folders can stall the same way while their provider syncs.
- */
-const SKIPPED_NAMES: readonly string[] = [
-  "node_modules",
-  "Library",
-  ".Trash",
-  "Desktop",
-  "Documents",
-  "Downloads",
-  "Movies",
-  "Music",
-  "Pictures",
-  "Public",
-  "Applications",
-];
-/** Cloud-synced folders (Dropbox, Google Drive, OneDrive, iCloud, Box): matched by name, case-insensitive. */
-const CLOUD_FOLDER = /dropbox|google ?drive|onedrive|icloud|cloudstorage|^box$/i;
-
-const isScannable = (name: string): boolean => !name.startsWith(".") && !SKIPPED_NAMES.includes(name) && !CLOUD_FOLDER.test(name);
-
 export const scanRootSchema = z.strictObject({ dir: z.string().min(1), depth: z.number().int().min(1).max(6) });
 export type ScanRoot = z.infer<typeof scanRootSchema>;
 
@@ -51,7 +33,8 @@ export const defaultScanRoots = (home: string): ScanRoot[] =>
 export const describeScanRoots = (roots: ScanRoot[]): string =>
   roots.map((root) => `${root.dir} (${root.depth} ${root.depth === 1 ? "level" : "levels"})`).join(", ");
 
-export type FolderSearchDeps = { recent: () => RecentFolders; roots: ScanRoot[]; now: () => number };
+/** `home`: where "~" of a path-like query points; the real home folder unless a test hands in its own. */
+export type FolderSearchDeps = { recent: () => RecentFolders; roots: ScanRoot[]; now: () => number; home?: () => string };
 export type FolderSearcher = { search(query: string, limit: number): FolderSearch };
 type Scan = { repos: string[]; plain: string[] };
 
@@ -81,6 +64,16 @@ export function scanFolders(roots: ScanRoot[]): Scan {
   return { repos: all.filter(isRepo), plain: all.filter((path) => !isRepo(path)) };
 }
 
+/** Every folder of a name query, used ones first (most used first), then the ones the scan found, each in the order of rank.ts. */
+function byName(used: readonly string[], scan: Scan, query: string): { path: string; recent: boolean }[] {
+  const words = wordsOf(query);
+  const hits = (paths: readonly string[], repo: boolean): Hit[] => paths.flatMap((path) => hitOf(path, words, repo) ?? []);
+  const recent = hits(used, false).toSorted(byStart);
+  const known = new Set(recent.map((hit) => hit.path));
+  const found = [...hits(scan.repos, true), ...hits(scan.plain, false)].filter((hit) => !known.has(hit.path)).toSorted(byRank);
+  return [...recent.map(({ path }) => ({ path, recent: true })), ...found.map(({ path }) => ({ path, recent: false }))];
+}
+
 export function createFolderSearcher(deps: FolderSearchDeps): FolderSearcher {
   let cache: { at: number; scan: Scan } | null = null;
   const scan = (): Scan => {
@@ -90,17 +83,10 @@ export function createFolderSearcher(deps: FolderSearchDeps): FolderSearcher {
   };
   return {
     search(query, limit): FolderSearch {
-      const needle = query.toLowerCase();
-      const matches = (path: string): boolean => basename(path).toLowerCase().includes(needle);
-      const recent = deps.recent().folders.map((folder) => folder.path).filter(matches);
-      const known = new Set(recent);
-      const fresh = (paths: string[]): string[] => paths.filter((path) => matches(path) && !known.has(path));
-      const { repos, plain } = scan();
-      const folders = [
-        ...recent.map((path) => ({ path, recent: true })),
-        ...[...fresh(repos), ...fresh(plain)].map((path) => ({ path, recent: false })),
-      ];
-      return { folders: folders.slice(0, limit) };
+      const used = deps.recent().folders.map((folder) => folder.path);
+      if (!isPathQuery(query)) return { folders: byName(used, scan(), query).slice(0, limit) };
+      const known = new Set(used);
+      return { folders: browseFolders(query, limit, (deps.home ?? homedir)()).map((path) => ({ path, recent: known.has(path) })) };
     },
   };
 }

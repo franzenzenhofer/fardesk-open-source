@@ -1,7 +1,9 @@
 // What the CLI needs from the outside: output channels, environment, a stop signal and the owned-session factory.
 import type { TailnetTiming } from "../config/addressWatch.js";
 import type { RunCommand } from "../config/bind.js";
+import type { Config } from "../config/config.js";
 import type { OwnedFactory } from "../service/types.js";
+import type { ServiceControl } from "./uninstallService.js";
 
 export type CliIo = {
   stdout(line: string): void;
@@ -26,7 +28,25 @@ export type CliDeps = {
   requestTimeoutMs?: number;
   /** `pair --show`: the platform that picks the image viewer (default: this one). */
   platform?: NodeJS.Platform;
+  /** `pair`: whether stdout is a terminal someone looks at (default: `process.stdout.isTTY`). A pipe or a file never gets the code. */
+  stdoutIsTty?: boolean;
+  /** `update`: the folder the daemon is installed in (default: the parent of dist/). */
+  installDir?: string;
+  /** `update`: how long scripts/update.sh may run (default 15 minutes). */
+  updateTimeoutMs?: number;
+  /** `status`, `release-check`: the publisher key lines of the source (default: PUBLISHER_KEYS); tests pass their own. */
+  publisherKeys?: readonly string[];
+  /** `uninstall`: asks one question on the terminal and resolves the answer; null when there is no terminal to ask on. */
+  ask?: (question: string) => Promise<string | null>;
+  /** `uninstall`: the service manager (default: launchctl or systemctl). */
+  service?: ServiceControl;
 };
+
+/** What a `fardeskd uninstall` step looks at: the home folder, the config when it loads, the state folder. */
+export type UninstallScope = { home: string; config: Config | null; stateDir: string; now: () => Date };
+
+/** One line of the `fardeskd uninstall` plan: what was found and, when there is something to do, the step that does it. */
+export type UninstallItem = { verb: "remove" | "edit" | "stop" | "gone" | "left alone"; text: string; path?: string; run?: () => string | Promise<string> };
 
 export type CommandContext = {
   configPath: string;
@@ -39,8 +59,16 @@ export type CommandContext = {
   dryRun: boolean;
   /** `pair --show`: put the pairing QR code on this computer's screen instead of printing it. */
   show: boolean;
+  /** `uninstall --yes`: do not ask (for scripts). */
+  yes: boolean;
+  /** `uninstall --purge`: also remove the config folder with its tokens and keys. */
+  purge: boolean;
   /** `audit --since`: an ISO time or a span like 30m, 2h, 7d. */
   since: string | null;
+  /** `release-check --expect-version`: the version the repository asks for. */
+  expectVersion: string | null;
+  /** `release-check --allow-older`: an older version was named on purpose. */
+  allowOlder: boolean;
   io: CliIo;
   deps: CliDeps;
   run: RunCommand;
@@ -52,3 +80,5 @@ export type CommandContext = {
 export const EXIT_OK = 0;
 export const EXIT_FAILURE = 1;
 export const EXIT_USAGE = 2;
+/** `release-check`: this computer trusts no publisher key, so nothing was checked (the scripts then install as before). */
+export const EXIT_NO_KEY = 3;

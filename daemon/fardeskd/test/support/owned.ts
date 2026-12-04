@@ -1,7 +1,8 @@
 // Helpers for the owned-runner tests: real claude, real SDK, the real Claude home, unique temp project dirs.
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, expect } from "vitest";
-import { mkdirSync, readdirSync, readFileSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,12 +10,14 @@ import type { Activity } from "../../src/contract/schema.js";
 import { createBus, type Bus } from "../../src/core/bus.js";
 import { FardeskError } from "../../src/core/errors.js";
 import { createLogger } from "../../src/core/log.js";
-import { CLAUDE_CONFIG_ENV } from "../../src/owned/claudeEnv.js";
-import { createOwnedRunner, type OwnedRunnerDeps } from "../../src/owned/runner.js";
-import type { OwnedRunner } from "../../src/owned/types.js";
+import { CLAUDE_CONFIG_ENV } from "../../src/agents/claude/owned/claudeEnv.js";
+import { claudeProgram } from "../../src/agents/claude/program.js";
+import { canRunFile, lookUp } from "../../src/agents/program.js";
+import { createOwnedRunner, type OwnedRunnerDeps } from "../../src/agents/claude/owned/runner.js";
+import type { OwnedRunner } from "../../src/agents/claude/owned/types.js";
 import { createBroker, type Broker } from "../../src/permissions/broker.js";
-import { readClaudeRegistry } from "../../src/sessions/claudeRegistry.js";
-import { findTranscripts } from "../../src/sessions/transcriptFiles.js";
+import { readClaudeRegistry } from "../../src/agents/claude/sessions/claudeRegistry.js";
+import { findTranscripts } from "../../src/agents/claude/sessions/transcriptFiles.js";
 import { makeTempDir, sleep, waitUntil } from "./env.js";
 
 /** The home whose login the person running the tests uses: the one Claude Code itself picks (CLAUDE_CONFIG_DIR, else ~/.claude). */
@@ -68,7 +71,7 @@ export function makeOwnedEnv(): OwnedEnv {
     findMode: (): null => null,
     interruptTimeoutMs: 20_000,
     clearTimeoutMs: 30_000,
-    compactTimeoutMs: 120_000,
+    compactTimeoutMs: 120_000, modelTimeoutMs: 30_000,
     kill: KILL,
     broker,
     log: createLogger((line) => logs.push(line), () => new Date()),
@@ -84,16 +87,50 @@ export function makeOwnedEnv(): OwnedEnv {
   return { cwd, statePath: base.statePath, broker, logs, pending, runner: makeRunner(), makeRunner };
 }
 
-function installedClaude(): string {
-  return join(homedir(), ".local", "bin", "claude");
+/**
+ * The Claude Code the daemon would start: the same lookup (agents/program.ts) without the login shell, so a test never
+ * waits for one. While nothing is found (an update of Claude Code replaces its folder for some seconds) it is the native
+ * installer's path, which `claudeIsInstalled` waits for.
+ */
+export function installedClaude(): string {
+  const place = { home: homedir(), platform: process.platform, path: process.env["PATH"] ?? "", loginPath: null };
+  const found = lookUp(claudeProgram("claude"), place, canRunFile);
+  return "path" in found ? found.path : join(homedir(), ".local", "bin", "claude");
+}
+
+/** How long a real-model test waits for the Claude Code binary before it starts. */
+export const CLAUDE_INSTALL_WAIT_MS = 120_000;
+
+/**
+ * Waits until the Claude Code binary is there. An update of Claude Code replaces its folder, and for some seconds the
+ * path leads nowhere: a test that started then failed with "native binary not found", and so did its retries a moment
+ * later (five gate runs of 2026-12-01). A binary that never comes still fails the test, after the wait.
+ */
+export async function claudeIsInstalled(): Promise<void> {
+  await waitUntil(() => claudeStarts(installedClaude()), CLAUDE_INSTALL_WAIT_MS);
+}
+
+/**
+ * The binary is there and starts. During an update the file is on the disk half written for some seconds: it exists,
+ * and starting it fails with "spawn ENOEXEC" (two more gate runs of 2026-12-01). So the binary is asked for its version.
+ */
+export function claudeStarts(path: string): boolean {
+  if (!existsSync(path)) return false;
+  try {
+    execFileSync(path, ["--version"], { stdio: "ignore", timeout: 20_000 });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Registers beforeEach/afterEach: a fresh env per test, then close, no leftover child, project folder to trash. */
 export function useOwnedEnv(): () => OwnedEnv {
   let env: OwnedEnv | undefined;
-  beforeEach(() => {
+  beforeEach(async () => {
+    await claudeIsInstalled();
     env = makeOwnedEnv();
-  });
+  }, CLAUDE_INSTALL_WAIT_MS + 10_000);
   afterEach(async () => {
     const current = requireEnv(env);
     await current.runner.close();

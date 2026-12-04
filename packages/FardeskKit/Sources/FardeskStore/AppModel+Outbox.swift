@@ -14,41 +14,87 @@ extension AppModel {
 
     /// Queues the message (it shows at once), then sends it in the background. `/clear` alone runs the clear route.
     public func submit(_ message: OutgoingMessage, to ref: SessionRef) async -> SubmitResult {
-        guard !message.isClearCommand else { return await clear(ref).map(SubmitResult.cleared) ?? .failed }
+        guard !message.isClearCommand else { return await clearTyped(ref) }
         guard !message.isCompactCommand else { return await compact(ref).map(SubmitResult.cleared) ?? .failed }
-        let id = outbox.add(message, to: ref, kind: .reply, at: Date(), knownRows: userRowIDs(in: ref))
+        let now = Date()
+        let id = outbox.add(message, to: ref, kind: .reply, at: now, knownRows: userRowIDs(in: ref, at: now))
+        outboxTook(ref)
         sendSignal += 1
-        Task { await deliver(id) }
+        // Typed while a /clear of this chat runs: it belongs to the new conversation, which has no id yet (#246).
+        if clearingChats.contains(ref) {
+            outbox.set(id, .queued(waitingFor: PendingMessage.clearingChat))
+            return .sent
+        }
+        enqueueDelivery(id)
         return .sent
+    }
+
+    /// `/clear` typed into a chat: the chat goes on under a new id. A message typed while it runs waits and then goes to
+    /// the new conversation, where its bubble moves too; before, it went to the old id and landed in the new conversation
+    /// (a chat Fardesk runs) or was refused, while its bubble stayed in the old chat. The Coordinator's chat stays the
+    /// Coordinator's: its screen shows the new id at once (#246; before, it kept the old conversation until the hub said
+    /// otherwise). A failed clear sends the waiting messages to the chat they were typed in.
+    private func clearTyped(_ ref: SessionRef) async -> SubmitResult {
+        let wasCoordinator = isCoordinator(ref)
+        clearingChats.insert(ref)
+        let fresh = await clear(ref)
+        clearingChats.remove(ref)
+        let waiting = outbox.pending(for: ref).filter { $0.state == .queued(waitingFor: PendingMessage.clearingChat) }
+        if let fresh, wasCoordinator { noteCoordinatorStarted(fresh.sessionID) }
+        for message in waiting {
+            if let fresh { outbox.move(message.id, to: fresh) }
+            outbox.set(message.id, .queued(waitingFor: nil))
+            enqueueDelivery(message.id)
+        }
+        return fresh.map(SubmitResult.cleared) ?? .failed
     }
 
     /// The coordinator's first message: it shows in the empty Coordinator screen and starts its session.
     public func askCoordinatorQueued(_ prompt: String, on machineID: UUID) {
-        let ref = SessionRef.pendingCoordinator(on: machineID)
-        let id = outbox.add(OutgoingMessage(text: prompt), to: ref, kind: .coordinator, at: Date())
-        sendSignal += 1
-        Task { await deliver(id) }
+        askCoordinatorQueued(OutgoingMessage(text: prompt), on: machineID)
     }
 
-    /// Sends a message that was queued or failed again.
+    /// The first message of the coordinator, with its pictures, files and recording like every other chat's message.
+    public func askCoordinatorQueued(_ message: OutgoingMessage, on machineID: UUID) {
+        let ref = SessionRef.pendingCoordinator(on: machineID)
+        let id = outbox.add(message, to: ref, kind: .coordinator, at: Date())
+        outboxTook(ref)
+        sendSignal += 1
+        enqueueDelivery(id)
+    }
+
+    /// Sends a message that failed or waits for its machine again, now. One the computer did not send on the owner's
+    /// answer goes as a new message (#239).
     public func retry(_ id: UUID) {
-        guard outbox.message(id)?.canRetry == true else { return }
-        outbox.set(id, .queued(waitingFor: nil))
-        Task { await deliver(id) }
+        guard let pending = outbox.message(id), pending.canRetry || pending.isQueued else { return }
+        // The message of a chat whose start failed goes again with the start: Try again.
+        if case .failed = newChats[pending.ref] { return retryNewChat(pending.ref) }
+        outbox.prepareResend(id)
+        if pending.canRetry { outbox.set(id, .queued(waitingFor: nil)) }
+        enqueueDelivery(id)
     }
 
     public func discard(_ id: UUID) {
         outbox.remove(id)
     }
 
-    /// Sends every message queued for a machine (it came back online).
+    /// Sends every message queued for a machine (it came back online) and returns when they were tried.
     func flushOutbox(on machineID: UUID) async {
-        for pending in outbox.queued(on: machineID) { await deliver(pending.id) }
+        let tasks = outbox.queued(on: machineID).map { enqueueDelivery($0.id) }
+        for task in tasks { await task.value }
+    }
+
+    /// A call to the machine just worked: whatever waited for it to come back goes out now. Every successful call is a
+    /// sign the machine is back, also when no stream says so (a hub that lists it online, a stream still reconnecting).
+    func noteMachineAnswered(_ machineID: UUID) {
+        sendKeptReports()
+        guard !outbox.waitingForMachine(on: machineID, holdLabel: Self.waitingForAnswer).isEmpty else { return }
+        Task { await flushOutbox(on: machineID) }
     }
 
     /// Shown under a message held while its session waits on a permission or question the phone can answer: typed
     /// into the open dialog it would answer it and lose its attachment lines.
-    static let waitingForAnswer = "your answer"
+    nonisolated static let waitingForAnswer = "your answer"
 
     /// True while the session waits on a request the phone can answer. A question open only at the computer is not
     /// one: nothing on the phone ends that wait, so a message is never held for it (the daemon refuses it with the reason).
@@ -61,56 +107,148 @@ extension AppModel {
     func releaseAnswerHolds() {
         for pending in outbox.messages where pending.state == .queued(waitingFor: Self.waitingForAnswer) {
             guard !awaitsPhoneAnswer(pending.ref) else { continue }
-            Task { await deliver(pending.id) }
+            enqueueDelivery(pending.id)
         }
+    }
+
+    // MARK: Delivery
+
+    /// Puts the delivery of a message behind the one sent before it in the same chat, so a text cannot overtake the
+    /// picture message before it. Different chats do not wait for each other.
+    @discardableResult
+    func enqueueDelivery(_ id: UUID) -> Task<Void, Never> {
+        guard let ref = outbox.message(id)?.ref else { return Task {} }
+        let previous = deliveryChains[ref]
+        let task = Task { [weak self] in
+            await previous?.value
+            await self?.deliver(id)
+        }
+        deliveryChains[ref] = task
+        return task
     }
 
     func deliver(_ id: UUID) async {
-        guard let pending = outbox.message(id), !pending.isInFlight else { return }
+        guard let pending = outbox.message(id), pending.isQueued, !pending.waitsForChat else { return }
         if pending.kind == .reply, awaitsPhoneAnswer(pending.ref) {
             return outbox.set(id, .queued(waitingFor: Self.waitingForAnswer))
         }
+        let machine = machineName(pending.ref.machineID)
+        if outbox.isBehindWaitingMessage(id, holdLabel: Self.waitingForAnswer) {
+            outbox.set(id, .queued(waitingFor: PendingMessage.afterEarlier))
+            return scheduleResend(for: pending.ref)
+        }
         let started = Date()
-        outbox.set(id, .sending)
+        let background = backgroundEntries
+        let attempt = outbox.startAttempt(id)
+        // A chat that waits for its first message is created with this one (#216).
+        if newChats[pending.ref] == .waitingForFirstMessage { return await createWithFirstMessage(pending) }
+        // A message of a chat this app just created goes out once the machine has the chat; meanwhile it says so.
+        let waitsForStart = newChats[pending.ref] == .creating
+        if waitsForStart { outbox.set(id, .queued(waitingFor: PendingMessage.startingChat(on: machine))) }
+        guard await chatExists(pending.ref) else {
+            // The computer did not answer the start: the chat starts with this message once it is back (no failure).
+            if newChats[pending.ref] == .waitingForFirstMessage {
+                outbox.set(id, .queued(waitingFor: machine))
+                return scheduleResend(for: pending.ref)
+            }
+            // Never silent (#250): the message says why, in the words of the failed start when there are some.
+            if case .failed(let reason) = newChats[pending.ref] { outbox.set(id, .failed(reason)) }
+            else { outbox.set(id, .failed("The chat could not be created on \(machine)")) }
+            outbox.noteFailure(id, .chatNotCreated)
+            let report = SendAttemptReport(failure: .chatNotCreated, attempt: attempt, outcome: .notSent, wentToBackground: false)
+            return recordEvent("action", report.text, machineID: pending.ref.machineID, since: started)
+        }
+        if waitsForStart { outbox.set(id, .sending) }
+        // The chat may have moved to the id its machine picked while this message waited for it.
+        let current = outbox.message(id) ?? pending
         do {
-            let (target, waitsForTurn) = try await transmit(pending)
+            let (target, waitsForTurn, keptOn) = try await sendWork(current)
             if let target { outbox.move(id, to: target) }
-            outbox.set(id, waitsForTurn ? .sent : .delivered)
-            recordEvent("action", "send the message: done", machineID: pending.ref.machineID, since: started)
+            // The computer is away and the hub keeps it (#261): safe, never sent again from here; the hub's list follows it.
+            if let keptOn { outbox.set(id, .keptOnHub(keptOn)) } else { outbox.computerTook(id, waitsForTurn: waitsForTurn) }
+            resendAttempts[current.ref] = nil
+            let done = SendAttemptReport.doneText(attempt: attempt, wentToBackground: backgroundEntries != background)
+            recordEvent("action", done, machineID: current.ref.machineID, since: started)
+            noteMachineAnswered(current.ref.machineID)
         } catch {
-            let machine = machineName(pending.ref.machineID)
-            let waits = error.isTransport || error.machineOfflineMessage != nil
-            outbox.set(id, waits ? .queued(waitingFor: machine) : .failed(ErrorText.detail(error)))
-            recordEvent("action", "send the message: failed (\(error.telemetryCode))", machineID: pending.ref.machineID, since: started)
-            handleFailure(error, machineID: pending.ref.machineID, action: "send the message", origin: .background)
+            let attemptEnd = SendAttemptEnd(attempt: attempt, started: started, wentToBackground: backgroundEntries != background)
+            await sendFailed(error, current, attemptEnd)
         }
     }
+
+    /// A message that failed with a transport error goes out again by itself: after a growing wait (the stream's own
+    /// backoff), while the machine has a live stream or answers. When it does not, nothing is scheduled: the signs of its
+    /// return (stream connected, hub says online, any successful call) flush the outbox.
+    func scheduleResend(for ref: SessionRef) {
+        guard resendTimers[ref] == nil, machineIsReachable(ref.machineID) else { return }
+        let attempt = resendAttempts[ref, default: 0]
+        resendAttempts[ref] = attempt + 1
+        let wait = configuration.backoff.delay(attempt: attempt)
+        resendTimers[ref] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled, let self else { return }
+            resendTimers[ref] = nil
+            await resend(ref)
+        }
+    }
+
+    private func resend(_ ref: SessionRef) async {
+        let waiting = outbox.pending(for: ref).filter { $0.isWaitingForMachine(except: Self.waitingForAnswer) }
+        guard !waiting.isEmpty else { return resendAttempts[ref] = nil }
+        let tasks = waiting.map { enqueueDelivery($0.id) }
+        for task in tasks { await task.value }
+    }
+
+    func machineIsReachable(_ machineID: UUID) -> Bool {
+        !pausedInBackground && (streams[machineID] != nil || (try? state.machine(id: machineID))?.isOnline == true)
+    }
+
+    /// What one attempt got: the session a coordinator message started; `waitsForTurn`: the daemon answered `queued` (the
+    /// session is busy and reads it after its current turn); `keptOn`: the hub that keeps it for its away computer (#261).
+    typealias SendAnswer = (target: SessionRef?, waitsForTurn: Bool, keptOn: String?)
 
     /// Does the HTTP work. A coordinator message answers with the session it started.
-    /// `waitsForTurn`: the daemon answered `queued` (the session is busy and reads it after its current turn).
-    private func transmit(_ pending: PendingMessage) async throws -> (target: SessionRef?, waitsForTurn: Bool) {
+    func transmit(_ pending: PendingMessage) async throws -> SendAnswer {
         switch pending.kind {
+        case .reply where !pending.coordinatorAsked && coordinatorHasEnded(pending.ref):
+            // An ended Coordinator is asked again, which continues its conversation with its tools; a plain message is
+            // refused by an older daemon and by every daemon when pictures come along.
+            return try await startCoordinator(pending)
         case .reply:
-            guard let endpoint = machines.endpoints.first(where: { $0.id == pending.ref.machineID }) else {
-                throw AppStateError.unknownMachine(pending.ref.machineID)
-            }
-            let result = try await upload(pending.message, with: service(for: endpoint), to: pending.ref.sessionID)
-            return (nil, result.isQueued)
+            let result = try await upload(
+                pending.messageToUpload, with: service(forMachine: pending.ref.machineID), to: pending.ref.sessionID,
+                clientMessageId: pending.clientMessageId, progressOf: pending.id
+            )
+            return (nil, result.isQueued, result.heldOnHub?.hub)
         case .coordinator:
-            let real = try await runStart(
-                origin: pending.ref, action: "ask the coordinator", intro: "Starting the coordinator"
-            ) { try await $0.askCoordinator(prompt: pending.text) }.get()
-            startedSessions[pending.ref] = real
-            setCoordinatorSession(real.sessionID)
-            return (real, false)
+            return try await startCoordinator(pending)
         }
     }
 
-    /// The ids of the user rows a session's feed shows right now.
-    func userRowIDs(in ref: SessionRef) -> Set<String> {
-        Set(feeds.feed(for: ref).activities.compactMap { row -> String? in
-            if case .user(let user) = row { user.id } else { nil }
-        })
+    /// Asks the coordinator once. When the message has files, it moves to the session the ask started right away and is
+    /// marked as asked: a failed upload is then retried as a reply carrying only the files, never as a second prompt.
+    private func startCoordinator(_ pending: PendingMessage) async throws -> SendAnswer {
+        // Try again on the failed step sends the message again (never a second ask beside it).
+        let id = pending.id
+        let text = pending.text
+        let real = try await runStart(
+            origin: pending.ref, action: "ask the coordinator", intro: "Starting the coordinator", again: { [weak self] in self?.retry(id) }
+        ) { try await $0.askCoordinator(prompt: text) }.get()
+        if pending.ref != real { startedSessions[pending.ref] = real }
+        noteCoordinatorStarted(real.sessionID)
+        // The start takes text only; what came with it goes to the new session the way every reply's files do.
+        guard !pending.message.attachments.isEmpty else { return (real, false, nil) }
+        outbox.markAsked(pending.id, session: real)
+        let result = try await upload(
+            pending.message.attachmentsOnly, with: service(forMachine: real.machineID), to: real.sessionID,
+            clientMessageId: pending.clientMessageId, progressOf: pending.id
+        )
+        return (nil, result.isQueued, result.heldOnHub?.hub)
+    }
+
+    /// The ids of the user rows a session's feed shows that could be a message written at `time` arriving.
+    func userRowIDs(in ref: SessionRef, at time: Date) -> Set<String> {
+        Outbox.userRowIDs(in: feeds.feed(for: ref).activities, newerThan: time.addingTimeInterval(-Outbox.clockSkew))
     }
 
     /// A user row that repeats a message in flight is that message arriving; it is shown once, as "Claude got it".
@@ -118,6 +256,15 @@ extension AppModel {
         Breadcrumbs.mark("reconcile outbox")
         defer { Breadcrumbs.mark("idle") }
         guard !outbox.pending(for: ref).isEmpty else { return }
-        outbox.reconcile(ref, rows: feeds.feed(for: ref).activities)
+        let moved = outbox.reconcile(ref, rows: feeds.feed(for: ref).activities)
+        for target in moved { chatContinued(ref, as: target) }
+    }
+
+    /// The computer sent a held message of `old` into `new`, the conversation that took its place (#246): the bubble is
+    /// there now, the screen showing `old` follows, and the Coordinator's screen shows its chat under the new id.
+    func chatContinued(_ old: SessionRef, as new: SessionRef) {
+        if isCoordinator(old) { noteCoordinatorStarted(new.sessionID) }
+        continuedChats[old] = new
+        reconcileOutbox(new)
     }
 }

@@ -3,29 +3,23 @@ import FardeskStore
 import SwiftUI
 
 enum VoiceSettings {
-    static let readAloudKey = "voice.readAloud"
+    /// Off unless the person switches it on. The key was renamed from "voice.readAloud" on 2026-11-25 (owner: "default is
+    /// read replies aloud is off"), so a value switched on earlier starts off again after the update.
+    static let readAloudKey = "voice.readAloud.v2"
     static let handsFreeKey = "voice.handsFree"
 }
 
-/// The two voice toggles of the session menu. Hands-free needs dictation, which is iPhone and iPad only.
-struct VoiceMenuItems: View {
+/// The voice switches, in one place: Settings > Voice (round 9, one place per setting; the session menu had a second copy).
+/// Hands-free needs dictation, which is iPhone and iPad only, and listens only after a reply was read aloud.
+struct ReadAloudRow: View {
     @AppStorage(VoiceSettings.readAloudKey) private var readAloud = false
     @AppStorage(VoiceSettings.handsFreeKey) private var handsFree = false
 
     var body: some View {
-        Toggle("Read Aloud", systemImage: "speaker.wave.2", isOn: $readAloud)
-        #if os(iOS)
-        Toggle("Hands-free", systemImage: "mic.badge.plus", isOn: $handsFree).disabled(!readAloud)
-        #endif
-    }
-}
-
-/// Settings row for the same switch.
-struct ReadAloudRow: View {
-    @AppStorage(VoiceSettings.readAloudKey) private var readAloud = false
-
-    var body: some View {
         Toggle("Read replies aloud", isOn: $readAloud)
+        #if os(iOS)
+        Toggle("Hands-free", isOn: $handsFree).disabled(!readAloud)
+        #endif
     }
 }
 

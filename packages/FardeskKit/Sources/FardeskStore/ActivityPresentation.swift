@@ -38,7 +38,7 @@ public struct PermissionPresentation: Equatable, Sendable {
     public let requiresConfirmation: Bool
 
     public init(permission: PermissionActivity) {
-        cardTitle = permission.plan == nil ? Self.cardTitle(tool: permission.tool) : PlanPresentation.title
+        cardTitle = permission.plan == nil ? Self.cardTitle(tool: permission.tool) : CardWords.readyToCode
         summary = permission.summary.isEmpty ? permission.title : permission.summary
         cwdLabel = FolderLabel.shortened(permission.cwd)
         requiresConfirmation = SessionAction.decide(.allow, on: permission).requiresConfirmation
@@ -68,7 +68,7 @@ public enum SessionAction: Equatable, Sendable {
         case .decide(let decision, let permission):
             switch decision {
             case .deny: false
-            case .allow, .allowAlways, .approveBypass, .approveManual: permission.destructive
+            case .allow, .allowAlways, .approveBypass, .approveManual, .approveAuto: permission.destructive
             case .revise: false
             case .unknown: true
             }

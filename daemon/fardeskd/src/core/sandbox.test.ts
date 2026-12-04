@@ -2,8 +2,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeTempDir } from "../../test/support/env.js";
 import { writePlainWrapper, writeWrapper } from "../../test/support/terminals.js";
-import { postToInbox } from "../foreign/inbox.js";
-import { listAllPanes, sendText } from "../foreign/tmux.js";
+import { postToInbox } from "../agents/claude/foreign/inbox.js";
+import { listAllPanes, sendText } from "../agents/claude/foreign/tmux.js";
 import { assertSandboxPath, assertSandboxTmux, endWithParent, sandboxAllowsSocket, SANDBOX_ENV } from "./sandbox.js";
 
 describe("test sandbox guard (FARDESK_TEST_SANDBOX is set by vitest.config.ts)", () => {

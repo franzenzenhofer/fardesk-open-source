@@ -1,3 +1,4 @@
+import FardeskModels
 import FardeskStore
 import Foundation
 import Observation
@@ -6,8 +7,8 @@ import Observation
 enum Route: Hashable {
     case session(SessionRef)
     case coordinator
-    /// A session being started (the ref is its placeholder, see `SessionRef.starting`).
-    case starting(SessionRef)
+    /// The "Older chats" screen of one machine.
+    case older(UUID)
 }
 
 /// UI state shared by the list, the session screen and the notification handlers:
@@ -18,38 +19,60 @@ final class SessionCoordinator {
     var route: Route?
     /// A session waiting for the End Session confirmation.
     var killTarget: SessionRef?
-    /// A session waiting for the Rename prompt.
-    var renameTarget: SessionRef?
-    /// A session whose full colour picker ("More colours") is open.
-    var colourTarget: SessionRef?
+    /// A stopped chat waiting for the Start fresh confirmation, with the summary the new chat copies.
+    var startFreshTarget: StartFreshTarget?
+    /// Chats on which a context-menu action that opens a chat (Resume, Fork, Fix it ...) still runs: a second tap waits.
+    var runningRowActions: Set<SessionRef> = []
+    /// The chat whose Session info sheet (name, colour, picture, pin) is open: "Edit chat" and a tap on the title set it.
+    var infoTarget: SessionRef?
     var terminalTarget: SessionRef?
     var showsNewSession = false
-    /// What the New Session sheet starts with ("Start fresh here" fills it from the stopped chat); nil = empty.
+    /// What the New chat sheet starts with ("Change something" fills it as it was); nil = the last choices.
     var newSessionPreset: NewSessionDraft?
+    /// The chat whose start failed and that the sheet's new chat replaces ("Change something").
+    var newSessionReplaces: SessionRef?
     var showsSettings = false
+    /// Counts the texts put into the Coordinator's composer from elsewhere (the search's net): its screen makes the
+    /// composer again on each, so the composer shows the text also when the screen was open already.
+    private(set) var coordinatorFills = 0
 
-    /// The open session (or the one being started), as most callers think of it.
+    /// The Coordinator's screen with `text` in its composer, after what the owner typed there. Nothing is sent.
+    func openCoordinator(filling text: String, in model: AppModel) {
+        guard model.fillCoordinatorComposer(text) != nil else { return }
+        coordinatorFills += 1
+        if route != .coordinator { TapClock.start("coordinator.open") }
+        route = .coordinator
+    }
+
+    /// The open session, as most callers think of it.
     var selection: SessionRef? {
         get {
             switch route {
-            case .session(let ref), .starting(let ref): ref
-            case .coordinator, nil: nil
+            case .session(let ref): ref
+            case .coordinator, .older, nil: nil
             }
         }
         set {
-            guard let newValue else { return route = nil }
-            route = newValue.isStarting ? .starting(newValue) : .session(newValue)
+            route = newValue.map(Route.session)
         }
+    }
+
+    /// The New chat sheet filled in as a failed start had it: its new chat replaces that one (#217).
+    func showNewSession(changing ref: SessionRef, draft: NewSessionDraft?) {
+        newSessionPreset = draft
+        newSessionReplaces = ref
+        showsNewSession = true
     }
 
     func reset() {
         route = nil
         killTarget = nil
-        renameTarget = nil
-        colourTarget = nil
+        startFreshTarget = nil
+        infoTarget = nil
         terminalTarget = nil
         showsNewSession = false
         newSessionPreset = nil
+        newSessionReplaces = nil
         showsSettings = false
     }
 }

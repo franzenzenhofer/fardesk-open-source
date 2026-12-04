@@ -7,7 +7,7 @@ import { createFakeTailscale, putOnPath } from "../../test/support/fakeTailscale
 import type { FakeTailscale } from "../../test/support/fakeTailscale.js";
 import { waitUntil } from "../../test/support/env.js";
 import { runCommand } from "../config/bind.js";
-import { createRealOwned } from "../service/ownedFactory.js";
+import { createRealOwned } from "../agents/claude/service/ownedFactory.js";
 import type { RunningServer } from "../server/listen.js";
 import { serveOnAddresses } from "./serveLoop.js";
 import type { CommandContext } from "./types.js";
@@ -25,7 +25,11 @@ function contextOf(io: CapturedIo): CommandContext {
     all: false,
     dryRun: false,
     show: false,
+    yes: false,
+    purge: false,
     since: null,
+    expectVersion: null,
+    allowOlder: false,
     io,
     deps: { createOwned: createRealOwned },
     run: runCommand,

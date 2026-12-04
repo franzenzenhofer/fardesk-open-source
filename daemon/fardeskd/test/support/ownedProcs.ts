@@ -1,11 +1,10 @@
 // Real foreign processes and real git repos for the owned-runner tests.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { waitUntil } from "./env.js";
-import { CLAUDE_HOME, TEST_MODEL, transcriptText } from "./owned.js";
-import { readClaudeRegistry } from "../../src/sessions/claudeRegistry.js";
+import { CLAUDE_HOME, TEST_MODEL, installedClaude, transcriptText } from "./owned.js";
+import { readClaudeRegistry } from "../../src/agents/claude/sessions/claudeRegistry.js";
 
 const REGISTER_TIMEOUT_MS = 60_000;
 
@@ -18,7 +17,7 @@ export function holderPids(sessionId: string): number[] {
 /** A real terminal-style claude process holding the session: stream-json over an open stdin pipe. */
 export async function spawnForeign(cwd: string, sessionId: string): Promise<ForeignProcess> {
   const args = ["-p", "--resume", sessionId, "--model", TEST_MODEL, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"];
-  const child = spawn(join(homedir(), ".local", "bin", "claude"), args, { cwd, stdio: ["pipe", "ignore", "ignore"] });
+  const child = spawn(installedClaude(), args, { cwd, stdio: ["pipe", "ignore", "ignore"] });
   const exited = new Promise<void>((resolve) => {
     child.once("exit", () => {
       resolve();

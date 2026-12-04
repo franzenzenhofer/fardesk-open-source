@@ -3,7 +3,7 @@ import { activitySchema } from "../contract/schema.js";
 import { FardeskError } from "../core/errors.js";
 import { setupBroker } from "../../test/support/brokerSetup.js";
 import { EXIT_PLAN_MODE, PLAN_TITLE, SUMMARY_MAX_LENGTH, describeRequest } from "./describe.js";
-import { REVISE_PREFIX, toHookOutput, toSdkResult } from "./hookReply.js";
+import { REVISE_PREFIX, toHookOutput, toSdkResult } from "../agents/claude/hooks/hookReply.js";
 import { permissionKey } from "./terminalKeys.js";
 
 const PLAN = "# Create notes\n\n1. Write `notes.txt` containing hi.\n2. Verify the file.";
@@ -104,16 +104,23 @@ describe("the plan request in the broker", () => {
 });
 
 describe("what the answers become", () => {
-  it("hook reply: approve_bypass switches the session to bypassPermissions", () => {
+  // Claude Code 2.1 keeps its plan dialog open after an allow without `updatedInput` (#204): the plan goes back with it.
+  it("hook reply: approve_bypass switches the session to bypassPermissions and carries the plan back", () => {
     expect(toHookOutput({ state: "planned", choice: "approve_bypass" }, planRequest)).toEqual(
-      hook({ behavior: "allow", updatedPermissions: [setMode("bypassPermissions")] }),
+      hook({ behavior: "allow", updatedInput: planInput, updatedPermissions: [setMode("bypassPermissions")] }),
     );
   });
 
-  it("hook reply: approve_manual switches the session to default mode", () => {
+  it("hook reply: approve_manual switches the session to default mode and carries the plan back", () => {
     expect(toHookOutput({ state: "planned", choice: "approve_manual" }, planRequest)).toEqual(
-      hook({ behavior: "allow", updatedPermissions: [setMode("default")] }),
+      hook({ behavior: "allow", updatedInput: planInput, updatedPermissions: [setMode("default")] }),
     );
+  });
+
+  it("hook reply: Allow from an older app carries the plan back as well, and stays a plain allow for every other tool", () => {
+    expect(toHookOutput({ state: "allowed", always: false }, planRequest)).toEqual(hook({ behavior: "allow", updatedInput: planInput }));
+    expect(toHookOutput({ state: "allowed", always: true }, planRequest)).toEqual(hook({ behavior: "allow", updatedInput: planInput }));
+    expect(toHookOutput({ state: "allowed", always: false }, { toolName: "Bash", toolInput: { command: "ls" }, suggestions: undefined })).toEqual(hook({ behavior: "allow" }));
   });
 
   it("hook reply: revise denies with the user's words", () => {
@@ -139,9 +146,9 @@ describe("what the answers become", () => {
     });
   });
 
-  it("is never typed into a terminal dialog", () => {
-    for (const choice of ["approve_bypass", "approve_manual", "revise"] as const) {
-      expect(() => permissionKey(choice)).toThrow(/answer it at the computer/);
+  it("is never a key of a plain permission dialog: a plan at the computer is typed by its own dialog's words (#204)", () => {
+    for (const choice of ["approve_bypass", "approve_manual", "revise", "approve_auto"] as const) {
+      expect(() => permissionKey(choice)).toThrow(/only for a plan request/);
     }
   });
 });

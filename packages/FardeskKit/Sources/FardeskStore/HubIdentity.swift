@@ -33,15 +33,8 @@ public enum HubIdentity {
     public static func machineURL(name: String, hub: URL) -> URL {
         var base = hub.absoluteString
         while base.hasSuffix("/") { base.removeLast() }
-        let encoded = name.addingPercentEncoding(withAllowedCharacters: segmentAllowed) ?? name
-        return URL(string: "\(base)/m/\(encoded)") ?? hub
+        return URL(string: "\(base)/m/\(URLEncoding.segment(name))") ?? hub
     }
-
-    private static let segmentAllowed: CharacterSet = {
-        var allowed = CharacterSet.urlPathAllowed
-        allowed.remove(charactersIn: "/")
-        return allowed
-    }()
 
     private static func nameBasedID(_ name: String) -> UUID {
         var bytes = Array(Insecure.SHA1.hash(data: withUnsafeBytes(of: namespace.uuid) { Data($0) } + Data(name.utf8)).prefix(16))

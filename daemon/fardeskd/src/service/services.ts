@@ -5,114 +5,138 @@ import { createDeviceRegistry, REGISTRY_FILE } from "../auth/deviceRegistry.js";
 import { createAuditLog } from "../audit/store.js";
 import type { AuditLog } from "../audit/store.js";
 import { createAuthService } from "../auth/service.js";
+import { pushRelayServices } from "./pushRelayServices.js";
 import type { AuthService } from "../auth/service.js";
-import type { RunCommand, RunWithInput } from "../config/bind.js";
-import { runCommand, runCommandWithInput } from "../config/bind.js";
+import type { RunCommand } from "../config/bind.js";
+import { runCommand } from "../config/bind.js";
 import type { Config } from "../config/config.js";
 import { MAC_APP_CLI, tailscaleCommandsFor } from "../config/tailscale.js";
-import type { ActivityPage, GhosttyAutomation, HiddenSession, Machine } from "../contract/schema.js";
+import type { ActivityPage, HiddenSession, Machine, MachineHealth } from "../contract/schema.js";
 import { FardeskError } from "../core/errors.js";
 import { createLogger, stderrSink } from "../core/log.js";
 import type { Logger } from "../core/log.js";
-import { pagedFeed, sessionDetail } from "../sessions/feed.js";
-import { isUnder, visibleSessions } from "../sessions/visible.js";
+import { createSessionDetail, pagedFeed } from "../sessions/feed.js";
+import { isUnder } from "../sessions/visible.js";
 import type { LocalServices as CoordinatorServices } from "../coordinator/backend.js";
-import { COORDINATOR_DIR, createCoordinator } from "../coordinator/session.js";
+import { createCoordinator } from "../coordinator/session.js";
+import { coordinatorPlace, coordinatorRefusal, type CoordinatorPlace } from "../coordinator/placement.js";
 import { createFolderSearcher } from "../folders/search.js";
 import { createAttachmentStore, type AttachmentStore } from "../attachments/store.js";
+import { picturesBus, withPictures, type PictureLookup } from "../attachments/userPictures.js";
 import { createTelemetryStore } from "../telemetry/store.js";
-import { createGhostty, type Ghostty } from "../foreign/ghostty.js";
-import { createActions } from "./actions.js";
-import { createTerminalAnswers, watchHandOffs } from "./terminalAnswer.js";
-import type { TerminalAnswers } from "./terminalAnswer.js";
+import { createFailureServices } from "../failures/service.js";
 import { startTailscaleWatch } from "./tailscaleWatch.js";
 import type { TailscaleWatch } from "./tailscaleWatch.js";
-import { createTypableWatch } from "./typable.js";
-import type { TerminalDeps } from "./terminal.js";
 import { createCore } from "./core.js";
-import { createImageStore } from "./imageStore.js";
+import { drawAutoImage } from "./autoImage.js";
+import { checkImage, createImageStore, imageHash } from "./imageStore.js";
 import type { StoredImage } from "./imageStore.js";
 import type { Closer, Core } from "./core.js";
-import { homeNames } from "../config/claudeHomes.js";
+import { machineAgentFacts } from "../agents/machineAgents.js";
+import { agentChecks, agentServices } from "./agentServices.js";
+import { coldWiringOf, sendersGone } from "./coldMessages.js";
 import { reloadHomes } from "./homes.js";
+import { startHousekeeping } from "./housekeeping.js";
+import { createNameOnRequest } from "./nameOnRequest.js";
+import { createMachineRename, displayNameField } from "./machineRename.js";
 import { createUpdater } from "../update/updater.js";
+import { trustedKeysAtStart } from "../update/signingState.js";
 import type { Updater } from "../update/updater.js";
 import { collectMachineFacts } from "./machine.js";
 import type { MachineFacts } from "./machine.js";
+import { createVisibleList, forgetRevived, hiddenRootsOf } from "./visibleList.js";
+import type { VisibleList } from "./visibleList.js";
+import { currentWaitOf } from "./attentionDismissals.js";
+import type { CoordinatorState, SessionSummary } from "../contract/schema.js";
+import type { MessageOutcome } from "../feed/messageOutcome.js";
 import type { ActionResult, ServiceOptions, Services } from "./types.js";
 
-const GHOSTTY_CACHE_MS = 3000;
-const GHOSTTY_TIMEOUT_MS = 15_000;
-
-type OwnedActions = Pick<Services, "resume" | "takeover" | "fork" | "newSession">;
-
 type Reads = Pick<Services, "machine" | "sessions" | "allSessions" | "hiddenSessions" | "activity" | "detail" | "recentFolders">;
-type Writes = Pick<Services, "decide" | "answer" | "answerDialog" | "mute" | "label" | "hide" | "registerDevice">;
+type Writes = Pick<Services, "answerDialog" | "mute" | "dismissAttention" | "label" | "hide" | "registerDevice">;
 
-async function runClosers(closers: Closer[]): Promise<void> {
-  for (const close of closers.toReversed()) await close();
+/** Runs every closer, the last one added first, even when one of them throws; then throws the first failure, if there was one. */
+export async function runClosers(closers: Closer[]): Promise<void> {
+  const failures: unknown[] = [];
+  for (const close of closers.toReversed()) {
+    try {
+      await close();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  const [first] = failures;
+  if (first !== undefined) throw first instanceof Error ? first : new FardeskError("internal", "a closer failed with a value that is not an error");
 }
 
-function ownedActions({ owned, store }: Core): OwnedActions {
-  const afterOwning = async (pending: Promise<string>): Promise<ActionResult> => {
-    const sessionId = await pending;
+const refuseCoordinator = (place: Exclude<CoordinatorPlace, "here">) => (): Promise<ActionResult> =>
+  Promise.reject(new FardeskError("unsupported", coordinatorRefusal(place)));
+
+/**
+ * A text message to the Coordinator's own chat after that chat ended is a prompt for the Coordinator: it resumes the
+ * conversation with its tools. The list hides the coordinator folder, so the app never learns the chat ended, keeps its
+ * last state ("Your turn") and sends a plain message, which an ended chat refuses. Pictures still take the plain way.
+ */
+export function goesToCoordinator(sessionId: string, attachmentIds: readonly string[] | undefined, coordinatorId: string | null, sessions: readonly SessionSummary[]): boolean {
+  if (coordinatorId !== sessionId || (attachmentIds?.length ?? 0) > 0) return false;
+  return sessions.find((session) => session.id === sessionId)?.status === "ended";
+}
+
+/** The coordinator's session and its status, also once it ended and the list hides it, so an app never shows a stopped Coordinator as "Your turn". */
+export function coordinatorStateOf(sessionId: string | null, sessions: readonly SessionSummary[]): CoordinatorState {
+  const status = sessionId === null ? undefined : sessions.find((session) => session.id === sessionId)?.status;
+  return status === undefined ? { sessionId } : { sessionId, status };
+}
+
+/** `deviceNames`: the paired devices, which report_bug's scrubber must know (feature "bug-reports"). */
+function coordinate(config: Config, { agents, store, broker }: Core, services: CoordinatorServices, deviceNames: () => string[]): Pick<Services, "coordinator" | "coordinatorState" | "message"> {
+  const host = agents.host();
+  const place = coordinatorPlace(config);
+  if (place !== "here" || host === undefined) return { coordinator: refuseCoordinator(place === "here" ? "off" : place), coordinatorState: () => ({ sessionId: null }), message: services.message };
+  const coordinator = createCoordinator({ config, owned: host, services, reports: { broker, deviceNames } });
+  const ask = async (prompt: string): Promise<ActionResult> => {
+    const started = await coordinator.start(prompt);
     store.refresh();
-    return { sessionId };
+    return started;
   };
   return {
-    resume: async (sessionId) => afterOwning(owned.resume(sessionId)),
-    takeover: async (sessionId) => afterOwning(owned.takeover(sessionId)),
-    fork: async (sessionId) => afterOwning(owned.fork(sessionId)),
-    newSession: async (request) => afterOwning(owned.start(request)),
-  };
-}
-
-const refuseCoordinator = (): Promise<ActionResult> =>
-  Promise.reject(new FardeskError("unsupported", "the Coordinator is off on this machine: set coordinator.enabled to true in config.json and restart fardeskd"));
-
-function coordinate(config: Config, { owned, store }: Core, services: CoordinatorServices): Pick<Services, "coordinator" | "coordinatorState"> {
-  if (!config.coordinator.enabled) return { coordinator: refuseCoordinator, coordinatorState: () => ({ sessionId: null }) };
-  const coordinator = createCoordinator({ config, owned, services });
-  return {
-    coordinator: async (prompt): Promise<ActionResult> => {
-      const sessionId = await coordinator.start(prompt);
-      store.refresh();
-      return { sessionId };
+    coordinator: ask,
+    coordinatorState: () => coordinatorStateOf(coordinator.current(), services.allSessions()),
+    message: async (sessionId, text, attachmentIds, from): Promise<MessageOutcome> => {
+      if (!goesToCoordinator(sessionId, attachmentIds, coordinator.current(), services.allSessions())) return services.message(sessionId, text, attachmentIds, from);
+      await ask(text);
+      return "delivered";
     },
-    coordinatorState: () => ({ sessionId: coordinator.current() }),
   };
 }
 
-function reach(config: Config, { store, notifier }: Core): Pick<Services, "searchFolders" | "notifyPhone"> {
+function reach(config: Config, { store, notifier }: Core): Pick<Services, "searchFolders" | "notifyPhone" | "noticePhone"> {
   const searcher = createFolderSearcher({ recent: () => store.recentFolders(), roots: config.folders.scanRoots, now: Date.now });
   return {
     searchFolders: (query, limit) => searcher.search(query, limit),
     notifyPhone: async (sessionId, title, body) => notifier.ping(sessionId, title, body),
+    noticePhone: async (notice) => notifier.notice(notice),
   };
 }
 
-type MachineParts = { facts: MachineFacts; ghostty: Ghostty; tailscale: TailscaleWatch; updater: Updater };
+type MachineParts = { facts: MachineFacts; visible: VisibleList; tailscale: TailscaleWatch; updater: Updater };
 
-/** The hidden mark ends when the session runs again, so it is not hidden again the next time it stops. */
-function forgetRevived({ store, hiddenStore }: Core): void {
-  for (const id of hiddenStore.ids()) {
-    if (store.find(id)?.summary.status !== "ended") hiddenStore.set(id, false);
-  }
+const homesWithoutHooksOf = (core: Core): string[] => core.agents.started.flatMap((agent) => agent.runtime.machine?.().health?.homesWithoutHooks ?? []);
+
+const healthOf = (core: Core): MachineHealth => ({ homesWithoutHooks: homesWithoutHooksOf(core), unreadableSessions: core.store.unreadable() });
+
+/** What `GET /v1/machine` says: the daemon's facts, what its agents report, and the live state of the services. */
+function machineOf(core: Core, machine: MachineParts, sessionsCount: number): Machine {
+  const { claudeVersion, homes, ghosttyAutomation, features, agents } = machineAgentFacts(core.agents.started);
+  return { ...machine.facts, features: [...machine.facts.features, ...features], claudeVersion, health: healthOf(core), homes, agents, sessionsCount, ghosttyAutomation, tailscale: machine.tailscale.current(), update: machine.updater.status(), pushMode: core.pushMode, ...displayNameField(core.machineLabelStore) };
 }
 
-function reads(config: Config, core: Core, machine: MachineParts): Reads {
+function reads(config: Config, core: Core, machine: MachineParts, pictures: PictureLookup): Reads {
   const { broker, store, hiddenStore } = core;
-  const { tidyList, listEnded, listEndedWithinDays } = config.sessions;
-  const hiddenRoots = [join(config.stateDir, COORDINATOR_DIR)];
-  const visible = (): ReturnType<Core["store"]["list"]> => {
-    forgetRevived(core);
-    const hiddenIds = hiddenStore.ids();
-    if (tidyList) return visibleSessions(store.list(), { now: Date.now(), endedWithinDays: listEndedWithinDays, maxEnded: listEnded, hiddenRoots, hiddenIds });
-    return store.list().filter((session) => !hiddenIds.has(session.id));
-  };
+  const hiddenRoots = hiddenRootsOf(config);
+  const { visible } = machine;
   return {
-    machine: () => ({ ...machine.facts, homes: homeNames(config.claudeHomes), sessionsCount: visible().length, ghosttyAutomation: machine.ghostty.status(), tailscale: machine.tailscale.current(), update: machine.updater.status() }),
-    sessions: visible,
+    machine: () => machineOf(core, machine, visible.get().length),
+    sessions: () => visible.get(),
     allSessions: () => store.list(),
     hiddenSessions: (): HiddenSession[] => {
       forgetRevived(core);
@@ -120,48 +144,46 @@ function reads(config: Config, core: Core, machine: MachineParts): Reads {
     },
     activity(sessionId, query): ActivityPage {
       const limit = Math.min(query.limit ?? config.activityPageLimit.default, config.activityPageLimit.max);
-      return pagedFeed(store, broker, sessionId, query.before === undefined ? { limit } : { before: query.before, limit });
+      const page = pagedFeed(store, broker, sessionId, query.before === undefined ? { limit } : { before: query.before, limit });
+      return { ...page, items: page.items.map((activity) => withPictures(activity, sessionId, pictures)) };
     },
-    detail: (sessionId, activityId) => sessionDetail(store, sessionId, activityId, config.detail),
+    detail: createSessionDetail(store, config.detail),
     // The coordinator's own folder and temp folders are no place to start a session: never offered.
     recentFolders: () => ({ folders: store.recentFolders().folders.filter((folder) => !hiddenRoots.some((root) => isUnder(folder.path, root))) }),
   };
 }
 
-type TerminalSetup = { config: Config; core: Core; io: { run: RunCommand; runWithInput: RunWithInput; log: Logger }; closers: Closer[] };
-
-/** Ghostty control plus the watch that keeps the set of sessions with a typable terminal current. */
-function startTerminals({ config, core, io, closers }: TerminalSetup): Ghostty {
-  const ghostty = createGhostty({ stateDir: config.stateDir, osascriptBinary: config.osascriptBinary, run: io.run, log: io.log, cacheMs: GHOSTTY_CACHE_MS, timeoutMs: GHOSTTY_TIMEOUT_MS, now: Date.now });
-  const terminal: TerminalDeps = { tmuxBinary: config.tmuxBinary, run: io.run, runWithInput: io.runWithInput, ghostty, log: io.log };
-  const watch = createTypableWatch({ deps: terminal, store: core.store, typable: core.typablePids, intervalMs: config.intervals.typablePollMs, now: Date.now });
-  watch.refresh().catch((error: unknown) => {
-    terminal.log.warn("typable_refresh_failed", { error: (error as Error).message });
-  });
-  closers.push(() => { watch.close(); });
-  return ghostty;
+/** The chat image: stored per session, its hash is part of the session label. */
+/** A chat made from another one joins its family (#242) and is shown with it at once when it is listed already. */
+function derivedInto({ families, store }: Core): (childId: string, parentId: string) => void {
+  return (childId, parentId) => {
+    families.derived(childId, parentId);
+    store.changed(childId);
+  };
 }
 
-/** The chat image: stored per session, its hash is part of the session label. */
-function images(config: Config, { store, labelStore }: Core): Pick<Services, "setSessionImage" | "clearSessionImage" | "readSessionImage"> {
+function images(config: Config, { store, labelStore, families }: Core): Pick<Services, "setSessionImage" | "clearSessionImage" | "readSessionImage"> {
   const imageStore = createImageStore(config.stateDir);
   return {
-    setSessionImage(sessionId, upload): string {
+    // The label is written first: it refuses an automatic write onto the user's picture before any file changes.
+    setSessionImage(sessionId, { mediaType, bytes, by }): string {
       store.get(sessionId);
-      const hash = imageStore.save(sessionId, upload.mediaType, upload.bytes);
-      labelStore.setImage(sessionId, hash);
+      checkImage(mediaType, bytes);
+      labelStore.setImage(sessionId, imageHash(bytes), by);
+      const hash = imageStore.save(sessionId, mediaType, bytes);
       store.recompute(sessionId);
       return hash;
     },
-    clearSessionImage(sessionId): void {
+    clearSessionImage(sessionId, by): void {
       store.get(sessionId);
+      labelStore.setImage(sessionId, null, by);
       imageStore.clear(sessionId);
-      labelStore.setImage(sessionId, null);
       store.recompute(sessionId);
     },
     readSessionImage(sessionId): StoredImage {
       store.get(sessionId);
-      return imageStore.read(sessionId);
+      const hasOwn = labelStore.get(sessionId).image !== null;
+      return hasOwn || !config.sessions.autoImages ? imageStore.read(sessionId) : drawAutoImage(sessionId, families.familyOf(sessionId));
     },
   };
 }
@@ -181,17 +203,23 @@ function intake(config: Config, { store, pauseStore }: Core, attachments: Attach
   };
 }
 
-function writes({ store, devices, muteStore, labelStore, hiddenStore, broker }: Core, terminalAnswers: TerminalAnswers): Writes {
+/** Tells every open stream the whole list as it is now: a removal is the one change a session event cannot carry. */
+function announceListOf(core: Core, read: Pick<Reads, "machine" | "sessions">): () => void {
+  return (): void => {
+    core.bus.publish({ type: "hello", machine: read.machine(), sessions: read.sessions() });
+  };
+}
+
+function writes({ store, devices, muteStore, labelStore, hiddenStore, broker, dismissals }: Core, visible: VisibleList, announceList: () => void): Writes {
   return {
-    decide: async (sessionId, requestId, decision, message) => terminalAnswers.decide(sessionId, requestId, decision, message),
-    answer: async (sessionId, requestId, option) => terminalAnswers.answer(sessionId, requestId, option),
-    answerDialog: async (sessionId, requestId, answer): Promise<void> => {
-      broker.answerDialog(sessionId, requestId, answer);
-      return Promise.resolve();
-    },
+    answerDialog: (sessionId, requestId, answer): Promise<void> => { broker.answerDialog(sessionId, requestId, answer); return Promise.resolve(); },
     mute(sessionId, muted): void {
       store.get(sessionId);
       muteStore.set(sessionId, muted);
+      store.recompute(sessionId);
+    },
+    dismissAttention(sessionId, attentionId): void {
+      dismissals.dismiss(sessionId, currentWaitOf(store.get(sessionId).summary, attentionId));
       store.recompute(sessionId);
     },
     label(sessionId, request): void {
@@ -203,15 +231,22 @@ function writes({ store, devices, muteStore, labelStore, hiddenStore, broker }: 
       if (hidden && store.get(sessionId).summary.status !== "ended") throw new FardeskError("conflict", `session ${sessionId} is not stopped: only a stopped session can be removed from the list`);
       if (!hidden) store.get(sessionId);
       hiddenStore.set(sessionId, hidden);
+      visible.invalidate();
+      announceList();
     },
-    registerDevice: (request): void => {
-      devices.upsert(request);
+    registerDevice: (request, deviceId): void => {
+      devices.upsert(request, deviceId);
     },
   };
 }
 
-function updates(updater: Updater): Pick<Services, "updatePackage" | "startUpdate"> {
-  return { updatePackage: () => updater.readPackage(), startUpdate: async (bytes, sha256) => updater.start(bytes, sha256) };
+function updates(updater: Updater): Pick<Services, "updatePackage" | "updateSignature" | "verifyUpdatePackage" | "startUpdate"> {
+  return {
+    updatePackage: () => updater.readPackage(),
+    updateSignature: () => updater.readSignature(),
+    verifyUpdatePackage: (bytes, signature) => updater.verifyPackage(bytes, signature),
+    startUpdate: async (bytes, sha256, request) => updater.start(bytes, sha256, request),
+  };
 }
 
 const tailscaleCommandsOf = (options: ServiceOptions): string[] => options.tailscaleCommands ?? tailscaleCommandsFor(process.platform, existsSync(MAC_APP_CLI));
@@ -224,6 +259,7 @@ function authFor({ config, options, core, machine, run, log, audit }: AuthParts)
     configPath: options.configPath,
     registry: createDeviceRegistry({ path: join(config.stateDir, REGISTRY_FILE), now: () => new Date() }),
     pushDevices: core.devices,
+    relay: core.relay,
     apns: core.apns,
     machine,
     run,
@@ -235,31 +271,46 @@ function authFor({ config, options, core, machine, run, log, audit }: AuthParts)
   });
 }
 
+/** The machine's facts; a test may name the version it wants reported. */
+function factsFor(config: Config, options: ServiceOptions): ReturnType<typeof collectMachineFacts> {
+  const collected = collectMachineFacts(config);
+  return { ...collected, version: options.version ?? collected.version };
+}
+
+/** New homes can bring new sessions: the built list is dropped with the reload. */
+function reloadVisibleHomes({ config, options, core, visible }: { config: Config; options: ServiceOptions; core: Core; visible: VisibleList }): { homes: string[] } {
+  visible.invalidate();
+  return reloadHomes(config, options.configPath, core.store);
+}
+
 export async function createServices(config: Config, options: ServiceOptions): Promise<Services> {
   const log = options.log ?? createLogger(stderrSink, () => new Date());
   const run: RunCommand = options.run ?? runCommand;
   const closers: Closer[] = [];
   try {
-    const collected = await collectMachineFacts(config, run, log);
-    const facts = { ...collected, version: options.version ?? collected.version };
+    const facts = factsFor(config, options);
     const core = await createCore(config, options, log, closers);
+    const visible = createVisibleList(config, core, closers);
     const attachments = createAttachmentStore({ stateDir: config.stateDir });
-    const runWithInput = options.runWithInput ?? runCommandWithInput;
-    const ghostty = startTerminals({ config, core, io: { run, runWithInput, log }, closers });
-    const actions = createActions({ config, store: core.store, owned: core.owned, run, runWithInput, attachments, ghostty, log });
-    const close = async (): Promise<void> => runClosers(closers);
-    const terminalAnswers = createTerminalAnswers({ config, store: core.store, owned: core.owned, run, runWithInput, attachments, ghostty, log }, core.broker);
-    closers.push(watchHandOffs(core, terminalAnswers, log));
     const tailscale = startTailscaleWatch({ commands: tailscaleCommandsOf(options), run, log, pollMs: options.tailscalePollMs });
     closers.push(() => { tailscale.close(); });
-    const updater = createUpdater({ stateDir: config.stateDir, machineName: config.name, ownVersion: facts.version, ...options.update });
-    const read = reads(config, core, { facts, ghostty, tailscale, updater });
+    const updater = createUpdater({ stateDir: config.stateDir, machineName: config.name, ownVersion: facts.version, trustedKeys: trustedKeysAtStart(config.update.trustedKeys, log, options.publisherKeys), ...options.update });
+    const read = reads(config, core, { facts, visible, tailscale, updater }, attachments.picture);
+    const ask = core.agents.ask();
+    closers.push(startHousekeeping({ config, core, sessions: read.sessions, log, ask }));
     const audit = createAuditLog({ stateDir: config.stateDir });
     const auth = authFor({ config, options, core, machine: read.machine, run, log, audit });
-    const base = { ...read, ...actions, ghosttyProbe: async (): Promise<GhosttyAutomation> => ghostty.probe(), ...intake(config, core, attachments), ...images(config, core), ...ownedActions(core), ...reach(config, core), ...writes(core, terminalAnswers), ...updates(updater), reloadHomes: (): { homes: string[] } => reloadHomes(config, options.configPath, core.store) };
-    return { bus: core.bus, auth, audit, ...base, ...coordinate(config, core, base), close };
+    const announce = announceListOf(core, read);
+    const failures = createFailureServices({ stateDir: config.stateDir, machine: read.machine, log });
+    // A device revoked or signed out here, or on the hub (its forget call), takes its held messages with it (L-6).
+    const gone = sendersGone();
+    auth.onRetired((retired) => { gone.tell(retired.map((device) => device.id)); });
+    const cold = { ...coldWiringOf(config, core.store, log, (close) => { closers.push(close); }), onSendersGone: (forget: (deviceIds: readonly string[]) => void): void => { gone.listen(forget); } };
+    const base = core.agents.gate({ ...read, ...failures, ...agentServices(core.agents, core.broker, attachments, { cold, log, derived: derivedInto(core) }), ...agentChecks(core.agents, () => healthOf(core)), ...intake(config, core, attachments), ...images(config, core), ...reach(config, core), ...writes(core, visible, announce), ...updates(updater), ...pushRelayServices(core, gone), renameMachine: createMachineRename({ config, store: core.machineLabelStore, read: read.machine, announce }), generateName: createNameOnRequest({ core, log, ask }), reloadHomes: (): { homes: string[] } => reloadVisibleHomes({ config, options, core, visible }) });
+    return { bus: picturesBus(core.bus, attachments.picture), auth, audit, ...base, ...coordinate(config, core, base, () => auth.devices("").devices.map((device) => device.name)), close: async (): Promise<void> => runClosers(closers) };
   } catch (error) {
-    await runClosers(closers);
+    // The start-up error is the one to report: a closer that fails on the way out is logged, never allowed to replace it.
+    await runClosers(closers).catch((closeError: unknown) => { log.warn("close_after_failed_start", { error: String(closeError) }); });
     throw error;
   }
 }

@@ -1,4 +1,5 @@
 import FardeskModels
+import Foundation
 
 /// One line of a tool block in the feed (mockups 02 and 03): a symbol, a primary verb phrase and an
 /// optional secondary file name.
@@ -44,6 +45,9 @@ public struct FeedToolRow: Equatable, Sendable, Identifiable {
         guard file.contains(".") || file.contains("/") else { return (title, nil) }
         return (String(title[..<space]), String(file))
     }
+
+    /// The verb and the file in one line: "Edited PaintEngine.swift".
+    public var line: String { [verb, detail].compactMap(\.self).joined(separator: " ") }
 }
 
 /// Consecutive tool and file rows folded into one quiet line: the feed is the conversation, the work in
@@ -55,23 +59,31 @@ public struct FeedSteps: Equatable, Sendable {
 
     public var isRunning: Bool { latest.isRunning }
 
+    /// The newest step alone, "Edited PaintEngine.swift" ("Running swift test..." while it runs).
+    public var latestText: String { latest.line }
+
     public var text: String {
-        let last = [latest.verb, latest.detail].compactMap(\.self).joined(separator: " ")
-        return count == 1 ? last : "\(count) steps\(FeedSymbol.separator)\(last)"
+        count == 1 ? latestText : "\(count) steps\(FeedSymbol.separator)\(latestText)"
     }
 }
 
 /// One block of the feed: a bubble, prose, the teaser of the steps in between or a small line.
 public enum FeedBlock: Equatable, Sendable, Identifiable {
-    case user(id: String, text: String, files: [AttachedFile])
+    /// `sentAt`: the time of the transcript row, shown in the footer under the bubble.
+    case user(id: String, text: String, files: [AttachedFile], sentAt: Date)
     case assistant(id: String, text: String)
     case steps(id: String, steps: FeedSteps)
     case note(id: String, symbolName: String?, text: String)
 
     public var id: String {
         switch self {
-        case .user(let id, _, _), .assistant(let id, _), .steps(let id, _), .note(let id, _, _): id
+        case .user(let id, _, _, _), .assistant(let id, _), .steps(let id, _), .note(let id, _, _): id
         }
+    }
+
+    /// How many rows of the feed this block stands for.
+    var rowCount: Int {
+        if case .steps(_, let steps) = self { steps.count } else { 1 }
     }
 
     /// Folds consecutive tool and file rows into one steps teaser; every other row is its own block.
@@ -102,8 +114,8 @@ public enum FeedBlock: Equatable, Sendable, Identifiable {
     private static func block(_ activity: Activity) -> FeedBlock {
         switch activity {
         case .user(let user):
-            let parts = AttachedFiles(parsing: user.text)
-            return .user(id: user.id, text: parts.words, files: parts.files)
+            let parts = AttachedFiles(parsing: user.text, pictures: user.pictures ?? [])
+            return .user(id: user.id, text: parts.words, files: parts.files, sentAt: user.ts)
         case .assistant(let assistant): return .assistant(id: assistant.id, text: assistant.text)
         case .system(let system): return .note(id: system.id, symbolName: nil, text: system.text)
         case .permission(let permission):
@@ -125,6 +137,9 @@ public enum FeedBlock: Equatable, Sendable, Identifiable {
 public struct SessionHeaderLine: Equatable, Sendable {
     public let leadText: String
     public let statusLabel: String
+    /// The words where `statusLabel` does not fit ("Needs you" for "Needs you at the computer"); the header tries the full
+    /// words with the lead, the full words alone, these, then these cut with an ellipsis: never text under a button.
+    public let shortStatusLabel: String
     public let tone: StateTone
     /// How this session asks for permissions ("Bypass permissions", "Ask", ...); nil when unknown.
     public let modeLabel: String?
@@ -134,13 +149,14 @@ public struct SessionHeaderLine: Equatable, Sendable {
         let presentation = SessionPresentation(session: session, now: .now)
         leadText = presentation.headerLeadParts(machineName: machineName, homeTag: homeTag).joined(separator: FeedSymbol.separator)
         statusLabel = presentation.statusLabel
+        shortStatusLabel = SessionPresentation.shortStatusLabel(for: session)
         tone = SessionRowGlyph(session: session).tint
     }
 }
 
 /// Symbols and separators that only the session screen uses.
 public enum FeedSymbol {
-    public static let separator = " \u{00B7} "
+    public static let separator = TextSeparator.dot
     public static let file = "doc"
     public static let edit = "pencil"
     public static let shield = "shield"

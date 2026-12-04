@@ -1,0 +1,30 @@
+{
+  "id": "req-req_d6",
+  "ts": "2026-11-22T09:17:00.000Z",
+  "kind": "dialog",
+  "requestId": "req_d6",
+  "dialogKind": "cold_resume_quota",
+  "payload": {
+    "inactiveSince": 1795338000000,
+    "contextTokens": 150000,
+    "trigger": "send",
+    "focusedAction": "none",
+    "offersLookUp": false,
+    "offersSummary": true,
+    "askedBy": "fardesk"
+  },
+  "choices": [
+    "resume",
+    "new_conversation",
+    "compact",
+    "discard"
+  ],
+  "state": "answered",
+  "messages": [
+    {
+      "clientMessageId": "5b0c8e1a-7d2f-4a63-9e14-3c8f6a2d9b70",
+      "state": "not_sent",
+      "reason": "You chose not to send it: the chat was idle for 3 h and sending it would read 150k tokens again."
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 // One text line per Activity: what the coordinator reads instead of the JSON feed.
 import type { Activity } from "../contract/schema.js";
-import { cleanForTitle, truncate } from "../transcript/text.js";
+import { cleanForTitle, truncate } from "../feed/text.js";
 
 export const LINE_MAX_CHARS = 300;
 

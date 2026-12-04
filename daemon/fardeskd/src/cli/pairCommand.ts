@@ -11,9 +11,9 @@ import { callDaemon } from "./daemonClient.js";
 import { requireScreen, showOnScreen } from "./pairScreen.js";
 import { EXIT_FAILURE, EXIT_OK } from "./types.js";
 import type { CommandContext } from "./types.js";
+import { MS_PER_MINUTE } from "../core/time.js";
 
 export const DEFAULT_PAIR_POLL_MS = 1000;
-const MS_PER_MINUTE = 60_000;
 
 type Outcome = PairWindowStatus["state"] | "stopped";
 
@@ -92,8 +92,17 @@ async function presentCode(context: CommandContext, link: string): Promise<() =>
   return () => screen.close();
 }
 
+const NOT_A_TERMINAL = "stdout is not a terminal, so the pairing code is not printed (an agent or a log would keep it): run `fardeskd pair --show` to open it on this computer's screen, or use 'Pair another device' in the Fardesk app";
+
+/** Plain mode prints the link and the QR code: only into a terminal someone looks at. */
+function requireTerminal(context: CommandContext): void {
+  const isTty = context.deps.stdoutIsTty ?? process.stdout.isTTY;
+  if (!isTty) throw new FardeskError("invalid_request", NOT_A_TERMINAL);
+}
+
 export async function runPair(context: CommandContext): Promise<number> {
   if (context.show) requireScreen(context);
+  else requireTerminal(context);
   const config = loadConfig(context.configPath);
   const address = await resolveBindAddress(config, context.run, context.tailscaleCommands);
   const issued = await callDaemon(context, { method: "POST", path: "/v1/auth/pair-code" }, pairCodeResultSchema);

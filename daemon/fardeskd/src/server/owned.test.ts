@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,9 +8,9 @@ import type { TestDaemon } from "../../test/support/daemon.js";
 import { makeTempDir, sleep, waitUntil } from "../../test/support/env.js";
 import { CLAUDE_HOME, TEST_MODEL, TURN_TIMEOUT_MS, moveProjectFoldersToTrash, transcriptText } from "../../test/support/owned.js";
 import { runHook } from "../../test/support/hookRun.js";
-import { buildHookCommand } from "../hooks/command.js";
+import { buildHookCommand } from "../agents/claude/hooks/command.js";
 import { actionResultSchema } from "../contract/schema.js";
-import { readClaudeRegistry } from "../sessions/claudeRegistry.js";
+import { readClaudeRegistry } from "../agents/claude/sessions/claudeRegistry.js";
 import { hookSocket } from "../../test/support/daemon.js";
 
 const TEST_TIMEOUT_MS = 240_000;
@@ -104,5 +105,18 @@ describe("owned sessions through the HTTP API (real claude, haiku)", () => {
     await sleep(500);
     await expectApiOk(daemon, `/v1/sessions/${id}/permission/${pending()}`, { decision: "allow" });
     await waitUntil(() => existsSync(join(cwd, "owned.txt")), TURN_TIMEOUT_MS);
+  }, TEST_TIMEOUT_MS);
+
+  it("starts an empty chat under the app's id, listed when the start answers, and the first message is a normal message (start-empty)", async () => {
+    cwd = makeTempDir("fd-owned-empty-");
+    daemon = await startTestDaemon({ claudeHomes: [CLAUDE_HOME], intervals: { registryPollMs: 200, transcriptPollMs: 100, pingMs: 60_000 } });
+    const wanted = randomUUID();
+    const began = Date.now();
+    expect(await post("/v1/sessions/new", { cwd, sessionId: wanted, worktree: false, model: TEST_MODEL })).toBe(wanted);
+    expect(Date.now() - began).toBeLessThan(START_RESPONSE_BUDGET_MS);
+    expect(sessionOf(wanted)).toMatchObject({ owned: true });
+    expect(sessionOf(wanted)?.status).not.toBe("working");
+    await expectApiOk(daemon, `/v1/sessions/${wanted}/message`, { text: "Reply with the single word KIWI." });
+    await waitUntil(() => assistantTexts(wanted).includes("KIWI"), TURN_TIMEOUT_MS);
   }, TEST_TIMEOUT_MS);
 });

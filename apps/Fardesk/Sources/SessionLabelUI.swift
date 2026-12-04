@@ -2,62 +2,44 @@ import FardeskModels
 import FardeskStore
 import SwiftUI
 
-/// Rename, Colour and Pin: the user's own label on a session (docs/design/SESSION-LABELS.md), in the row's
-/// long-press menu and the "Actions" menu.
-struct SessionLabelButtons: View {
+/// "Generate name" under the Name field: the machine writes a "project: current task" name and the field shows it. It
+/// sends one name request and nothing else (#224). A spinner while the model call runs (a few seconds); a failure is
+/// told by the usual notice.
+struct GenerateNameButton: View {
     @Environment(AppModel.self) private var model
-    @Environment(SessionCoordinator.self) private var coordinator
     let ref: SessionRef
-    let session: SessionSummary
+    @Binding var draft: String
+    @State private var working = false
 
     var body: some View {
-        Section {
-            Button("Rename", systemImage: "pencil") { coordinator.renameTarget = ref }
-            Menu("Colour", systemImage: "paintpalette") {
-                Picker("Colour", selection: choice) {
-                    ForEach(LabelPalette.quick, id: \.color) { preset in
-                        Label { Text(preset.name) } icon: { preset.color.menuDot }.tag(Optional(preset.color))
-                    }
-                }
-                .pickerStyle(.palette)
-                // iOS keeps a menu open after a tap on a palette (to allow several taps): one tap picks the colour
-                // and closes the menu here, so the list is back at once.
-                .menuActionDismissBehavior(.enabled)
-                Button("More colours", systemImage: "ellipsis.circle") { coordinator.colourTarget = ref }
-                if session.label.color != nil {
-                    Button("No colour", systemImage: "circle.slash") { apply(.color(nil)) }
-                }
+        Button {
+            working = true
+            Task {
+                if let name = await model.generateName(ref) { draft = name }
+                working = false
             }
-            PinButton(ref: ref, session: session)
+        } label: {
+            // The coordinator's own symbol, never sparkles (owner, 2026-11-24), with the words that say what it does: one
+            // symbol alone read as "Ask Coordinator" (#224). A row of its own, so it fits at 320 pt.
+            SpinnerBeside(isBusy: working, size: .small, spacing: 8, edge: .trailing) {
+                Label(GenerateNameWords.title, systemImage: CoordinatorPresentation.symbol)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
         }
-    }
-
-    private var choice: Binding<LabelColor?> {
-        Binding(get: { session.label.color }, set: { apply(.color($0)) })
-    }
-
-    private func apply(_ request: LabelRequest) {
-        Task { await model.label(request, ref) }
+        .buttonStyle(.borderless)
+        .disabled(working)
+        .accessibilityIdentifier("generate-name-button")
     }
 }
 
-/// Pin / Unpin: pinned sessions come first in their machine and stay listed after they end.
-struct PinButton: View {
-    @Environment(AppModel.self) private var model
-    let ref: SessionRef
-    let session: SessionSummary
-
-    var body: some View {
-        let pinned = session.label.pinned
-        Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") {
-            Task { await model.label(.pin(!pinned), ref) }
-        }
-        .accessibilityIdentifier("pin-\(session.id)")
-    }
+/// The words of the Generate button (#224).
+enum GenerateNameWords {
+    static let title = "Generate name"
 }
 
 /// The Name, Colour and Pinned sections of the Session info sheet, each its own section, edited in place (an alert cannot show over
-/// a sheet). The colour choice has no row title of its own: the grid is the row.
+/// a sheet). The colour is one compact row that opens the full picker.
 struct SessionLabelEditor: View {
     @Environment(AppModel.self) private var model
     let ref: SessionRef
@@ -73,14 +55,17 @@ struct SessionLabelEditor: View {
                 .onSubmit(saveName)
                 .onChange(of: nameFocused) { _, focused in if !focused { saveName() } }
                 .accessibilityIdentifier("label-name-field")
+            if model.canGenerateName(on: ref.machineID), session.can(.name) {
+                GenerateNameButton(ref: ref, draft: $draft)
+            }
         } header: {
             Text("Name")
         } footer: {
             Text("Your own name for this chat, shown instead of its title.")
         }
         .onAppear { draft = session.label.name ?? "" }
-        Section("Colour") {
-            LabelColourPicker(ref: ref, session: session)
+        Section {
+            CompactColourRow(ref: ref, session: session)
         }
         ChatImageEditor(ref: ref, session: session)
         Section {

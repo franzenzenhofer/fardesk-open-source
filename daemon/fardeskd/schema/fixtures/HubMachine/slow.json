@@ -1,0 +1,14 @@
+{
+  "name": "Studio",
+  "online": true,
+  "hub": false,
+  "lastSeen": "2026-11-16T09:30:00.000Z",
+  "latencyMs": null,
+  "problem": "This computer is slow to answer, still trying.",
+  "detail": "no answer within 5 s",
+  "sessions": 5,
+  "waiting": 1,
+  "working": 2,
+  "os": "macos",
+  "reason": "slow"
+}

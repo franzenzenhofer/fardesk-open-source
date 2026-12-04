@@ -9,6 +9,35 @@
     },
     "queued": {
       "type": "boolean"
+    },
+    "heldOnHub": {
+      "type": "object",
+      "properties": {
+        "hub": {
+          "type": "string",
+          "minLength": 1
+        },
+        "machine": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "clientMessageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        }
+      },
+      "required": [
+        "hub",
+        "machine",
+        "sessionId",
+        "clientMessageId"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

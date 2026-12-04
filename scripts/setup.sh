@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# Guided setup of Fardesk on THIS computer, from a checkout of the public repository. One command, no package registry:
+# the GitHub repository is the only source. Safe to run again at any time.
+#
+#   bash scripts/setup.sh [--check] [--name <machine name>] [--approve-hooks] [--add-homes] [--no-pair]
+#
+# Steps: doctor (Node, Claude Code, Tailscale, optional Ghostty/tmux), init with safe defaults (bypass off, the
+# Coordinator limited to no shell and no approvals, generic push text, Tailscale-only bind), build and service
+# install (launchd on macOS through deploy/detach.sh + deploy/swap-launchd.sh, a systemd user unit on Linux), the Claude homes found on this computer,
+# the Claude Code hooks (the diff is shown, then you answer yes or no), and `fardeskd pair --show`.
+#   --check          change nothing, report what is done and what is missing (exit 1 when anything is missing)
+#   --approve-hooks / --add-homes   answer yes without asking (for a run without a terminal)
+#   --update         used by scripts/update.sh: doctor, rebuild, reinstall the service, report the hooks
+#   --package <dir>  used by scripts/update.sh: install dir/release.tgz (with dir/release-signature.json) instead of
+#                    fetching the package of this checkout's version
+#   --no-pair        stop before the pairing QR code
+# Signed packages (public/docs/RELEASE-SIGNING.md, "Install from the repository"): while this computer trusts a publisher
+# key (the installed daemon's, else this checkout's), the daemon is not built from the checkout: the publisher's signed
+# package of the checkout's VERSION comes from the release source (FARDESK_RELEASE_SOURCE), the daemon checks it, and only a
+# package that verifies is installed. Without a trusted key the checkout is built as before, and one line says so.
+# The many-machine owner flow (fardesk.env, hub, app build) stays in scripts/setup/*.sh; the doctor, hooks and homes
+# steps are the same code (scripts/lib/setup-common.sh).
+set -uo pipefail
+. "$(dirname "$0")/lib/setup-common.sh"
+# shellcheck source=lib/signed-release.sh
+. "$(dirname "$0")/lib/signed-release.sh"
+setup_init "$@"
+
+NAME=""
+NO_PAIR=0
+UPDATE=0
+PACKAGE=""
+NEXT_IS_PACKAGE=0
+for arg in ${ARGS[@]+"${ARGS[@]}"}; do
+  if [[ "$NEXT_IS_PACKAGE" -eq 1 ]]; then PACKAGE="$arg"; NEXT_IS_PACKAGE=0; continue; fi
+  case "$arg" in
+    --approve-hooks) APPROVE_HOOKS=1 ;;
+    --add-homes) ADD_HOMES=1 ;;
+    --no-pair) NO_PAIR=1 ;;
+    --update) UPDATE=1 ;;
+    --package) NEXT_IS_PACKAGE=1 ;;
+    --name) ;;
+    --*) die "unknown option $arg (see the top of scripts/setup.sh)" ;;
+    *) [[ -z "$NAME" ]] && NAME="$arg" ;;
+  esac
+done
+[[ "$NEXT_IS_PACKAGE" -eq 0 ]] || die "--package needs the folder that holds release.tgz"
+
+INSTALL_DIR="$HOME/.local/share/fardeskd"
+MAIN="$INSTALL_DIR/dist/main.js"
+CONFIG="$(fardesk_config_path)"
+export FARDESK_BUNDLE_PREFIX="${FARDESK_BUNDLE_PREFIX:-com.fardesk}"
+FARDESK_LABEL="$(fardesk_label)"
+export FARDESK_LABEL
+
+fd() { node "$MAIN" "$@"; }
+DAEMON_RUN=(fd)
+installed() { [[ -f "$MAIN" ]]; }
+configured() { [[ -f "$CONFIG" ]]; }
+
+doctor() {
+  say "== Doctor"
+  doctor_node
+  command -v git > /dev/null 2>&1 && ok "git found" || problem "git is missing (updates come from the repository)"
+  command -v npm > /dev/null 2>&1 && ok "npm found (it only builds this checkout from its locked dependencies)" || problem "npm is missing (it ships with Node)"
+  doctor_claude_and_tailscale
+  doctor_ghostty
+  doctor_tmux
+  case "$(uname -s)" in Darwin | Linux) ;; *) problem "$(uname -s) is not supported: macOS and Linux only" ;; esac
+}
+
+machine_name() {
+  [[ -n "$NAME" ]] && { printf '%s\n' "$NAME"; return; }
+  configured && node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).name' "$CONFIG" 2> /dev/null && return
+  hostname -s
+}
+
+# init and service are one step: install-local.sh writes the safe-default config on the first install.
+service() {
+  say "== Daemon and service"
+  local name
+  name="$(machine_name)"
+  if installed && configured && fd status 2> /dev/null | grep -q "daemon: answers"; then
+    [[ "$UPDATE" -eq 1 ]] || { ok "the daemon answers (machine name $name)"; return; }
+  fi
+  if [[ "$CHECK_ONLY" -eq 1 ]]; then would "the daemon is not installed or does not answer on this computer"; return; fi
+  (cd "$REPO_ROOT/daemon/fardeskd" && npm ci --no-audit --no-fund) || die "installing the locked dependencies failed"
+  signed_package
+  if [[ -n "$RELEASE_DIR" ]]; then
+    FARDESK_RELEASE_PACKAGE_DIR="$RELEASE_DIR" FARDESK_SKIP_HOOKS=1 bash "$REPO_ROOT/deploy/deploy.sh" local "$name" || die "the install failed"
+  else
+    FARDESK_SKIP_HOOKS=1 bash "$REPO_ROOT/deploy/deploy.sh" local "$name" || die "the install failed"
+  fi
+  mkdir -p "$INSTALL_DIR"
+  printf '%s\n' "$REPO_ROOT" > "$INSTALL_DIR/checkout"
+  chmod 600 "$INSTALL_DIR/checkout"
+  changed "daemon installed as \"$name\" from $REPO_ROOT (defaults: Tailscale-only bind, no bypass, Coordinator limited, generic push text)"
+}
+
+# Sets RELEASE_DIR to the folder of the package to install: a signed package that verified while a publisher key is
+# trusted, the --package folder unchecked while none is, else nothing (the checkout is built, as before). Every refusal
+# stops the run before anything is installed.
+RELEASE_DIR=""
+signed_package() {
+  local trust=0 version dir reason
+  release_trust "$INSTALL_DIR" "$REPO_ROOT" || trust=$?
+  case "$trust" in
+    0) ;;
+    3)
+      if [[ -n "$PACKAGE" ]]; then
+        say "not verified: $RELEASE_LINE; the package in $PACKAGE is installed without a signature check"
+        RELEASE_DIR="$PACKAGE"
+      else
+        say "not verified: $RELEASE_LINE; the daemon is built from this checkout and installed without a signature check, as before"
+      fi
+      return
+      ;;
+    *) die "the publisher keys this computer trusts could not be read, nothing was installed: $RELEASE_LINE" ;;
+  esac
+  version="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION")"
+  if [[ -n "$PACKAGE" ]]; then
+    dir="$PACKAGE"
+  else
+    mkdir -p "$REPO_ROOT/trash" && dir="$(mktemp -d "$REPO_ROOT/trash/release-XXXXXX")" || die "no folder for the release package in $REPO_ROOT/trash"
+    reason="$(release_fetch "${FARDESK_RELEASE_SOURCE:-}" "$version" "$dir" 2>&1)" ||
+      die "the signed package of version $version could not be fetched, nothing was installed: $reason"
+  fi
+  # This checkout's version is the owner's own choice, so it may be older than an installed daemon.
+  release_verify "$dir" "$version" --allow-older || die "the package of version $version was not installed: $RELEASE_LINE"
+  ok "$RELEASE_LINE (the publisher's package; the checkout is not built)"
+  RELEASE_DIR="$dir"
+}
+
+homes() {
+  say "== Claude homes"
+  installed || { say "skipped  the daemon is not installed yet"; return; }
+  setup_homes_step
+}
+
+hooks() {
+  say "== Claude Code hooks"
+  installed || { say "skipped  the daemon is not installed yet"; return; }
+  setup_hooks_step
+}
+
+pair() {
+  [[ "$CHECK_ONLY" -eq 1 || "$NO_PAIR" -eq 1 || "$UPDATE" -eq 1 || "$FAILED" -ne 0 ]] && return
+  say "== Pairing"
+  say "The QR code opens as a picture on this screen. Scan it in the Fardesk app (Settings, Add machine). It is open 2 minutes."
+  fd pair --show || problem "pairing failed: a computer without a screen is paired from an app that is already paired (Settings, Pair another device)"
+}
+
+doctor
+[[ "$FAILED" -eq 0 || "$CHECK_ONLY" -eq 1 ]] || { say "Fix the problems above, then run this script again."; setup_finish; }
+service
+homes
+hooks
+pair
+setup_finish

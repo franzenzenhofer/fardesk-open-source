@@ -1,15 +1,17 @@
+<img src="apps/Fardesk/Resources/Assets.xcassets/AppIcon.appiconset/icon-256.png" width="128" height="128" alt="Fardesk app icon: a white chat bubble with a desktop screen inside, on orange">
+
 # Fardesk - fast iPhone app to manage your Claude sessions
 
-[![Version 1.8](https://img.shields.io/badge/version-1.8-blue)](https://github.com/franzenzenhofer/fardesk-open-source)
+[![Version 4.6](https://img.shields.io/badge/version-4.6-blue)](https://github.com/franzenzenhofer/fardesk-open-source)
 [![iOS 26](https://img.shields.io/badge/iOS-26-000000?logo=apple&logoColor=white)](https://developer.apple.com/ios/)
 [![macOS 26](https://img.shields.io/badge/macOS-26-000000?logo=apple&logoColor=white)](https://developer.apple.com/macos/)
 [![Swift 6.2](https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![Node 22+](https://img.shields.io/badge/Node-22%2B-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org)
-[![Claude Code](https://img.shields.io/badge/Claude%20Code-sessions-D97757?logo=anthropic&logoColor=white)](https://code.claude.com)
+[![For Claude Code users](https://img.shields.io/badge/for-Claude%20Code%20users-555555)](https://code.claude.com)
 [![Tailscale](https://img.shields.io/badge/network-your%20own%20tailnet-242424?logo=tailscale&logoColor=white)](https://tailscale.com)
-[![No cloud](https://img.shields.io/badge/cloud-none-16A34A)](#read-this-first-security-model)
+[![No cloud for sessions](https://img.shields.io/badge/sessions-no%20cloud-16A34A)](#read-this-first-security-model)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
-[![Website](https://img.shields.io/badge/web-fardesk.franzai.com-F45F05)](https://fardesk.franzai.com)
+[![Website](https://img.shields.io/badge/web-fardesk.franzai.com-FF6E0D)](https://fardesk.franzai.com)
 [![GitHub stars](https://img.shields.io/github/stars/franzenzenhofer/fardesk-open-source?style=social)](https://github.com/franzenzenhofer/fardesk-open-source)
 [![#agentswelcome](https://img.shields.io/badge/%23agentswelcome-set%20up%20by%20Claude%20Code-0066cc?style=for-the-badge&labelColor=0d1117&logo=probot&logoColor=white)](AGENT-INSTALL.md)
 
@@ -39,20 +41,28 @@ user, by design. The rules that keep it safe for one person:
 - **Tailscale only, no other way.** The daemon listens only on your Tailscale address; a config with any other
   address, or a peer outside the tailnet, makes it exit with an error, and there is no setting to allow one. There is no
   password login either: a phone gets in only by pairing. Transport security is Tailscale (WireGuard): the daemon
-  speaks plain HTTP on its tailnet address and has no certificate of its own, and the app talks only to 100.64.0.0/10.
-  Tailscale is mandatory: the pairing screen shows no scanner while the phone is not on Tailscale.
-- **Pairing uses a one-time code.** The QR code or link holds a code that works once and expires after 10
+  speaks plain HTTP on its tailnet address and has no certificate of its own, and the app talks to your computers
+  only at 100.64.0.0/10: sessions, messages and pairing never leave Tailscale. The app's one other address is the
+  optional push relay (https), only in a build that names one (the App Store app does, your own build only if you set
+  it) and only after you turn it on; it carries sealed notifications. Tailscale is mandatory: the pairing screen shows
+  no scanner while the phone is not on Tailscale.
+- **Pairing uses a one-time code.** The QR code or link holds a code that works once and expires after 2
   minutes. The phone swaps it for its own token. Each phone can be revoked and wiped on its own.
 - **Permission prompts are on by default** for sessions started from the phone. Skipping them
   (`bypassPermissions`) needs `owned.allowBypass: true` in the daemon config.
-- **The Coordinator is off by default.** It is a Claude Code session that can read and steer your other sessions.
-  Text inside any session can try to instruct it (prompt injection). Turn it on only if you accept that.
-- **Push shows a generic line by default** ("A session needs you" plus the machine name). Session text goes
-  through Apple's push servers only if you set `push.content: "full"`.
+- **Every setup has one Coordinator, on by default, with limited rights.** It is a Claude Code session that can read
+  your chats and start, message, stop and end them on all your computers. It runs on the hub, or on the computer itself
+  when there is no hub; a computer linked to a hub runs none of its own. By default it has no shell and cannot edit
+  files (only Read and Grep plus the Fardesk tools), and it cannot approve permission requests. Text inside any chat
+  can try to instruct it (prompt injection), and it could pass such text on as a message to your other chats. Turn it
+  off with `"coordinator": { "enabled": false }` in that computer's `config.json`.
+- **Push shows a generic line by default** ("A session needs you" plus the machine name) when a computer sends with
+  its own push key. Session text goes through Apple's push servers readable only if you set `push.content: "full"`.
+  A notification through the push relay is sealed: the relay and Apple cannot read it, only your phone opens it.
 - **If you use a hub, the hub is the most valuable machine you own.** It holds a token for every other machine.
   Protect it first.
 - **Everything is logged locally**: an audit log of remote actions (no message text) and diagnostics. Nothing is
-  sent to the authors. There is no cloud service.
+  sent to the authors. There is no cloud service for your sessions.
 
 Full detail, limits and how to report a problem: [SECURITY.md](SECURITY.md).
 
@@ -74,6 +84,48 @@ The agent follows [AGENT-INSTALL.md](AGENT-INSTALL.md). You do the few things on
 Tailscale, sign in to Xcode with your Apple account, trust the app on your phone, scan one QR code. The manual
 version is the same file read by a person.
 
+### One command on one computer
+
+If you only want the daemon on the computer in front of you (for example to use the App Store app), clone the
+repository and run the guided setup. The GitHub repository is the only source: nothing is installed from a package
+registry, and the daemon updates itself from the same repository.
+
+```bash
+git clone https://github.com/franzenzenhofer/fardesk-open-source.git && cd fardesk-open-source
+bash scripts/setup.sh --check    # changes nothing, reports what is missing
+bash scripts/setup.sh            # doctor, install with safe defaults, Claude homes, hooks (diff + yes/no), pairing QR
+fardeskd update                  # later: fetch the newest release from the repository and reinstall
+```
+
+The setup checks Node, Claude Code and Tailscale, installs the daemon as a launchd agent (macOS) or a systemd user
+unit (Linux) with bypass off, the Coordinator limited (no shell, no approvals) and generic push text, lists the
+Claude homes it finds, shows the exact change to your Claude settings and asks before writing it, then opens the
+pairing QR code on your screen.
+
+### Remove Fardesk
+
+One command removes Fardesk from a computer. Run it in a terminal of your own, not from a chat the daemon started
+(it refuses there: stopping the daemon would end that chat and the uninstall with it).
+
+```bash
+fardeskd uninstall --dry-run       # changes nothing, lists what it found, what it would do and what it keeps
+fardeskd uninstall                 # the same list, one question, then it removes; keeps the config and the pairing
+fardeskd uninstall --yes --purge   # no question, removes everything, the config and the pairing too
+bash scripts/uninstall.sh          # from the clone: the same command, also when `fardeskd` is gone already
+```
+
+By default it stops and removes the service (the launchd agent or the systemd user unit), removes Fardesk's own
+hooks from every Claude home (your other settings stay as they are, a backup is written next to the file), removes
+`crossSessionInbound` where `fardeskd cross-session accept` set it, and removes the `fardeskd` command, the program
+folder (`~/.local/share/fardeskd`) and the Node.js copy it installed (`~/.local/share/fardeskd-node`). It keeps the
+config folder `~/.config/fardesk` (master token, keys) and the state folder `~/.local/state/fardesk` (paired
+devices, push keys, logs), says so and prints the `rm -r` line that removes them: a new install uses them again and
+your phone stays paired. `--purge` (or a yes to its second question) removes them too. Each path is checked before
+it is removed: it must be inside your home folder, have the expected name and not be a symbolic link; anything else
+is listed as "left alone". A second run changes nothing. It does not touch the repository checkout, the backups of
+your Claude settings, your chats, project folders, or the app on your phone (remove the computer there). The full
+list is in [AGENT-INSTALL.md](AGENT-INSTALL.md#remove-fardesk).
+
 ## Requirements
 
 - A Mac with Xcode (the project targets iOS 26 and macOS 26, Swift 6) to build the app. There is no App Store
@@ -86,7 +138,7 @@ version is the same file read by a person.
 - Optional: one always-on machine (a small Linux server or a Mac) as the hub, so the phone talks to one address.
 - Optional: tmux or Ghostty, so Fardesk can type into sessions you started in a terminal.
 
-Not supported: Windows, Android, several users on one daemon, a cloud relay.
+Not supported: Windows, Android, several users on one daemon, a cloud relay for sessions.
 
 ## Why it exists
 
@@ -111,13 +163,15 @@ flowchart LR
   on a local socket, and starts sessions through the Claude Agent SDK.
 - Sessions you start from the phone are owned by the daemon (Agent SDK). Sessions you started in a terminal are
   observed through hooks and the transcript files; Fardesk can type into them when they run in tmux or Ghostty.
-- The only connection that leaves your tailnet is Apple's push service, and only if you set up push.
+- Only push leaves your tailnet, and only if you set it up: a computer with its own APNs key sends to Apple's push
+  service; a computer without one sends sealed notifications through the push relay that the app names.
 
 More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the HTTP API in [docs/DAEMON.md](docs/DAEMON.md).
 
 ## What it does not do
 
-- No cloud relay, no account, no shared backend.
+- No cloud service for your sessions, no account. The one shared service is the optional push relay, which
+  forwards sealed notifications and cannot read them.
 - No multi-user access control. A valid token can do everything the daemon's user can do.
 - Not affiliated with Anthropic.
 - It depends on files Claude Code does not document (session transcripts, the session registry). A Claude Code
@@ -127,8 +181,9 @@ More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the HTTP API in [docs/D
 ## Cost
 
 Fardesk has no service and no fee. Your sessions use your own Claude Code subscription or API key, as they do in
-a terminal. Fardesk adds no model calls, except the Coordinator when you turn it on and use it (one more Claude
-Code session). An Apple developer account is only needed for push and TestFlight.
+a terminal. Fardesk adds no model calls, except the Coordinator when you use it (one more Claude Code session) and,
+only where you set `coordinator.enabled: true` on purpose, a small call now and then that names chats with the same
+title. An Apple developer account is only needed for push and TestFlight.
 
 ## Configuration
 
@@ -141,7 +196,8 @@ Per-machine daemon settings live in `~/.config/fardesk/config.json` (mode 600). 
 
 **So this is a remote shell on all my machines behind one token?**
 Yes, by design. That is why it only binds to your tailnet, pairs with one-time codes, gives each phone its own
-revocable token, asks for permission by default, and keeps the Coordinator off. See the security section above.
+revocable token, asks for permission by default, and gives the Coordinator no shell and no approvals. See the
+security section above.
 
 **Is it encrypted?**
 Yes, by Tailscale: its WireGuard tunnel encrypts and authenticates every connection between your devices, and the
@@ -163,26 +219,37 @@ Here is our reading of Anthropic's Legal and compliance page (read on 17 Novembe
 - Fardesk is not made, endorsed or supported by Anthropic. Questions about your own use case go to Anthropic.
 
 **Does it phone home?**
-No. The daemon connects only to your own machines and, if you set up push, to Apple's push servers
-(`api.push.apple.com`, `api.sandbox.push.apple.com`). Diagnostics are written to a file on your own machine and
-can be turned off with `diagnostics.enabled: false`.
+Only for push, and only if you set it up. The daemon connects to your own machines and, with its own APNs key, to
+Apple's push servers (`api.push.apple.com`, `api.sandbox.push.apple.com`); without a key it sends sealed
+notifications through the push relay that the app names. The app talks to the relay only to register the phone
+after you turn it on, and to unregister it. Diagnostics are written to a file on your own machine and can be
+turned off with `diagnostics.enabled: false`.
 
 **What goes through Apple's push servers?**
-By default a generic line and the machine name. Session text only if you set `push.content: "full"`.
+From a computer with its own push key: by default a generic line and the machine name, session text only if you set
+`push.content: "full"`. Through the push relay: a sealed notification that only your phone can open.
 
 **The Coordinator reads session output and can approve things. Prompt injection?**
-Yes, that risk is real. The Coordinator is off by default, cannot approve requests unless you enable that, and
-treats session output as untrusted data. Leave it off if you read untrusted content in your sessions.
+Yes, that risk is real. Every setup has one Coordinator and it is on by default, but without a shell, without file
+edits and without approvals unless you enable them. Its instructions say session output is untrusted data; that is a
+request to a model, not a guarantee. Turn it off (`coordinator.enabled: false`) if you read untrusted content in your
+sessions.
 
 **Does it edit my `~/.claude/settings.json`?**
 `install-hooks` adds its own hook entries. It makes a timestamped backup, shows the difference, writes
-atomically, and `uninstall-hooks` removes only its own entries.
+atomically, and `uninstall-hooks` (or `fardeskd uninstall`) removes only its own entries.
 
 **I run Claude Code under `CLAUDE_CONFIG_DIR`. Does Fardesk see those sessions?**
 Only for homes listed in `claudeHomes` (default: `~/.claude`). `fardeskd homes` lists the homes it finds, in
 folders of your home directory and in running `claude` processes, and `fardeskd status` names every one that is
 not configured. `fardeskd homes add <path>` installs the hooks there (backup and diff as above), writes the
 config and makes the running daemon reload it. Nothing is added without that command.
+
+**Which account does a chat in another Claude home use?**
+The account of that home. A chat the daemon starts in a home other than `~/.claude` never inherits a
+`CLAUDE_CODE_OAUTH_TOKEN` from the daemon's environment: that token belongs to the default home, and Claude Code
+would prefer it over the login of the home. If the home has a token file `<home>/oauth-token` (one line, mode 600,
+for example from `claude setup-token`), the chat gets that token; otherwise the home uses its own login.
 
 **Will it break with the next Claude Code release?**
 It can. See "What it does not do".

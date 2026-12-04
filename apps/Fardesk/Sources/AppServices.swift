@@ -1,4 +1,5 @@
 import FardeskModels
+import FardeskSearch
 import FardeskStore
 import Foundation
 #if os(iOS)
@@ -12,23 +13,34 @@ final class AppServices {
 
     nonisolated static let keychainService = AppIdentity.bundleID
     nonisolated static let apnsTokenKey = "apnsToken"
-    nonisolated static let requireFaceIDKey = "requireFaceID"
+    nonisolated static let pushRelayEnabledKey = "pushRelayEnabled"
 
     let model: AppModel
     let coordinator = SessionCoordinator()
+    /// The one chat search index of the real model, made at launch and kept current with its chats.
+    let searchFeed: SearchFeed?
     /// Demo mode (pretend machines in a model of their own); idle until the user asks to see it.
     let demo = DemoMode()
     /// The one reader of replies for the whole app: every screen with a composer needs it in its environment.
     let voice = VoiceReader()
     let extensionWriter: ExtensionWriter
+    /// The app lock: Face ID / passcode, when it asks again, and the text the widgets may show while locked.
+    let lock: AppLockController
     #if os(iOS)
     let liveActivity = LiveActivityController()
+    /// The window above everything that holds the lock screen and the privacy cover.
+    let lockWindow: LockWindowPresenter
     #endif
 
     private init() {
-        UserDefaults.standard.register(defaults: [Self.requireFaceIDKey: false])
+        lock = AppLockController()
+        #if os(iOS)
+        lockWindow = LockWindowPresenter(lock: lock)
+        #endif
         let model = AppModel(configuration: Self.configuration())
         self.model = model
+        searchFeed = try? SearchFeed.following(model)
+        model.keepSentPictures(in: .shared)
         #if os(iOS)
         let writer = ExtensionSync.makeWriter(liveActivity: liveActivity)
         let pinned = liveActivity.pinned
@@ -39,8 +51,31 @@ final class AppServices {
         #endif
         extensionWriter = writer
         ExtensionSync.install(model: model, writer: writer)
+        wireLock()
+        #if os(iOS)
+        Task.detached(priority: .utility) { VoiceFileSink.removeLeftovers() }
+        #endif
+        // A request answered anywhere takes its delivered notification off the screen as soon as the chat's own stream
+        // says so, not only when the daemon's "resolved" push arrives (#112).
+        model.onRequestResolved = { requestID in Task { await DeliveredNotifications.remove(requestID: requestID) } }
         Self.startWatchdog(reporting: model)
-        Task { await model.start() }
+        if Self.isDemoLaunch {
+            // Screenshots with invented data: straight into the demo, the real model never starts. Starting it reads
+            // the pairing token from the keychain, and an unsigned Debug build waits there on the keychain's access
+            // check before any window exists (seen 2026-11-24 with the Mac screenshot tool).
+            demo.enter()
+        } else {
+            Task { await model.start() }
+        }
+    }
+
+    /// Launch argument `-FardeskDemo YES` (Debug builds only).
+    private static var isDemoLaunch: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: "FardeskDemo")
+        #else
+        false
+        #endif
     }
 
     private static func startWatchdog(reporting model: AppModel) {
@@ -80,6 +115,29 @@ final class AppServices {
         guard let token = apnsToken else { return }
         let types = NotificationPreferences().enabled
         await model.registerPush(apnsToken: token, environment: apnsEnvironment, notifications: types)
+        if UserDefaults.standard.bool(forKey: Self.pushRelayEnabledKey) { await syncRelay() }
+    }
+
+    /// The push relay of this build (build setting FARDESK_PUSH_RELAY_URL); nil when the build has none.
+    var relayURL: URL? {
+        (Bundle.main.object(forInfoDictionaryKey: "FardeskPushRelayURL") as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) }
+    }
+
+    /// Registers this phone at the relay for every computer in relay mode, and hands each computer its key.
+    @discardableResult
+    func syncRelay() async -> RelayReport {
+        guard let relayURL, let token = apnsToken else { return RelayReport(failures: ["This phone has no push address yet. Allow notifications first."]) }
+        let setup = RelaySetup(
+            relayURL: relayURL, apnsToken: token, environment: apnsEnvironment,
+            notifications: NotificationPreferences().enabled, vault: .shared()
+        )
+        return await model.startRelayPush(setup)
+    }
+
+    /// Ends every relay registration of this phone and removes the keys.
+    func stopRelay() async {
+        await model.stopRelayPush(vault: .shared())
+        UserDefaults.standard.set(false, forKey: Self.pushRelayEnabledKey)
     }
 
     private static func configuration() -> AppModelConfiguration {
@@ -121,7 +179,11 @@ final class AppServices {
             telemetryFile: support.appending(path: "telemetry-queue.json"),
             hub: hub,
             hubTransport: hubTransport,
-            machineOrderFile: MachineOrderFile(url: support.appending(path: "machine-order.json"))
+            machineOrderFile: MachineOrderFile(url: support.appending(path: "machine-order.json")),
+            // The composer drafts, next to the cache in the app's own container; never synced or shared (#194).
+            drafts: DraftFolder(directory: support.appending(path: "drafts", directoryHint: .isDirectory)),
+            // The messages no computer took yet, next to the drafts, so a killed app or a reboot loses none (#261).
+            outbox: DraftFolder(directory: support.appending(path: "outbox", directoryHint: .isDirectory))
         )
     }
 

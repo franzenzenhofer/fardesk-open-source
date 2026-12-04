@@ -18,8 +18,7 @@ struct VoiceRecordingView: View {
             HStack(spacing: 10) {
                 Image(systemName: "record.circle.fill").foregroundStyle(StateColor.ok).accessibilityHidden(true)
                 Text(ElapsedLabel.text(seconds: elapsed)).font(.body.monospacedDigit())
-                LevelMeter(level: level)
-                Spacer()
+                LevelMeter(level: level).padding(.leading, 2)
             }
             Button(action: onEdit) { transcript.frame(maxWidth: .infinity, alignment: .leading) }
                 .buttonStyle(.plain)
@@ -55,18 +54,31 @@ struct VoiceRecordingView: View {
     }
 }
 
-/// A row of bars that fill from the left as the microphone gets louder.
+/// The live level across the full width (owner, 2026-11-24, Codex direction B): wide green bars centred on the middle
+/// line, newest on the right and deepest, sampled every 40 ms while this view is on screen.
 struct LevelMeter: View {
-    static let barCount = 12
     let level: Double
-    private var bars: Int { Self.barCount }
+    @State private var history = LevelHistory()
+    @State private var latest = 0.0
+    private let barWidth = 5.0
 
     var body: some View {
-        HStack(spacing: 3) {
-            ForEach(0..<bars, id: \.self) { index in
-                Capsule()
-                    .fill(Double(index) / Double(bars) < level ? StateColor.ok : StateColor.inactive.opacity(0.25))
-                    .frame(width: 5, height: 16)
+        Canvas { context, size in
+            let count = Double(LevelHistory.count)
+            let gap = max(1, (size.width - count * barWidth) / (count - 1))
+            let width = min(barWidth, (size.width - gap * (count - 1)) / count)
+            for (index, value) in history.levels.enumerated() {
+                let height = LevelHistory.height(value)
+                let rect = CGRect(x: Double(index) * (width + gap), y: (size.height - height) / 2, width: width, height: height)
+                context.fill(Capsule().path(in: rect), with: .color(StateColor.ok.opacity(LevelHistory.opacity(at: index))))
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: LevelHistory.maxHeight, maxHeight: LevelHistory.maxHeight)
+        .onChange(of: level, initial: true) { _, new in latest = new }
+        .task {
+            while !Task.isCancelled {
+                history.sample(latest)
+                try? await Task.sleep(for: .seconds(LevelHistory.sampleSeconds))
             }
         }
         .accessibilityHidden(true)

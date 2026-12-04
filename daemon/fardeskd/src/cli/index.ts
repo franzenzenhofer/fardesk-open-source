@@ -5,13 +5,14 @@ import { DEFAULT_TAILNET_TIMING } from "../config/addressWatch.js";
 import { runCommand } from "../config/bind.js";
 import { MAC_APP_CLI, tailscaleCommandsFor } from "../config/tailscale.js";
 import { defaultConfigPath } from "../config/config.js";
+import { AGENT_ADAPTERS } from "../agents/registry.js";
 import { runAudit } from "./auditCommand.js";
 import { runDevices, runRevoke, runRotateToken } from "./authCommands.js";
-import { runCrossSession } from "./crossSession.js";
 import { runInit, runServe, runStatus } from "./commands.js";
 import { runPair } from "./pairCommand.js";
-import { runHomes } from "./homesCommands.js";
-import { runHooksCommand } from "./hooks.js";
+import { runReleaseCheck } from "./releaseCheckCommand.js";
+import { runUninstall } from "./uninstallCommand.js";
+import { runUpdate } from "./updateCommand.js";
 import { EXIT_FAILURE, EXIT_OK, EXIT_USAGE } from "./types.js";
 import type { CliDeps, CliIo, CommandContext } from "./types.js";
 
@@ -21,8 +22,7 @@ export const USAGE = [
   "commands:",
   "  serve                  run the daemon",
   "  init --name <name>     write the initial config (name and token)",
-  "  install-hooks [--dry-run]  add the Fardesk hooks to every Claude home (--dry-run: print the diff, change nothing)",
-  "  uninstall-hooks        remove them again",
+  ...AGENT_ADAPTERS.flatMap((adapter) => adapter.cli?.usage ?? []),
   "  pair                   open a 2 minute pairing window: link + QR code, one device; stays open only while this command runs",
   "  pair --show            same, but the QR code opens as an image on this computer's screen and nothing is printed (for runs by an agent)",
   "  rotate-token           replace the master token; device tokens stay valid",
@@ -30,24 +30,32 @@ export const USAGE = [
   "  status                 show config, bind address, daemon and hook state",
   "  devices                list the logged-in devices",
   "  revoke <device|--all>  revoke one device (id or name) or all of them",
-  "  cross-session <accept|unset>  set or remove crossSessionInbound in every Claude home settings.json",
-  "  homes [add <path>]     list the Claude homes (configured and found); add one: hooks installed, running daemon reloads",
+  "  update [branch-or-tag] update this machine from the GitHub repository it was installed from (default: main); with a trusted publisher key only the signed package of that version installs",
+  "  release-check          list the publisher keys this computer trusts (exit 3: none, so nothing is checked)",
+  "  release-check <release.tgz> <release-signature.json> [--expect-version <v>] [--allow-older]",
+  "                         check a release package and its signature with the trusted keys, as an update does (exit 0: verified, 1: refused, 3: no key)",
+  "  uninstall [--dry-run] [--yes] [--purge]  remove Fardesk from this computer: says what it removes, asks once; config and pairing stay without --purge",
   "  --help                 this text",
 ].join("\n");
 
-const COMMANDS: Record<string, (context: CommandContext) => number | Promise<number>> = {
+type Command = (context: CommandContext) => number | Promise<number>;
+
+/** The commands of every agent adapter (its hooks, its homes), next to the daemon's own. */
+const AGENT_COMMANDS = AGENT_ADAPTERS.reduce<Record<string, Command>>((all, adapter) => ({ ...all, ...adapter.cli?.commands }), {});
+
+const COMMANDS: Record<string, Command> = {
+  ...AGENT_COMMANDS,
   serve: runServe,
   init: runInit,
-  "install-hooks": (context) => runHooksCommand(context, "install"),
-  "uninstall-hooks": (context) => runHooksCommand(context, "uninstall"),
   pair: runPair,
   "rotate-token": runRotateToken,
   audit: runAudit,
   status: runStatus,
   devices: runDevices,
   revoke: runRevoke,
-  "cross-session": runCrossSession,
-  homes: runHomes,
+  update: runUpdate,
+  "release-check": runReleaseCheck,
+  uninstall: runUninstall,
 };
 
 type Parsed = {
@@ -57,27 +65,32 @@ type Parsed = {
   config: string | undefined;
   name: string | undefined;
   since: string | undefined;
+  expectVersion: string | undefined;
+  allowOlder: boolean;
   all: boolean;
   dryRun: boolean;
   show: boolean;
+  yes: boolean;
+  purge: boolean;
   help: boolean;
 };
 
+const OPTIONS = {
+  config: { type: "string" },
+  name: { type: "string" },
+  since: { type: "string" },
+  "expect-version": { type: "string" },
+  "allow-older": { type: "boolean" },
+  all: { type: "boolean" },
+  "dry-run": { type: "boolean" },
+  show: { type: "boolean" },
+  yes: { type: "boolean" },
+  purge: { type: "boolean" },
+  help: { type: "boolean" },
+} as const;
+
 function parse(argv: string[]): Parsed {
-  const { values, positionals } = parseArgs({
-    args: argv,
-    options: {
-      config: { type: "string" },
-      name: { type: "string" },
-      since: { type: "string" },
-      all: { type: "boolean" },
-      "dry-run": { type: "boolean" },
-      show: { type: "boolean" },
-      help: { type: "boolean" },
-    },
-    allowPositionals: true,
-    strict: true,
-  });
+  const { values, positionals } = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: true });
   return {
     command: positionals[0],
     target: positionals[1],
@@ -85,9 +98,13 @@ function parse(argv: string[]): Parsed {
     config: values.config,
     name: values.name,
     since: values.since,
+    expectVersion: values["expect-version"],
+    allowOlder: values["allow-older"] === true,
     all: values.all === true,
     dryRun: values["dry-run"] === true,
     show: values.show === true,
+    yes: values.yes === true,
+    purge: values.purge === true,
     help: values.help === true,
   };
 }
@@ -107,7 +124,11 @@ function contextOf(parsed: Parsed, io: CliIo, deps: CliDeps): CommandContext {
     all: parsed.all,
     dryRun: parsed.dryRun,
     show: parsed.show,
+    yes: parsed.yes,
+    purge: parsed.purge,
     since: parsed.since ?? null,
+    expectVersion: parsed.expectVersion ?? null,
+    allowOlder: parsed.allowOlder,
     io,
     deps,
     run: deps.run ?? runCommand,

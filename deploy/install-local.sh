@@ -1,31 +1,65 @@
 #!/usr/bin/env bash
 # Runs ON the target machine, inside the unpacked release directory.
-# Usage: FARDESK_LABEL=<bundle prefix>.fardeskd bash install-local.sh <machine-name>   (deploy.sh sets the label)
-# Idempotent: installs dependencies, writes the config on first install, installs the service,
-# merges the Claude Code hooks (with a backup) and restarts the daemon.
+# Usage: FARDESK_LABEL=<bundle prefix>.fardeskd bash install-local.sh <machine-name>   (deploy.sh sets the label; macOS needs it, Linux does not)
+# Idempotent: installs dependencies into a staging folder and swaps them in only when that worked, writes the config on
+# first install, installs the service (launchd on macOS, a systemd user unit with linger on Linux), merges the
+# Claude Code hooks (with a backup) and restarts the daemon.
 set -euo pipefail
 umask 077
 
 MACHINE_NAME="${1:?usage: install-local.sh <machine-name>}"
 INSTALL_DIR="$(cd "$(dirname "$0")" && pwd)"
-CONFIG_PATH="${FARDESK_CONFIG:-$HOME/.config/fardesk/config.json}"
+. "$INSTALL_DIR/deploy/fardesk-config.sh"
 LOG_DIR="$HOME/.local/state/fardesk/logs"
-LABEL="${FARDESK_LABEL:?set FARDESK_LABEL to the launchd label of the daemon (<bundle prefix>.fardeskd); deploy/deploy.sh does it}"
-# A privately installed signed Node (deploy/install-signed-node.sh) wins: firewalled Macs need it.
-SIGNED_NODE="$(ls -d "$HOME"/.local/share/fardeskd-node/node-v*/bin/node 2>/dev/null | sort | tail -1 || true)"
+LABEL="${FARDESK_LABEL:-}"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+[ "$(uname -s)" != "Darwin" ] || [ -n "$LABEL" ] || { echo "set FARDESK_LABEL to the launchd label of the daemon (<bundle prefix>.fardeskd); deploy/deploy.sh does it" >&2; exit 1; }
+# A privately installed signed Node (deploy/install-signed-node.sh) wins: firewalled Macs need it. Version order, so v22.12 beats v22.9.
+SIGNED_NODE="$(ls -d "$HOME"/.local/share/fardeskd-node/node-v*/bin/node 2>/dev/null | sort -V | tail -1 || true)"
 NODE_BIN="${FARDESK_NODE:-${SIGNED_NODE:-$(command -v node)}}"
 
+xml_escape() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+unit_escape() { printf '%s' "$1" | sed -e 's/%/%%/g'; }
+
+# render TEMPLATE ESCAPE_FUNCTION: fills the placeholders; every value is escaped for the file format first. The service
+# PATH is this PATH plus ~/.local/bin (fardesk_service_path), also on an update, which repairs an older install.
 render() {
-  sed -e "s|__NODE__|$NODE_BIN|g" -e "s|__INSTALL_DIR__|$INSTALL_DIR|g" \
-      -e "s|__LOG_DIR__|$LOG_DIR|g" -e "s|__PATH__|$PATH|g" -e "s|__HOME__|$HOME|g" -e "s|__LABEL__|$LABEL|g" "$1"
+  local template="$1" escape="$2" pair value args=()
+  for pair in "NODE=$NODE_BIN" "INSTALL_DIR=$INSTALL_DIR" "LOG_DIR=$LOG_DIR" "PATH=$(fardesk_service_path)" "HOME=$HOME" "LABEL=$LABEL"; do
+    value="$("$escape" "${pair#*=}" | sed -e 's/[\\&|]/\\&/g')"
+    args+=(-e "s|__${pair%%=*}__|$value|g")
+  done
+  sed "${args[@]}" "$template"
 }
 
+# Nothing is deleted: a folder that is replaced goes into the install's own trash folder.
+move_to_trash() {
+  [ -e "$1" ] || return 0
+  mkdir -p "$INSTALL_DIR/trash"
+  mv "$1" "$INSTALL_DIR/trash/$(basename "$1")-$STAMP-$$"
+}
+
+# npm ci runs in a staging folder: a failed run leaves the live node_modules as it was. The old folder stays as
+# node_modules.previous until the new daemon answers (retire_previous_dependencies).
 install_dependencies() {
-  (cd "$INSTALL_DIR" && npm ci --omit=dev --no-audit --no-fund)
+  local staging="$INSTALL_DIR/node_modules.staging"
+  move_to_trash "$staging"
+  move_to_trash "$INSTALL_DIR/node_modules.previous"
+  mkdir "$staging"
+  cp "$INSTALL_DIR/package.json" "$INSTALL_DIR/package-lock.json" "$staging/"
+  (cd "$staging" && npm ci --omit=dev --no-audit --no-fund)
+  [ -d "$staging/node_modules" ] || { echo "npm ci wrote no node_modules in $staging" >&2; exit 1; }
+  if [ -d "$INSTALL_DIR/node_modules" ]; then mv "$INSTALL_DIR/node_modules" "$INSTALL_DIR/node_modules.previous"; fi
+  mv "$staging/node_modules" "$INSTALL_DIR/node_modules"
+  move_to_trash "$staging"
+}
+
+retire_previous_dependencies() {
+  move_to_trash "$INSTALL_DIR/node_modules.previous"
 }
 
 ensure_config() {
-  if [ ! -f "$CONFIG_PATH" ]; then
+  if [ ! -f "$(fardesk_config_path)" ]; then
     node "$INSTALL_DIR/dist/main.js" init --name "$MACHINE_NAME"
   fi
 }
@@ -43,26 +77,44 @@ install_launcher() {
 }
 
 install_launchd() {
-  local plist="$HOME/Library/LaunchAgents/$LABEL.plist"
+  local plist="$HOME/Library/LaunchAgents/$LABEL.plist" next previous=""
+  next="$plist.new"
   mkdir -p "$HOME/Library/LaunchAgents"
-  render "$INSTALL_DIR/deploy/fardeskd.plist.template" > "$plist"
-  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-  # bootout is asynchronous: wait until the old job is gone before loading the new one.
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break
-    sleep 1
-  done
-  launchctl bootstrap "gui/$(id -u)" "$plist"
-  launchctl kickstart -k "gui/$(id -u)/$LABEL"
+  render "$INSTALL_DIR/deploy/fardeskd.plist.template" xml_escape > "$next"
+  # An invalid plist never goes live: the old one stays in place and the old job keeps running.
+  plutil -lint "$next" > /dev/null || { echo "the rendered launchd plist is not valid: $next" >&2; exit 1; }
+  if [ -f "$plist" ]; then
+    previous="$plist.previous"
+    cp -p "$plist" "$previous"
+  fi
+  mv "$next" "$plist"
+  # The swap stops the running daemon. Run inline, it would also end a caller the daemon started (a Claude session
+  # running this install) between bootout and bootstrap, and the agent would stay unloaded. So it runs detached and
+  # always ends loaded and running (deploy/swap-launchd.sh, which puts the previous plist back when the new one does
+  # not load); here we only wait for its answer.
+  . "$INSTALL_DIR/deploy/detach.sh"
+  # The swap ends by its own deadline; the wait here is that deadline plus a margin, so a slow swap is never reported as
+  # failed while it still runs (#247).
+  export FARDESK_SWAP_DEADLINE="${FARDESK_SWAP_DEADLINE:-150}"
+  run_detached "$NODE_BIN" "$((FARDESK_SWAP_DEADLINE + 60))" "$LOG_DIR/swap.log" /bin/bash "$INSTALL_DIR/deploy/swap-launchd.sh" "$plist" "$LABEL" "$previous"
+}
+
+# A user unit stops at logout unless the user lingers: on a headless box that would be the end of the daemon.
+enable_linger() {
+  local user
+  user="$(id -un)"
+  loginctl enable-linger "$user" || { echo "could not enable linger for $user: the daemon would stop when the last session ends" >&2; exit 1; }
+  loginctl show-user "$user" --property=Linger | grep -qx 'Linger=yes' || { echo "linger is not on for $user after enable-linger" >&2; exit 1; }
 }
 
 install_systemd() {
   local unit_dir="$HOME/.config/systemd/user"
   mkdir -p "$unit_dir"
-  render "$INSTALL_DIR/deploy/fardeskd.service.template" > "$unit_dir/fardeskd.service"
+  render "$INSTALL_DIR/deploy/fardeskd.service.template" unit_escape > "$unit_dir/$FARDESK_SERVICE_UNIT"
   systemctl --user daemon-reload
-  systemctl --user enable fardeskd.service
-  systemctl --user restart fardeskd.service
+  systemctl --user enable "$FARDESK_SERVICE_UNIT"
+  enable_linger
+  fardesk_restart_daemon
 }
 
 mkdir -p "$LOG_DIR"
@@ -84,9 +136,15 @@ if [ "${FARDESK_SKIP_HOOKS:-}" = "1" ]; then
 else
   node "$INSTALL_DIR/dist/main.js" install-hooks
 fi
-# Give the service a moment to bind before reporting.
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if node "$INSTALL_DIR/dist/main.js" status | grep -q "daemon: answers"; then break; fi
-  sleep 1
-done
-node "$INSTALL_DIR/dist/main.js" status
+# The install is only done when the daemon answers; a silent failure here once left a machine offline. The wait is a
+# deadline by the clock (fardesk_wait_answers), FARDESK_ANSWER_WAIT seconds, 90 unless set (#247).
+ANSWER_WAIT="${FARDESK_ANSWER_WAIT:-90}"
+if ! fardesk_wait_answers "$ANSWER_WAIT" node "$INSTALL_DIR/dist/main.js" status; then
+  echo "$FARDESK_LAST_STATUS"
+  echo "the daemon does not answer $ANSWER_WAIT s after the install: look at 'fardeskd status' and at $LOG_DIR/fardeskd.err.log (the previous dependencies are kept in $INSTALL_DIR/node_modules.previous)" >&2
+  exit 1
+fi
+STATUS="$FARDESK_LAST_STATUS"
+echo "the daemon answered $FARDESK_WAITED s after the install"
+retire_previous_dependencies
+echo "$STATUS"

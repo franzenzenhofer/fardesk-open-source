@@ -2,45 +2,17 @@ import FardeskModels
 import FardeskStore
 import SwiftUI
 
-/// Settings > Notifications: what notifies, a pause, and the chats that were muted.
+/// Settings > Notifications: what notifies and the chats that were muted. Pausing is the bell on the list (one place).
 struct NotificationsSettings: View {
     var body: some View {
         List {
             NotificationsSection()
-            PauseSection()
+            #if os(iOS)
+            RelaySection()
+            #endif
             MutedChatsSection()
         }
-        .navigationTitle("Notifications")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-    }
-}
-
-/// The pause control of the bell menu, as rows: an hour, until the morning, or resume.
-private struct PauseSection: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let paused = PausePresentation.label(pausedUntil: model.pausedUntil, now: Date())
-        Section {
-            if let paused { Text(paused).font(.body.weight(.semibold)) }
-            Button("Pause for 1 hour", systemImage: "bell.slash") { pause(PausePresentation.oneHour) }
-            Button("Pause until \(PauseMenu.morningHour):00", systemImage: "moon") {
-                pause(PausePresentation.minutes(untilHour: PauseMenu.morningHour, now: Date()))
-            }
-            Button("Resume notifications", systemImage: "bell") { pause(0) }.disabled(paused == nil)
-        } header: {
-            Text("Pause")
-        } footer: {
-            SettingsFooter("Stops notifications from every machine for a while.")
-        }
-        .foregroundStyle(.primary)
-        .disabledInDemo(.notificationSettings)
-    }
-
-    private func pause(_ minutes: Int) {
-        Task { await model.pauseNotifications(minutes: minutes) }
+        .settingsTitle("Notifications")
     }
 }
 
@@ -55,10 +27,15 @@ private struct MutedChatsSection: View {
         var id: SessionRef { ref }
     }
 
+    /// Chats that left the list on tap, before the machine has answered; they return when it refuses.
+    @State private var unmuted: Set<SessionRef> = []
+    @State private var failure: String?
+    @State private var tapCount = 0
+
     private var muted: [Muted] {
         model.state.machines.flatMap { machine in
-            machine.sessions.filter(\.muted).map {
-                Muted(ref: SessionRef(machineID: machine.id, sessionID: $0.id), title: $0.title, machine: machine.endpoint.name)
+            machine.sessions.filter { $0.muted && !unmuted.contains(SessionRef(machineID: machine.id, sessionID: $0.id)) }.map {
+                Muted(ref: SessionRef(machineID: machine.id, sessionID: $0.id), title: $0.title, machine: machine.shownName)
             }
         }
     }
@@ -66,6 +43,7 @@ private struct MutedChatsSection: View {
     var body: some View {
         let items = muted
         Section {
+            if let failure { Text(failure).font(.body).accessibilityIdentifier("unmute-failed") }
             if items.isEmpty {
                 Text("No muted chats.").font(.body).foregroundStyle(.secondary)
             }
@@ -76,7 +54,7 @@ private struct MutedChatsSection: View {
                         Text(item.machine).font(.body).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Unmute") { Task { await model.mute(false, item.ref) } }
+                    Button("Unmute") { unmute(item) }
                         .buttonStyle(.borderless)
                         .foregroundStyle(.primary)
                         .underline()
@@ -86,7 +64,33 @@ private struct MutedChatsSection: View {
         } header: {
             Text("Muted chats")
         } footer: {
-            SettingsFooter("A muted chat never sends a notification.")
+            SettingsFooter("Muted chats send no notifications.")
         }
+        .haptic(Haptics.actionChosen, trigger: tapCount)
+        .onChange(of: model.state.machines.flatMap { $0.sessions.filter(\.muted).map(\.id) }) { prune() }
+    }
+
+    private func unmute(_ item: Muted) {
+        guard !unmuted.contains(item.ref) else { return }
+        failure = nil
+        tapCount += 1
+        _ = withAnimation(Motion.state) { unmuted.insert(item.ref) }
+        Task {
+            let done = await model.mute(false, item.ref)
+            withAnimation(Motion.state) {
+                if !done {
+                    unmuted.remove(item.ref)
+                    failure = "\"\(item.title)\" could not be unmuted."
+                }
+            }
+        }
+    }
+
+    /// A chat that the machines now report as unmuted no longer needs its hiding mark.
+    private func prune() {
+        let stillMuted = Set(model.state.machines.flatMap { machine in
+            machine.sessions.filter(\.muted).map { SessionRef(machineID: machine.id, sessionID: $0.id) }
+        })
+        unmuted.formIntersection(stillMuted)
     }
 }

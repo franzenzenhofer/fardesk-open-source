@@ -14,6 +14,8 @@ extension AppModel {
             return ref(for: target)
         case .decide(let decision, let target):
             guard let ref = ref(for: target), let requestID = target.requestID else { return nil }
+            // Allow on a destructive request is not decided from a banner: the card in the app asks first, as it does there.
+            if await holdsForConfirmation(action) { return ref }
             await decide(decision, requestID: requestID, in: ref)
             return ref
         case .answer(let option, let target):
@@ -27,6 +29,27 @@ extension AppModel {
         }
     }
 
+    /// True when `handle` will not carry this action out because it is an Allow on a destructive permission: the card in
+    /// the app asks first. The app tells the owner so, as the banner action itself shows nothing.
+    public func holdsForConfirmation(_ action: PushAction) async -> Bool {
+        guard case .decide(.allow, let target) = action, let ref = ref(for: target), let requestID = target.requestID else { return false }
+        return await isDestructivePermission(requestID, in: ref)
+    }
+
+    /// Whether the open permission request is marked destructive. A notification can arrive before the chat was ever
+    /// opened: its newest page is read first, so the flag is known and a missing flag never means "safe".
+    func isDestructivePermission(_ requestID: String, in ref: SessionRef) async -> Bool {
+        if pendingPermission(requestID, in: ref) == nil { await openSession(ref) }
+        return pendingPermission(requestID, in: ref)?.destructive == true
+    }
+
+    private func pendingPermission(_ requestID: String, in ref: SessionRef) -> PermissionActivity? {
+        for case .permission(let permission) in feeds.feed(for: ref).pendingRequests where permission.requestId == requestID {
+            return permission
+        }
+        return nil
+    }
+
     /// Self-wipe on the daemon's command: tokens, cache and in-memory state go.
     public func wipe() {
         wipeEverything(reason: nil)
@@ -36,15 +59,23 @@ extension AppModel {
     /// token; the machine and the token are stored.
     public func pair(link: String) async {
         guard configuration.tailscaleIsOn() else { return refusePairingWithoutTailscale() }
+        // The one-time code of a link works once: a second call for the same pairing (a double tap, a scan and a paste)
+        // would fail on it and show an error for a pairing that is going through.
+        guard !pairInFlight else { return }
+        pairInFlight = true
+        defer { pairInFlight = false }
+        var step = PairingStep.readLink
         do {
             let payload = try PairingLink.parse(link)
             if payload.hub, access.hub == nil { return await pairNewHub(payload) }
             if let hub = access.hubEndpoint {
                 return await pairHub(payload, hub: hub)
             }
+            step = .exchange
             let token = try await PairingExchange.token(for: payload, deviceName: configuration.deviceName, access: access)
             let existing = machines.endpoints.first { $0.url == payload.url }
             let endpoint = MachineEndpoint(payload: payload, id: existing?.id ?? UUID())
+            step = .storeLogin
             try configuration.tokens.save(token, endpoint.id)
             access.tokenCache.invalidate()
             machines.add(endpoint)
@@ -53,13 +84,16 @@ extension AppModel {
             loginError = nil
             phase = .ready
             connectAll()
+            startTelemetryLoop()
         } catch {
+            recordPairingFailure(step: step, error: error)
             loginError = "Pairing failed: \(ErrorText.detail(error))"
         }
     }
 
     /// Tailscale off: nothing is exchanged and the screen says why, in the words every pairing entry point uses.
     private func refusePairingWithoutTailscale() {
+        recordPairingFailure(step: .tailscale)
         loginError = TailscaleRequirement.offMessage
     }
 
@@ -85,7 +119,8 @@ extension AppModel {
     /// hub before the app says "paired"; a link for any other address is refused in words.
     private func pairHub(_ payload: PairingPayload, hub: MachineEndpoint) async {
         guard hub.url.sameOrigin(as: payload.url) else {
-            loginError = "This link is for \(payload.name) (\(payload.url.absoluteString)), not for the hub \(hubDisplayName) (\(hub.url.absoluteString)). Use the link of the hub."
+            recordPairingFailure(step: .wrongHub)
+            loginError = "This link is for \(payload.name) (\(payload.url.absoluteString)), not for the hub \(hubDisplayName) (\(hub.url.absoluteString)). Use the hub's link."
             return
         }
         phase = .loggingIn
@@ -96,11 +131,13 @@ extension AppModel {
             token = try await PairingExchange.token(for: payload, deviceName: configuration.deviceName, access: access)
             answer = try await FardeskAPI(baseURL: hub.url, token: token, timeout: configuration.hubPollTimeout).hub()
         } catch {
+            recordPairingFailure(step: .hubCheck, error: error)
             return failPairing("the hub at \(hub.url.absoluteString) did not accept the link: \(ErrorText.detail(error))")
         }
         do {
             try configuration.tokens.save(token, hub.id)
         } catch {
+            recordPairingFailure(step: .storeLogin, error: error)
             // 2026-11-16: an unsigned build failed here with Keychain -34018 and the old text blamed the hub.
             return failPairing("the hub accepted the link, but this device could not store the login: \(ErrorText.detail(error))")
         }
@@ -109,6 +146,7 @@ extension AppModel {
         phase = .ready
         showNotice(ActionFeedback(text: "Paired with the hub (\(answer.hub))", state: .succeeded), in: .list)
         connectAll()
+        startTelemetryLoop()
     }
 
     private func failPairing(_ reason: String) {

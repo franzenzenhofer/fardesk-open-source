@@ -38,6 +38,35 @@ struct DemoLimitsAndSwipeTests {
         #expect(!demo.isAvailable(.sessionActions) && !demo.isAvailable(.composer) && !demo.isAvailable(.newSession))
     }
 
+    @Test func onlyTheFlowTourFlagLetsTheDemoAct() throws {
+        let demo = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+        defer { demo.endDemo() }
+        #expect(!demo.demoActionsAllowed)
+        demo.demoActionsAllowed = true
+        for feature in AppFeature.allCases { #expect(demo.isAvailable(feature)) }
+    }
+
+    @Test func everyListedDemoControlIsGreyedAndGuardedInItsSourceFile() throws {
+        let demo = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+        defer { demo.endDemo() }
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { root.deleteLastPathComponent() }
+        let sources = root.appendingPathComponent("apps/Fardesk/Sources")
+        let names = DemoLimitedControl.all.map(\.name)
+        for required in ["machine reorder", "Pair again", "add and remove machine", "notification settings", "New chat", "Fix it", "swipe buttons", "Actions menu"] {
+            #expect(names.contains(required), "\(required) is missing from the list")
+        }
+        for control in DemoLimitedControl.all {
+            #expect(!demo.isAvailable(control.feature), "\(control.name) must be unavailable in the demo")
+            let source = try String(contentsOf: sources.appendingPathComponent(control.sourceFile), encoding: .utf8)
+            #expect(source.contains(".disabledInDemo(.\(control.feature))"), "\(control.sourceFile) must guard \(control.name)")
+        }
+        let guarded = Set(DemoLimitedControl.all.map(\.feature))
+        for feature in [AppFeature.composer, .sessionActions, .newSession, .addMachine, .machineOrder, .notificationSettings] {
+            #expect(guarded.contains(feature))
+        }
+    }
+
     @Test func aRealModelHasEveryFeature() throws {
         let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
         defer { model.endDemo() }

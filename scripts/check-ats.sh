@@ -65,11 +65,15 @@ make_bundle() { # <name> <executable> <with|without> -> path of the executable i
 }
 
 # 2. The CLI and the probe, each in a bundle with the app's dictionary and in one without the exception.
-swift build --package-path "$ROOT/packages/FardeskKit" --product fardesk --scratch-path "$WORK/build" > "$WORK/build.log" 2>&1 \
+# A kept scratch folder (incremental builds between gate runs), separate from packages/FardeskKit/.build so it never
+# fights the Swift test run for that folder's lock.
+BUILD="${FARDESK_ATS_BUILD:-$ROOT/trash/ats-build}"
+mkdir -p "$BUILD"
+swift build --package-path "$ROOT/packages/FardeskKit" --product fardesk --scratch-path "$BUILD" > "$WORK/build.log" 2>&1 \
   || { tail -20 "$WORK/build.log" >&2; fail "swift build of the fardesk CLI failed"; }
 swiftc -O "$ROOT/scripts/lib/ats-probe.swift" -o "$WORK/ats-probe" > "$WORK/probe-build.log" 2>&1 || { cat "$WORK/probe-build.log" >&2; fail "the probe did not build"; }
-CLI_WITH="$(make_bundle cli-with "$WORK/build/debug/fardesk" with)"
-CLI_WITHOUT="$(make_bundle cli-without "$WORK/build/debug/fardesk" without)"
+CLI_WITH="$(make_bundle cli-with "$BUILD/debug/fardesk" with)"
+CLI_WITHOUT="$(make_bundle cli-without "$BUILD/debug/fardesk" without)"
 PROBE_WITH="$(make_bundle probe-with "$WORK/ats-probe" with)"
 PROBE_WITHOUT="$(make_bundle probe-without "$WORK/ats-probe" without)"
 

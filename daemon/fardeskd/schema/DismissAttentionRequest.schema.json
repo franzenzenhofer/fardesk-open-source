@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fardesk.local/schema/DismissAttentionRequest.schema.json",
+  "type": "object",
+  "properties": {
+    "attentionId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    }
+  },
+  "required": [
+    "attentionId"
+  ],
+  "additionalProperties": false
+}

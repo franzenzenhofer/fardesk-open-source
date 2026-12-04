@@ -1,8 +1,9 @@
+import FardeskModels
 import Foundation
 
 /// What the home-screen widget shows, written by the app as JSON into the App Group container (SPEC 4.5):
 /// how many sessions need the user, when that was known, their titles, and the one waiting longest.
-public struct WaitingSnapshot: Codable, Equatable, Sendable {
+public struct WaitingSnapshot: SharedSnapshot, Equatable, Sendable {
     public let count: Int
     public let updatedAt: Date
     public let titles: [String]
@@ -15,8 +16,8 @@ public struct WaitingSnapshot: Codable, Equatable, Sendable {
         let oldest = waiting.min { $0.session.updatedAt < $1.session.updatedAt }
         count = waiting.count
         updatedAt = now
-        titles = waiting.map(\.session.title)
-        oldestTitle = oldest?.session.title
+        titles = waiting.map(\.session.displayTitle)
+        oldestTitle = oldest?.session.displayTitle
         oldestMachine = oldest?.machineName
     }
 
@@ -24,19 +25,6 @@ public struct WaitingSnapshot: Codable, Equatable, Sendable {
     public func hasSameContent(as other: WaitingSnapshot) -> Bool {
         count == other.count && titles == other.titles
             && oldestTitle == other.oldestTitle && oldestMachine == other.oldestMachine
-    }
-
-    public func encoded() throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.sortedKeys]
-        return try encoder.encode(self)
-    }
-
-    public static func decode(_ data: Data) throws -> WaitingSnapshot {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(WaitingSnapshot.self, from: data)
     }
 }
 

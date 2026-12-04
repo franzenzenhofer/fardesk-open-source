@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Gives the hub machine the tokens of the other machines, so the hub and the coordinator can call them: writes
-# coordinator.peerTokens on the hub (timestamped backup of the config next to it).
+# coordinator.peerTokens on the hub. The tokens travel in memory and over ssh stdin (never on a command line) and are
+# written in place by deploy/fardesk-config.sh (a temporary file in the config's own private folder, then a move): no
+# token file is left on the hub, here or in the Trash, and no copy of the config.
 # Usage: bash deploy/set-hub-peers.sh [<hub ssh target|local> <peer name>=<ssh target|local> ...]
 # Without arguments the hub is FARDESK_HUB and the peers are the other machines of FARDESK_MACHINES (fardesk.env).
 # Example: bash deploy/set-hub-peers.sh build-server "Studio=local" "Laptop=laptop"
@@ -8,13 +10,11 @@ set -euo pipefail
 umask 077
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/fardesk-env.sh"
+. "$ROOT/deploy/fardesk-config.sh"
 fardesk_load_env
 
-# The remote shell expands the tilde.
-# shellcheck disable=SC2088
-CFG='~/.config/fardesk/config.json'
-STAMP=$(date +%Y%m%d-%H%M%S)
-WORK=$(mktemp -d)
+# The tokens of the peers become one JSON object; the hub's filter reads it from the script text on stdin.
+PEER_TOKENS_FILTER='.coordinator = ((.coordinator // {}) + {peerTokens: $t[0]})'
 
 default_arguments() {
   fardesk_require FARDESK_HUB FARDESK_MACHINES
@@ -40,17 +40,26 @@ fi
 [ "${#PEERS[@]}" -gt 0 ] || { echo "no peers: the hub has nothing to link" >&2; exit 1; }
 
 peer_token() { # ssh target or local
-  if [ "$1" = "local" ]; then jq -r .token ~/.config/fardesk/config.json; else ssh "$1" "jq -r .token $CFG"; fi
+  if [ "$1" = "local" ]; then jq -r .token "$(fardesk_config_path)"; else ssh "$1" "jq -r .token $FARDESK_REMOTE_CONFIG"; fi
 }
 
-echo '{}' > "$WORK/tokens.json"
+# One {name: token} object per peer; the token goes into jq through stdin, so no process list ever shows it.
+ENTRIES=''
 for peer in "${PEERS[@]}"; do
   name="${peer%%=*}"
-  peer_token "${peer#*=}" > "$WORK/token"
-  jq --arg name "$name" --rawfile token "$WORK/token" '. + {($name): ($token | rtrimstr("\n"))}' "$WORK/tokens.json" > "$WORK/tokens.next"
-  mv "$WORK/tokens.next" "$WORK/tokens.json"
+  token="$(peer_token "${peer#*=}")"
+  [ -n "$token" ] && [ "$token" != "null" ] || { echo "no token found for $name" >&2; exit 1; }
+  ENTRIES+="$(printf '%s' "$token" | jq -Rsc --arg name "$name" '{($name): .}')"$'\n'
 done
+TOKENS="$(printf '%s' "$ENTRIES" | jq -sc 'add')"
 
-scp -q "$WORK/tokens.json" "$HUB:.config/fardesk/peer-tokens.json"
-ssh "$HUB" "umask 077 && cp $CFG $CFG.bak-$STAMP && jq --slurpfile t ~/.config/fardesk/peer-tokens.json '.coordinator = ((.coordinator // {}) + {peerTokens: \$t[0]})' $CFG > $CFG.new && mv $CFG.new $CFG && chmod 600 $CFG && mv ~/.config/fardesk/peer-tokens.json ~/.config/fardesk/peer-tokens.json.applied-$STAMP && jq -c '.coordinator.peerTokens|keys' $CFG"
-mv "$WORK" "$HOME/.Trash/fardesk-hub-peers-$STAMP"
+# The hub runs this text with `bash -s`: the config library, then the rewrite with the tokens as a quoted word of the
+# script text. printf is a shell builtin there, so no process on the hub ever has a token in its arguments.
+remote_program() {
+  printf '%s\n' 'set -euo pipefail'
+  cat "$ROOT/deploy/fardesk-config.sh"
+  printf '%s\n' "fardesk_config_rewrite '$PEER_TOKENS_FILTER' --slurpfile t <(printf '%s' $(printf '%q' "$TOKENS"))"
+  printf '%s\n' "jq -c '.coordinator.peerTokens | keys' \"\$(fardesk_config_path)\""
+}
+
+remote_program | ssh "$HUB" 'umask 077 && bash -l -s'

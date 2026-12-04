@@ -12,11 +12,7 @@ struct SessionListStabilityTests {
     private func session(
         _ id: String, _ status: String, at seconds: Double, waitingFor: String? = nil, pinned: Bool = false
     ) throws -> SessionSummary {
-        let stamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(base.addingTimeInterval(seconds))
-        var overrides: [String: any Sendable] = ["id": id, "status": status, "updatedAt": stamp]
-        if pinned { overrides["label"] = ["name": "Mine", "color": "#8E0443", "pinned": true] as [String: any Sendable] }
-        overrides["waitingFor"] = waitingFor ?? NSNull()
-        return try Fixtures.session("working", overriding: overrides)
+        try SessionTouch.session(id, status, at: seconds, waitingFor: waitingFor, pinned: pinned)
     }
 
     private func ids(_ machine: MachineState) -> [String] { machine.listedSessions.map(\.id) }
@@ -131,6 +127,25 @@ struct SessionListStabilityTests {
         #expect(ids(machine) == ["new", "b", "a"])
         machine.apply(.hello(machine: try Fixtures.machine(), sessions: [try session("new", "idle", at: 100), try session("a", "idle", at: 0)]))
         #expect(ids(machine) == ["new", "a"])
+    }
+
+    @Test("The listed-rows counter moves only when the list of row ids changes")
+    func listedRowCounterMovesWithTheIds() throws {
+        var machine = try machine(with: [try session("a", "idle", at: 0), try session("b", "idle", at: 10)])
+        let start = machine.listedChanges
+        machine.apply(.session(try session("a", "idle", at: 0)))
+        machine.apply(.session(try SessionTouch.later(try session("b", "idle", at: 10), by: 5, overriding: ["summary": "new words"])))
+        #expect(machine.listedChanges == start, "a row that only shows other words changes no id")
+        machine.apply(.session(try session("c", "idle", at: 20)))
+        #expect(machine.listedChanges == start + 1, "a new row")
+        machine.apply(.session(try session("a", "working", at: 50)))
+        #expect(machine.listedChanges == start + 1, "a held move changes nothing shown")
+        machine.releaseHeldOrder()
+        #expect(machine.listedChanges == start + 2, "the released move")
+        machine.apply(.hello(machine: try Fixtures.machine(), sessions: [try session("a", "working", at: 50)]))
+        #expect(machine.listedChanges == start + 3, "gone rows")
+        let state = AppState(machines: [machine])
+        #expect(state.listedRowChanges == machine.listedChanges + 1, "the sum over the machines, plus how many there are")
     }
 
     @Test("Pinned sessions stay first")

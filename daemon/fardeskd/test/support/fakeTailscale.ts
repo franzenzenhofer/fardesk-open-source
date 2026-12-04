@@ -11,6 +11,7 @@ const SCRIPT = [
   'if [ "$1" = "status" ]; then',
   '  left=$(cat "$dir/failures-left" 2>/dev/null || echo 0)',
   '  if [ "$left" -gt 0 ]; then echo $((left - 1)) > "$dir/failures-left"; echo "failed to connect to local tailscaled" >&2; exit 1; fi',
+  '  if [ -f "$dir/status.json" ]; then cat "$dir/status.json"; exit 0; fi',
   '  if [ ! -f "$dir/address" ]; then echo \'{"BackendState":"Stopped"}\'; exit 0; fi',
   '  echo \'{"BackendState":"Running"}\'; exit 0',
   "fi",
@@ -48,6 +49,8 @@ export type FakeTailscale = {
   failNext(count: number): void;
   /** Every `whois` call now takes this many seconds before it answers. */
   setWhoisDelay(seconds: number): void;
+  /** Replaces the whole answer of `status --json` (for a Peer list); null = back to the plain Running/Stopped answer. */
+  setStatus(raw: string | null): void;
   /** The tailnet address now reported; null = Tailscale reports Stopped. */
   setAddress(address: string | null): void;
 };
@@ -71,6 +74,10 @@ export function createFakeTailscale(address: string | null): FakeTailscale {
     setWhoisDelay: (seconds) => { writeFileSync(join(dir, "whois-delay"), `${seconds}\n`); },
     failNext: (count) => {
       writeFileSync(join(dir, "failures-left"), `${count}\n`);
+    },
+    setStatus: (raw) => {
+      if (raw === null) rmSync(join(dir, "status.json"), { force: true });
+      else writeFileSync(join(dir, "status.json"), raw);
     },
     setAddress: (next) => {
       if (next === null) rmSync(join(dir, "address"), { force: true });

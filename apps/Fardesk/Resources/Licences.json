@@ -1,0 +1,32 @@
+{
+  "entries": [
+    {
+      "name": "GRDB.swift",
+      "package": "grdb.swift",
+      "version": "7.12.0",
+      "use": "Used by the chat search.",
+      "licence": "MIT License",
+      "text": "Copyright (C) 2015-2025 Gwendal Roué\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.\n"
+    },
+    {
+      "name": "ThumbHash",
+      "file": "packages/FardeskKit/Sources/FardeskStore/ThumbHash.swift",
+      "use": "Draws the blurred preview of a picture. Two functions of its Swift file, copied unchanged.",
+      "licence": "MIT License",
+      "text": "Copyright (c) 2023 Evan Wallace\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+    },
+    {
+      "name": "SQLite",
+      "use": "Used by the chat search through GRDB.swift. The app uses the SQLite that comes with the system.",
+      "licence": "Public domain",
+      "text": "SQLite is in the public domain: sqlite.org/copyright.html"
+    },
+    {
+      "name": "Simple Icons",
+      "version": "16.39.0",
+      "use": "The logos of the Linux distributions on the computer chips. The logos are trademarks of their owners and only name the system a computer runs.",
+      "licence": "CC0 1.0 Universal",
+      "text": "The icon shapes of Simple Icons (simpleicons.org) are released under CC0 1.0 Universal: creativecommons.org/publicdomain/zero/1.0/"
+    }
+  ]
+}

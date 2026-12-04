@@ -8,6 +8,7 @@ public enum ErrorText {
 
     /// The error's own words; a bare or empty system text is completed with "(domain code)".
     public static func detail(_ error: any Error) -> String {
+        if let offline = error.machineOfflineNotice() { return offline }
         let text = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
         guard bare.contains(text.lowercased()) else { return text }
         let ns = error as NSError

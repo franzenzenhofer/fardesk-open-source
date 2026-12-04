@@ -1,15 +1,16 @@
 // The self-update of one daemon: features, the package it serves, and the update it takes (a real installer script runs).
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { TEST_TOKEN, startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
-import { waitUntilAsync } from "../../test/support/env.js";
+import { makeTempDir, waitUntil, waitUntilAsync } from "../../test/support/env.js";
 import { installDirWith, makeRelease, scriptInstaller } from "../../test/support/release.js";
 import type { Release } from "../../test/support/release.js";
 import { FEATURES } from "../contract/features.js";
 import { errorResponseSchema, machineSchema, machineUpdateResultSchema } from "../contract/schema.js";
-import { sha256Hex } from "./ownPackage.js";
+import { sha256Hex } from "../auth/tokenCrypto.js";
+import { installDirOf, updatePaths } from "./paths.js";
 import { createUpdater } from "./updater.js";
 
 let daemon: TestDaemon | null = null;
@@ -22,10 +23,27 @@ afterEach(async () => {
 const AUTH = { authorization: `Bearer ${TEST_TOKEN}` };
 const machine = async (target: TestDaemon): Promise<ReturnType<typeof machineSchema.parse>> => machineSchema.parse((await target.call("GET", "/v1/machine")).json);
 
+/** The installer wrapper wrote its process id and that process is gone (signal 0 asks whether it exists). */
+function installerEnded(pidFile: string): boolean {
+  if (!existsSync(pidFile)) return false;
+  try {
+    process.kill(Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10), 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 async function postUpdate(target: TestDaemon, body: Uint8Array, sha256: string | null): Promise<Response> {
   const headers: Record<string, string> = { ...AUTH, "content-type": "application/gzip", ...(sha256 === null ? {} : { "x-fardesk-package-sha256": sha256 }) };
   return target.fetch("/v1/machine/update", { method: "POST", headers, body: Buffer.from(body) });
 }
+
+describe("the install folder", () => {
+  it("is read from the module URL with its percent-encoding undone, so a space or a non-ASCII character in the path works", () => {
+    expect(installDirOf("file:///Users/dev/a%20b/%C3%A4/dist/update/paths.js")).toBe("/Users/dev/a b/ä/");
+  });
+});
 
 describe("GET /v1/machine: features and update", () => {
   it("lists the feature names and an idle update without a package on a machine installed without one", async () => {
@@ -99,6 +117,12 @@ describe("POST /v1/machine/update", () => {
     expect(errorResponseSchema.parse(await second.json()).error.code).toBe("conflict");
   });
 
+  it("lets only one of two simultaneous updates stage its package; the other gets a 409 (F12)", async () => {
+    const { target, release } = await start(0, "installing");
+    const answers = await Promise.all([postUpdate(target, release.bytes, release.sha256), postUpdate(target, release.bytes, release.sha256)]);
+    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409]);
+  });
+
   it("is done when the next daemon process starts at the new version, and failed while it still runs the old one", async () => {
     const { target, script, release } = await start(0, "installing");
     await postUpdate(target, release.bytes, release.sha256);
@@ -125,8 +149,42 @@ describe("POST /v1/machine/update", () => {
     const release = makeRelease("9.9.9");
     await postUpdate(target, release.bytes, release.sha256);
     expect((await machine(target)).update.state).toBe("running");
+    // Stale only counts once no installer is alive: wait until the quick one has ended, or a loaded machine sees it alive.
+    await waitUntil(() => installerEnded(updatePaths(target.config.stateDir).pidFile));
     clock.now = new Date(clock.now.getTime() + 61_000);
     expect((await machine(target)).update).toMatchObject({ state: "failed", message: "the installer did not finish within 1 minutes" });
+  });
+
+  it("keeps an update running while its installer is alive, however old it is, and fails it once the installer is gone", async () => {
+    const dir = makeTempDir("fdwait-");
+    const gate = join(dir, "gate");
+    const script = join(dir, "wait.sh");
+    writeFileSync(script, '#!/bin/sh\nwhile [ ! -f "$1" ]; do sleep 0.1; done\n');
+    const clock = { now: new Date() };
+    const target = await startTestDaemon({}, { update: { installDir: installDirWith(null), installer: () => ({ command: "sh", args: [script, gate] }), now: () => clock.now, staleMs: 60_000 } });
+    daemon = target;
+    const release = makeRelease("9.9.9");
+    expect((await postUpdate(target, release.bytes, release.sha256)).status).toBe(200);
+    const paths = updatePaths(target.config.stateDir);
+    await waitUntil(() => existsSync(paths.pidFile));
+    clock.now = new Date(clock.now.getTime() + 3_600_000);
+    expect((await machine(target)).update.state).toBe("running");
+    expect((await postUpdate(target, release.bytes, release.sha256)).status).toBe(409);
+    writeFileSync(gate, "");
+    await waitUntilAsync(async () => (await machine(target)).update.state === "failed");
+    expect((await machine(target)).update.message).toBe("the installer did not finish within 1 minutes");
+  });
+
+  it("refuses a package that is not newer than the running version, the same or an older one", async () => {
+    const script = scriptInstaller(0, "");
+    daemon = await startTestDaemon({}, { version: "9.9.9", update: { installDir: installDirWith(null), installer: script.installer } });
+    for (const version of ["9.9.9", "9.9.8", "4.2.0"]) {
+      const release = makeRelease(version);
+      const refused = await postUpdate(daemon, release.bytes, release.sha256);
+      expect(refused.status, version).toBe(400);
+      expect(errorResponseSchema.parse(await refused.json()).error.message).toContain("not newer than the running version 9.9.9");
+    }
+    expect((await machine(daemon)).update.state).toBe("idle");
   });
 
   it("reports failed when the installer program does not exist", async () => {

@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { PAIR_MAX_WRONG, WRONG_PAIR_CODE as WRONG, captureIo, runPairCli, startTestDaemon, waitUntil, writeConfigFile } from "../../test/support/pairCli.js";
 import type { CapturedIo, TestDaemon } from "../../test/support/pairCli.js";
+import { readAudit } from "../audit/store.js";
 
 const LINK_PREFIX = "fardesk://pair?d=";
 let daemon: TestDaemon;
@@ -67,6 +68,22 @@ describe("fardeskd pair", () => {
     expect(io.err.join("\n")).toContain(`${PAIR_MAX_WRONG} wrong codes`);
     expect(io.err.join("\n")).toContain("audit line");
     expect(await pairWith(pairingCode)).toBe(401);
+  });
+
+  it("with stdout piped it prints neither the link nor the QR code, points to --show and the app, and opens no window", async () => {
+    daemon = await startTestDaemon();
+    const io = captureIo();
+    const done = runPairCli(["--config", writeConfigFile(daemon.config)], io, { stdoutIsTty: false });
+    expect(await done).toBe(1);
+    const text = [...io.out, ...io.err].join("\n");
+    expect(text).toContain("fardeskd pair --show");
+    expect(text).toContain("Pair another device");
+    expect(text).not.toContain("fardesk://");
+    expect(text).not.toContain("█");
+    expect(text).not.toMatch(/[A-Za-z0-9_-]{40,}/);
+    expect(io.out).toHaveLength(0);
+    expect(await pairWith(WRONG)).toBe(401);
+    expect(readAudit(daemon.config.stateDir, null).filter((entry) => entry.event === "pairing_opened")).toHaveLength(0);
   });
 
   it("a second fardeskd pair replaces the first window, which then ends non-zero", async () => {

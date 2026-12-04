@@ -10,7 +10,7 @@ struct UpdateAllButton: View {
         Button { Task { await model.updateAll() } } label: {
             Text(model.isUpdating ? "Updating..." : "Update all").font(.body.weight(.semibold))
         }
-        .buttonStyle(.fardeskPrimary)
+        .buttonStyle(.fardeskSecondary)
         .disabled(model.isUpdating)
         .disabledInDemo(.machineUpdate)
         .accessibilityIdentifier("update-all")
@@ -24,13 +24,15 @@ struct UpdateProgressLines: View {
     var body: some View {
         ForEach(model.state.machines.filter { model.machineUpdates[$0.id] != nil }) { machine in
             if let progress = model.machineUpdates[machine.id] {
-                Text("\(machine.endpoint.name): \(progress.text)").font(.body)
+                Text("\(machine.shownName): \(progress.text)").font(.body)
             }
         }
     }
 }
 
-/// The small line at the top of the list: only while an update exists or runs.
+/// The notice at the top of the list, only while an update exists or runs: which machines, from which version to
+/// which, what the update does, then the calm **Update all** button and, below it, the way to talk it through with
+/// the coordinator first.
 struct UpdateLine: View {
     @Environment(AppModel.self) private var model
 
@@ -38,15 +40,54 @@ struct UpdateLine: View {
         let plan = model.updatePlan
         if model.showsUpdateLine {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text(plan.summary ?? (model.isUpdating ? "Updating machines" : "Update did not finish")).font(.body)
-                    Spacer(minLength: 8)
-                    if !plan.isEmpty { UpdateAllButton() }
+                Text(plan.headline ?? (model.isUpdating ? "Updating machines" : "Update did not finish"))
+                    .font(.body.weight(.semibold))
+                ForEach(plan.machineLines, id: \.self) { Text($0).font(.body) }
+                if let explanation = plan.explanation {
+                    Text(explanation).font(.body).foregroundStyle(.secondary)
                 }
                 UpdateProgressLines()
+                if !plan.isEmpty {
+                    UpdateAllButton()
+                    TalkAboutUpdateButton(plan: plan)
+                }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("update-line")
+        }
+    }
+}
+
+/// "Talk with the coordinator about this": opens the coordinator chat with the facts of the update. Nothing is
+/// updated by the tap; the coordinator updates only when told to in that chat.
+private struct TalkAboutUpdateButton: View {
+    @Environment(AppModel.self) private var model
+    @Environment(SessionCoordinator.self) private var coordinator
+    let plan: UpdatePlan
+    @State private var isOpening = false
+    @State private var opened = 0
+
+    var body: some View {
+        if let hub = model.coordinatorForImages, let prompt = plan.coordinatorPrompt {
+            Button { open(prompt, on: hub) } label: {
+                Text(isOpening ? "Opening the coordinator..." : "Talk with the coordinator about this")
+                    .font(.body)
+                    .underline()
+            }
+            .buttonStyle(.plain)
+            .disabled(isOpening || model.isUpdating)
+            .disabledInDemo(.machineUpdate)
+            .haptic(Haptics.lightActionChosen, trigger: opened)
+            .accessibilityIdentifier("update-talk-coordinator")
+        }
+    }
+
+    private func open(_ prompt: String, on hub: UUID) {
+        isOpening = true
+        opened += 1
+        Task {
+            if let ref = await model.askCoordinator(prompt, on: hub) { coordinator.selection = ref }
+            isOpening = false
         }
     }
 }
@@ -80,7 +121,7 @@ struct MachineVersionLine: View {
     }
 
     private func text(_ info: Machine) -> String {
-        if !info.isCompatible { return differentVersionText }
+        if let mismatch = info.contractVersion.mismatchText { return mismatch }
         if let progress = model.machineUpdates[machine.id] { return "\(info.version), \(progress.text)" }
         return model.updatePlan.needsUpdate(machine.id) ? "\(info.version), update available" : info.version
     }

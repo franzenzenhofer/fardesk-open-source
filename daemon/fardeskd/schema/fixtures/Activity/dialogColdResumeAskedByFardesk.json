@@ -1,0 +1,23 @@
+{
+  "id": "req-req_d4",
+  "ts": "2026-11-22T09:15:00.000Z",
+  "kind": "dialog",
+  "requestId": "req_d4",
+  "dialogKind": "cold_resume_quota",
+  "payload": {
+    "inactiveSince": 1795338000000,
+    "contextTokens": 150000,
+    "trigger": "send",
+    "focusedAction": "none",
+    "offersLookUp": false,
+    "offersSummary": true,
+    "askedBy": "fardesk"
+  },
+  "choices": [
+    "resume",
+    "new_conversation",
+    "compact",
+    "discard"
+  ],
+  "state": "pending"
+}

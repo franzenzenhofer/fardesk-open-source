@@ -26,16 +26,68 @@ files with all free text replaced by filler (see the INDEX.md next to them). The
 own, undocumented format; it belongs to Anthropic and can change in any release. The fixtures name tools of
 some third-party connectors (tool names starting with mcp__); those names are used only to test the parser.
 
+Agent marks
+The list shows a small mark next to a chat to say which coding agent it runs on: the Anthropic mark for Claude Code
+and the OpenAI mark for Codex (apps/Fardesk/Resources/Assets.xcassets/mark-claude.imageset and mark-codex.imageset).
+The SVG paths come from Simple Icons (https://github.com/simple-icons/simple-icons, CC0 1.0; anthropic.svg from
+16.38.1, openai.svg from 15.x). The marks are trademarks of Anthropic, PBC and OpenAI. They are used only to name
+the agent; Fardesk is not affiliated with, sponsored or endorsed by either company.
+
 Third-party dependencies (direct)
 Each one is installed from its registry; licence as stated in the package metadata or repository.
 - hono 4.x, MIT, https://github.com/honojs/hono
 - @hono/node-server 2.x, MIT, https://github.com/honojs/node-server
 - qrcode 1.x, MIT, https://github.com/soldair/node-qrcode
+- jpeg-js 0.4.x, BSD-3-Clause, https://github.com/eugeneware/jpeg-js (the daemon reads a stored JPEG's size and colours)
+- pngjs 7.x, MIT, https://github.com/pngjs/pngjs (the same for a stored PNG)
+- thumbhash 0.1.x, MIT, https://github.com/evanw/thumbhash (encodes the blurred picture preview)
 - ws 8.x, MIT, https://github.com/websockets/ws
 - zod 4.x, MIT, https://github.com/colinhacks/zod
 - swift-argument-parser 1.x (Swift package, used by the command line tool), Apache License 2.0,
   https://github.com/apple/swift-argument-parser (resolved to 1.8.2 in packages/FardeskKit/Package.resolved;
   its LICENSE.txt is the Apache License 2.0 with an added Swift runtime library exception)
+- GRDB.swift 7.12.0 (Swift package, used by the app's chat search; pinned to this exact version), MIT License,
+  https://github.com/groue/GRDB.swift . It uses SQLite with FTS5, the system library of iOS and macOS (public
+  domain, https://www.sqlite.org/copyright.html). Its LICENSE:
+
+    Copyright (C) 2015-2025 Gwendal Roué
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+    documentation files (the "Software"), to deal in the Software without restriction, including without
+    limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+    Software, and to permit persons to whom the Software is furnished to do so, subject to the following
+    conditions:
+
+    The above copyright notice and this permission notice shall be included in all copies or substantial portions
+    of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+    TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+    CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+ThumbHash decoder (copied into this repository)
+packages/FardeskKit/Sources/FardeskStore/ThumbHash.swift holds two functions of swift/ThumbHash.swift from
+https://github.com/evanw/thumbhash (commit a652ce6ed691242f459f468f0a8756cda3b90a82), unchanged: they decode the
+blurred picture previews the daemon makes with the thumbhash npm package of the same project. MIT License:
+
+    Copyright (c) 2023 Evan Wallace
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+    documentation files (the "Software"), to deal in the Software without restriction, including without
+    limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+    Software, and to permit persons to whom the Software is furnished to do so, subject to the following
+    conditions:
+
+    The above copyright notice and this permission notice shall be included in all copies or substantial portions
+    of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+    TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+    CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
 
 Development-only npm packages (TypeScript, ESLint, Vitest, tsx, jscpd, ajv and their types) are not part of
 what Fardesk ships; their licences are in their own packages after `npm ci`.

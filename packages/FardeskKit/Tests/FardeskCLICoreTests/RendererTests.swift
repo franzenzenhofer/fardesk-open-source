@@ -62,7 +62,7 @@ struct MachinesAndSessionsRendererTests {
         let text = try MachinesRenderer.render(machines, options: Samples.human)
         #expect(text == """
         NAME        STATUS      SESSIONS  VERSION  GHOSTTY
-        Studio Mac  online      11        0.1.0    ok
+        Studio Mac  online      20        0.1.0    ok
         Linux       offline     0         0.1.0    unknown
         Fresh       connecting  0         -        -
         """)
@@ -78,8 +78,9 @@ struct MachinesAndSessionsRendererTests {
         let text = try MachinesRenderer.render([studio, Samples.connecting()], options: Samples.json)
         let expected = try Fixtures.decode(StreamEvent.self, "StreamEvent", "helloWithSessions")
         guard case .hello(let machine, _) = expected else { Issue.record("not hello"); return }
-        let encoded = try FardeskJSON.makeEncoder().encode([machine])
-        #expect(text == String(decoding: encoded, as: UTF8.self))
+        let encoded = String(decoding: try FardeskJSON.makeEncoder().encode([machine]), as: UTF8.self)
+        let expectedText = String(encoded.dropLast()) + #",{"name":"Fresh","status":"connecting"}]"#
+        #expect(text == expectedText, "a machine that has not answered stays in the list instead of vanishing")
     }
 
     @Test func sessionsAreGroupedPerMachineInMockupOrder() throws {
@@ -87,17 +88,26 @@ struct MachinesAndSessionsRendererTests {
         let text = try SessionsRenderer.render(machines, options: Samples.human)
         #expect(text == """
         Studio Mac  Online
-          !  Back after a break      Needs your answer                                       Now  sess_91d
-          !  Crawler retry logic     Needs your approval                                     2m   sess_2c8
-          !  Export dialog           Needs your answer                                       8m   sess_91d
-          ~  Smear brush engine      Working - Edited PaintEngine.swift                      1m   sess_7f3
-          -  Codex: fix the crawler  Your turn - Finished the retry rewrite                  2h   sess_cod
-          -  Idle terminal session   Your turn - Finished the retry rewrite                  2h   sess_3a1
-          -  Idle terminal session   Your turn - Finished the retry rewrite                  2h   sess_5d9
-          -  Idle terminal session   Your turn - Finished the retry rewrite                  2h   sess_8e4
-          ~  Idle terminal session   In background - Started the test run in the background  2h   sess_bg0
-          -  Docs cleanup            Your turn - Looked through 6 files                      16h  sess_e55
-          x  Release notes           Stopped                                                 1d   sess_0b6
+          !  Back after a break      Needs your answer                                                    Now  sess_91d
+          !  Crawler retry logic     Needs your approval                                                  2m   sess_2c8
+          !  Export dialog           Needs your answer                                                    8m   sess_91d
+          ~  Idle terminal session   Working - Running the build                                          2h   sess_sta
+          -  Round coordinator       Waiting at the computer - dialog open                                Now  sess_7a3
+          ~  Smear brush engine      Working - Edited PaintEngine.swift                                   1m   sess_7f3
+          -  Codex: fix the crawler  Your turn - Finished the retry rewrite                               2h   sess_cod
+          -  Crawler flow test       Your turn - Finished the retry rewrite                               2h   sess_fam
+          -  Idle terminal session   Your turn - Finished the retry rewrite                               2h   sess_lab
+          -  Idle terminal session   Your turn - Finished the retry rewrite                               2h   sess_3a1
+          -  Idle terminal session   Your turn - Finished the retry rewrite                               2h   sess_5d9
+          -  Idle terminal session   Your turn - Finished the retry rewrite                               2h   sess_8e4
+          ~  Idle terminal session   Your turn · 2 jobs running - Started the test run in the background  2h   sess_bg0
+          -  Idle terminal session   Your turn - Finished the retry rewrite                               2h   sess_fam
+          -  Idle terminal session   Your turn - Running the tests                                        2h   sess_tas
+          -  Idle terminal session   Your turn - Finished the retry rewrite                               2h   sess_lab
+          -  Docs cleanup            Your turn - Looked through 6 files                                   16h  sess_e55
+          x  Idle terminal session   Stopped while working                                                2h   sess_end
+          x  Idle terminal session   Stopped while waiting for you                                        2h   sess_end
+          x  Release notes           Stopped                                                              1d   sess_0b6
 
         Linux  Offline - last seen 5m ago
           (no sessions)
@@ -121,7 +131,7 @@ struct MachinesAndSessionsRendererTests {
     @Test func sessionsJsonCarriesMachineNameAndContractSession() throws {
         let text = try SessionsRenderer.render([try Samples.studio()], options: Samples.json)
         let items = try Samples.jsonObjects(text)
-        #expect(items.count == 11)
+        #expect(items.count == 20)
         let objects = items.compactMap { $0 as? [String: Any] }
         let first = try #require(objects.first { ($0["session"] as? [String: Any])?["id"] as? String == "sess_2c84be" })
         #expect(first["machine"] as? String == "Studio Mac")
@@ -137,13 +147,18 @@ struct FeedRendererTests {
         let text = try FeedRenderer.render(try Fixtures.activities(), options: Samples.human)
         #expect(text == """
         09:00:05 > Make the brush smear softer.
+        09:00:06 > Like this one? Attached image: /Users/dev/smear-studio/.fardesk/attachments/20261114T090006000Z-picture-1.png
         09:00:20 < I will adjust the blend falloff in PaintEngine.swift.
         09:00:30 $ Running swift test (running)
         09:01:10 $ Ran swift test - 31 passed (ok)
         09:02:00 $ Failed to edit PaintEngine.swift (error)
         09:03:00 ~ Edited PaintEngine.swift
         09:04:00 ? Which export format should I use? [PNG | JPEG] [pending req_a1]
+        09:04:10 ? Which export format should I use? [PNG | JPEG] [pending req_a5]
+        09:04:20 ? Send this email now? [SEND | Do not send] [pending req_a6]
         09:04:30 ? Describe the brush name. [answered]
+        09:05:00 ? Pick a colour space. [sRGB | Display P3] [answered]
+        09:05:10 ? Pick a colour space. [sRGB | Display P3] [answered]
         09:05:30 ? Pick a colour space. [sRGB | Display P3] [expired]
         09:06:00 ! Run swift test - swift test --parallel [pending req_b1]
         09:06:30 ! Edit PaintEngine.swift [allowed]
@@ -161,6 +176,7 @@ struct FeedRendererTests {
         10:05:00 ! Ready to code? - Soften the brush smear [pending req_p2]
         10:10:00 ! Ready to code? - Soften the brush smear [allowed]
         10:15:00 ! Ready to code? - Soften the brush smear [denied]
+        10:20:00 ! Ready to code? - Soften the brush smear [terminal]
         """)
     }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { TWO_QUESTIONS_INPUT } from "../../test/support/questions.js";
 import { FardeskError } from "../core/errors.js";
-import type { FinishedToolCall } from "../transcript/index.js";
+import type { FinishedToolCall } from "../agents/claude/transcript/index.js";
 import { ask, bash, BROKER_NOW as NOW, setupBroker } from "../../test/support/brokerSetup.js";
 import { sleep } from "../../test/support/env.js";
 import { HISTORY_LIMIT } from "./broker.js";
@@ -95,6 +96,24 @@ describe("broker permissions", () => {
     await question.answer;
   });
 
+  it("a request of a session without a dialog of its own (owned) ends expired after the timeout, never waiting at the computer", async () => {
+    const { broker, events } = setup(SHORT_TIMEOUT_MS);
+    const { requestId, answer } = broker.ask({ ...bash("ls"), fallback: "none" });
+    expect(await answer).toEqual({ state: "expired", timedOut: true });
+    expect(events[1]).toMatchObject({ activity: { state: "expired" } });
+    expect(broker.handedOff("s1", requestId)).toBeNull();
+    expect(broker.waitsAtTerminal("s1")).toBe(false);
+  });
+
+  it("a timed-out hook request waits at the terminal", async () => {
+    const { broker } = setup(SHORT_TIMEOUT_MS);
+    expect(broker.waitsAtTerminal("s1")).toBe(false);
+    await broker.ask(bash("ls")).answer;
+    expect(broker.waitsAtTerminal("s1")).toBe(true);
+    broker.cancelSession("s1");
+    expect(broker.waitsAtTerminal("s1")).toBe(false);
+  });
+
   it("expires after the timeout", async () => {
     const { broker, events } = setup(SHORT_TIMEOUT_MS);
     const { answer } = broker.ask(bash("ls"));
@@ -147,6 +166,31 @@ describe("broker permissions", () => {
     broker.close();
   });
 
+  it("a finished tool call ends the handed-off permission too, so no stale terminal card stays (attention invariant)", async () => {
+    const { broker, events } = setup(SHORT_TIMEOUT_MS);
+    const handedOff = broker.ask(bash("ls"));
+    await handedOff.answer;
+    expect(broker.waitsAtTerminal("s1")).toBe(true);
+    broker.toolFinished("s1", finishedBash("ls", -100));
+    expect(events.at(-1)).toMatchObject({ activity: { kind: "permission", requestId: handedOff.requestId, state: "expired" } });
+    expect(broker.waitsAtTerminal("s1")).toBe(false);
+    expect(broker.handedOff("s1", handedOff.requestId)).toBeNull();
+  });
+
+  it("a restarted daemon holds no request: the old one expires everything, the new one has nothing pending or handed off", async () => {
+    const { broker } = setup();
+    const permission = broker.ask(bash("ls"));
+    const question = broker.ask(ask(QUESTION_INPUT));
+    broker.close();
+    expect(await permission.answer).toEqual({ state: "expired" });
+    expect(await question.answer).toEqual({ state: "expired" });
+    const restarted = setup().broker;
+    expect(restarted.pendingKind("s1")).toBeNull();
+    expect(restarted.waitsAtTerminal("s1")).toBe(false);
+    expect(restarted.handedOff("s1", permission.requestId)).toBeNull();
+    restarted.close();
+  });
+
   it("cancelSession expires only that session's pending entries", async () => {
     const { broker } = setup();
     const mine = broker.ask(bash("ls"));
@@ -173,15 +217,24 @@ describe("broker questions", () => {
     expect(events[1]).toMatchObject({ activity: { kind: "question", state: "answered" } });
   });
 
-  it("rejects an option outside the list, accepts free text when there are no options", async () => {
+  it("accepts the user's own words besides the options, but not an empty text", async () => {
     const { broker } = setup();
     const choice = broker.ask(ask(QUESTION_INPUT));
-    expectCode(() => { broker.answer("s1", choice.requestId, "Milk"); }, "invalid_request");
+    expectCode(() => { broker.answer("s1", choice.requestId, "   "); }, "invalid_request");
+    broker.answer("s1", choice.requestId, "Milk");
+    expect(await choice.answer).toEqual({ state: "answered", option: "Milk" });
     const free = broker.ask(ask(FREE_TEXT_INPUT));
     broker.answer("s1", free.requestId, "Alex");
     expect(await free.answer).toEqual({ state: "answered", option: "Alex" });
-    broker.close();
-    await choice.answer;
+  });
+
+  it("a request with several questions takes exactly one answer per question", async () => {
+    const { broker, events } = setup();
+    const { requestId, answer } = broker.ask(ask(TWO_QUESTIONS_INPUT));
+    expect(events[0]).toMatchObject({ activity: { text: "Tea or coffee?", questions: [{ text: "Tea or coffee?", optionDetails: [{ label: "Tea" }, { label: "Coffee" }] }, { text: "Which extras?", options: ["Milk", "Sugar"], multiSelect: true }] } });
+    expectCode(() => { broker.answer("s1", requestId, "Tea", { answers: ["Tea"] }); }, "invalid_request");
+    broker.answer("s1", requestId, "Tea", { answers: ["Tea", "Milk, Sugar"] });
+    expect(await answer).toEqual({ state: "answered", option: "Tea", answers: ["Tea", "Milk, Sugar"] });
   });
 
   it("rejects answers for unknown ids, resolved questions and permissions", async () => {
@@ -259,5 +312,24 @@ describe("broker history", () => {
     broker.close();
     await Promise.all(entries.map((entry) => entry.answer));
     expect(broker.activities("s1")).toHaveLength(HISTORY_LIMIT);
+  });
+});
+
+describe("broker dialogs", () => {
+  it("keeps the messages a dialog holds on its row; a change sends the row again, the same list or an unknown request does nothing (#239)", () => {
+    const { broker, events } = setup();
+    const held = [{ clientMessageId: "c1", state: "held" as const }];
+    const { requestId } = broker.askDialog({ sessionId: "s1", dialogKind: "cold_resume_quota", payload: {}, choices: ["resume"], messages: held });
+    expect(events.at(-1)).toMatchObject({ activity: { kind: "dialog", messages: held } });
+    broker.setDialogMessages("s1", requestId, held);
+    broker.setDialogMessages("s1", "unknown", []);
+    broker.setDialogMessages("s2", requestId, []);
+    expect(events).toHaveLength(1);
+    broker.answerDialog("s1", requestId, "resume");
+    const notSent = [{ clientMessageId: "c1", state: "not_sent" as const, reason: "No." }];
+    broker.setDialogMessages("s1", requestId, notSent);
+    expect(events).toHaveLength(3);
+    expect(events.at(-1)).toMatchObject({ activity: { state: "answered", messages: notSent } });
+    expect(broker.askDialog({ sessionId: "s1", dialogKind: "other", payload: {}, choices: [] }).activity).not.toHaveProperty("messages");
   });
 });

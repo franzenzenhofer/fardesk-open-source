@@ -18,6 +18,14 @@ public enum FardeskSessions {
         return URLSession(configuration: configuration)
     }()
 
+    /// The push relay: the one address besides the tailnet, always https.
+    public static let relay: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.waitsForConnectivity = false
+        return URLSession(configuration: configuration)
+    }()
+
     public static let stream: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = streamTimeout

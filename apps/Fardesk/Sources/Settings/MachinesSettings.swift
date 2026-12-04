@@ -6,6 +6,7 @@ import SwiftUI
 struct MachinesSettings: View {
     @Environment(AppModel.self) private var model
     @State private var showsAddMachine = false
+    @State private var showsPairOther = false
 
     var body: some View {
         List {
@@ -29,6 +30,14 @@ struct MachinesSettings: View {
                         .accessibilityIdentifier("settings-add-machine")
                 }
             }
+            if model.isHubMode, model.pairOtherDeviceMachine(nil) != nil {
+                Section {
+                    Button("Pair another device", systemImage: "qrcode") { showsPairOther = true }
+                        .accessibilityIdentifier("settings-pair-other-device")
+                } footer: {
+                    SettingsFooter("Shows a code. A new device scans it to get every machine of \(model.hubDisplayName).")
+                }
+            }
             if model.showsUpdateLine {
                 Section { UpdateSettingsRow() }
             }
@@ -41,11 +50,9 @@ struct MachinesSettings: View {
                 SettingsFooter("Which machine comes first on the list page.")
             }
         }
-        .navigationTitle("Machines")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .settingsTitle("Machines")
         .sheet(isPresented: $showsAddMachine) { PairingSheet() }
+        .sheet(isPresented: $showsPairOther) { PairOtherDeviceSheet(machineID: nil) }
     }
 }
 
@@ -55,6 +62,7 @@ struct MachineDetailView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var confirmsRemoval = false
+    @State private var showsPairOther = false
 
     var body: some View {
         Group {
@@ -64,17 +72,16 @@ struct MachineDetailView: View {
                 Text("This machine is no longer paired.").font(.body).foregroundStyle(.secondary)
             }
         }
-        .navigationTitle("Machine")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .settingsTitle("Machine")
     }
 
     private func content(_ machine: MachineState) -> some View {
         let presentation = MachinePresentation(machine: machine, now: Date())
+        let editsName = machine.isOnline && machine.machine?.supports(.machineDisplayName) == true
         return List {
+            if editsName { MachineNameField(machine: machine) }
             Section {
-                LabeledContent("Name", value: presentation.name)
+                if !editsName { LabeledContent("Name", value: presentation.name) }
                 LabeledContent("Address") { Text(machine.endpoint.url.absoluteString).textSelection(.enabled) }
                 LabeledContent("Status") { MachineStatusBadge(presentation: presentation) }
                 if let since = presentation.offlineSinceLabel {
@@ -91,12 +98,18 @@ struct MachineDetailView: View {
                 if let problem = presentation.problem {
                     SettingsFooter(problem)
                 } else if machine.connection == .loggedOut {
-                    SettingsFooter("This machine no longer accepts this device. Pair it again to use it.")
+                    SettingsFooter("This machine no longer accepts this device. Pair again to use it. \(TailscaleRequirement.pairAnotherDeviceHint)")
                 }
             }
-            if machine.machine?.ghosttyAutomation == .denied {
+            if let info = machine.machine, let ghostty = GhosttyControlPresentation(machine: info, name: presentation.name) {
+                GhosttyControlSection(machineID: machineID, presentation: ghostty)
+            }
+            if !model.isHubMode, model.pairOtherDeviceMachine(machineID) != nil {
                 Section {
-                    Text("Allow Fardesk to control Ghostty: System Settings > Privacy & Security > Automation.").font(.body)
+                    Button("Pair another device", systemImage: "qrcode") { showsPairOther = true }
+                        .accessibilityIdentifier("settings-pair-other-device")
+                } footer: {
+                    SettingsFooter("Shows a code. A new device scans it to pair with \(presentation.name).")
                 }
             }
             if !model.isHubMode {
@@ -109,10 +122,15 @@ struct MachineDetailView: View {
                 }
             }
         }
+        .sheet(isPresented: $showsPairOther) { PairOtherDeviceSheet(machineID: machineID) }
         .confirmationDialog("Remove \(presentation.name)?", isPresented: $confirmsRemoval, titleVisibility: .visible) {
             Button("Remove this machine", role: .destructive) {
-                model.removeMachine(id: machineID)
-                dismiss()
+                Task {
+                    await BiometricGate.run(.removeMachine) {
+                        model.removeMachine(id: machineID)
+                        dismiss()
+                    }
+                }
             }
             Button("Cancel", role: .cancel) {}
         }

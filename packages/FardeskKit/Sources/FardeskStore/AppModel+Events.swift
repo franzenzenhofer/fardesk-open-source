@@ -12,20 +12,11 @@ extension AppModel {
         sessionID: String? = nil,
         since started: Date? = nil
     ) {
-        let identity = configuration.telemetryIdentity
-        configuration.telemetry.enqueue(
-            TelemetryReport(
-                at: Date(),
-                message: message,
-                area: area,
-                appVersion: identity.appVersion,
-                build: identity.build,
-                platform: identity.platform,
-                machine: machineID.map(machineName),
-                sessionId: sessionID,
-                kind: .event,
-                durationMs: started.map { max(0, Int((Date().timeIntervalSince($0) * 1000).rounded())) }
-            )
+        let context = TelemetryContext(
+            machine: machineID.map(machineName),
+            sessionId: sessionID,
+            durationMs: started.map { max(0, Int((Date().timeIntervalSince($0) * 1000).rounded())) }
         )
+        configuration.telemetry.enqueue(configuration.telemetryIdentity.report(message, area: area, kind: .event, context: context))
     }
 }

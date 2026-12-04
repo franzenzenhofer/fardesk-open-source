@@ -36,16 +36,53 @@ public struct TelemetryReport: Codable, Sendable, Hashable, Identifiable {
     ) {
         self.id = id
         self.at = at
-        self.message = message
-        self.area = area
-        self.appVersion = appVersion
-        self.build = build
-        self.platform = platform
-        self.code = code
-        self.machine = machine
-        self.sessionId = sessionId
+        self.message = Self.required(message)
+        self.area = Self.required(area)
+        self.appVersion = Self.required(appVersion)
+        self.build = Self.required(build)
+        self.platform = Self.required(platform)
+        self.code = Self.optional(code)
+        self.machine = Self.optional(machine)
+        self.sessionId = Self.optional(sessionId)
         self.kind = kind
-        self.durationMs = durationMs
+        self.durationMs = durationMs.map { max(0, $0) }
+    }
+
+    /// What a required field says when it was empty: the daemon refuses a whole batch for one empty required field.
+    public static let emptyFieldText = "unknown"
+
+    private static func required(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? emptyFieldText : text
+    }
+
+    /// An optional field the daemon wants non-empty or absent.
+    private static func optional(_ text: String?) -> String? {
+        guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return text
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, at, message, area, appVersion, build, platform, code, machine, sessionId, kind, durationMs
+    }
+
+    /// Reading goes through the same normalisation, so a report an older build stored with an empty field is sent
+    /// as a valid one instead of being refused again and again.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try c.decode(String.self, forKey: .id),
+            at: try c.decode(Date.self, forKey: .at),
+            message: try c.decode(String.self, forKey: .message),
+            area: try c.decode(String.self, forKey: .area),
+            appVersion: try c.decode(String.self, forKey: .appVersion),
+            build: try c.decode(String.self, forKey: .build),
+            platform: try c.decode(String.self, forKey: .platform),
+            code: try c.decodeIfPresent(String.self, forKey: .code),
+            machine: try c.decodeIfPresent(String.self, forKey: .machine),
+            sessionId: try c.decodeIfPresent(String.self, forKey: .sessionId),
+            kind: try c.decodeIfPresent(TelemetryKind.self, forKey: .kind),
+            durationMs: try c.decodeIfPresent(Int.self, forKey: .durationMs)
+        )
     }
 }
 
@@ -72,7 +109,8 @@ public struct TelemetryList: Codable, Sendable, Hashable {
 
 /// Whether the daemon may drive Ghostty through macOS Automation.
 public enum GhosttyAutomation: String, TolerantEnum {
-    case ok, denied, unknown
+    /// `pending` (daemon 4.11.3+): a call did not answer in time, most likely because the macOS consent dialog waits.
+    case ok, denied, unknown, pending
 }
 
 public struct GhosttyProbeResult: Codable, Sendable, Hashable {

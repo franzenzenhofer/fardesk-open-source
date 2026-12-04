@@ -1,0 +1,5 @@
+[
+  { "id": "claude", "displayName": "Claude", "capabilities": ["list", "start"], "version": null, "homes": [], "resumeCommand": null, "symbol": null },
+  { "id": "codex", "displayName": "Codex", "capabilities": ["list", "start"], "version": null, "homes": ["Personal"], "resumeCommand": null, "symbol": null },
+  { "id": "pi", "displayName": "Pi", "capabilities": ["list", "start"], "version": null, "homes": [], "resumeCommand": null, "symbol": null }
+]

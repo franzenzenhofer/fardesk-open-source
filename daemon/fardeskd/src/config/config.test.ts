@@ -3,7 +3,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { FardeskError } from "../core/errors.js";
+import { endedWindowHours } from "../service/visibleList.js";
 import { makeTempDir } from "../../test/support/env.js";
+import { PUBLIC_REPOSITORY } from "../bugReport/repository.js";
 import { CONFIG_DEFAULTS, defaultConfigPath, expandHome, loadConfig, updateConfigFile, writeInitialConfig } from "./config.js";
 
 const TOKEN = "a".repeat(32);
@@ -31,7 +33,14 @@ describe("auth, peers and sessions keys", () => {
     const config = loadConfig(writeConfig({ name: "m", token: TOKEN }));
     expect(config.auth).toEqual({ maxFailures: 5, windowSeconds: 300 });
     expect(config.peers).toEqual([]);
-    expect(config.sessions).toEqual({ maxEnded: 200, maxFolders: 20, readsPerPoll: 20, tidyList: true, listEnded: 10, listEndedWithinDays: 24 });
+    expect(config.push.terminalWaitAfterSeconds).toBe(20);
+    expect(config.sessions).toEqual({ maxEnded: 200, maxFolders: 20, readsPerPoll: 20, tidyList: true, listEnded: 10, listEndedWithinHours: 28, listQuietAfterHours: 72, stallAfterMinutes: 10, stallToolAfterMinutes: 60, autoImages: true });
+  });
+
+  it("lists stopped chats for 28 hours by default; an older config's listEndedWithinDays still loads and counts in days", () => {
+    expect(endedWindowHours(loadConfig(writeConfig({ name: "m", token: TOKEN })))).toBe(28);
+    expect(endedWindowHours(loadConfig(writeConfig({ name: "m", token: TOKEN, sessions: { listEndedWithinDays: 3 } })))).toBe(72);
+    expect(endedWindowHours(loadConfig(writeConfig({ name: "m", token: TOKEN, sessions: { listEndedWithinHours: 6 } })))).toBe(6);
   });
 
   it("folders.scanRoots defaults to the usual project folders and expands ~ in a configured list", () => {
@@ -54,6 +63,16 @@ describe("coordinator key", () => {
     const linked = loadConfig(writeConfig({ name: "m", token: TOKEN, coordinator: { peerTokens: { linux: "t" }, model: "haiku" } }));
     expect(linked.coordinator).toEqual({ ...CONFIG_DEFAULTS.coordinator, peerTokens: { linux: "t" }, model: "haiku" });
     expect(failure(() => loadConfig(writeConfig({ name: "m", token: TOKEN, coordinator: { peerTokens: { linux: "" } } }))).code).toBe("invalid_request");
+  });
+
+  it("files bug reports in the public repository unless another one or none is set, and refuses a malformed one (bug-reports)", () => {
+    const withReports = (bugReports: unknown): string => writeConfig({ name: "m", token: TOKEN, coordinator: { bugReports } });
+    expect(PUBLIC_REPOSITORY).toMatch(/^[A-Za-z0-9-]+\/fardesk-open-source$/u);
+    expect(loadConfig(writeConfig({ name: "m", token: TOKEN })).coordinator.bugReports).toEqual({ repository: PUBLIC_REPOSITORY });
+    expect(loadConfig(withReports({ repository: "example-owner/example-repo" })).coordinator.bugReports).toEqual({ repository: "example-owner/example-repo" });
+    expect(loadConfig(withReports({ repository: null })).coordinator.bugReports).toEqual({ repository: null });
+    for (const repository of ["no-slash", "a/b/c", "https://example.com/a/b", ""]) expect(failure(() => loadConfig(withReports({ repository }))).code).toBe("invalid_request");
+    expect(failure(() => loadConfig(withReports({ repository: null, extra: 1 }))).code).toBe("invalid_request");
   });
 });
 
@@ -114,7 +133,7 @@ describe("loadConfig", () => {
       folders: { scanRoots: CONFIG_DEFAULTS.folders.scanRoots.map((root) => ({ ...root, dir: expandHome(root.dir) })) },
     });
     expect(config.bind).toEqual({ address: "tailscale", port: 4780 });
-    expect(config.intervals).toEqual({ registryPollMs: 1000, transcriptPollMs: 500, pingMs: 20000, typablePollMs: 5000 });
+    expect(config.intervals).toEqual({ registryPollMs: 1000, transcriptPollMs: 500, pingMs: 20000, typablePollMs: 5000, transcriptScanMs: 10000 });
     expect(config.models).toEqual(["default", "fable", "opus", "sonnet", "haiku"]);
     expect(config.apns).toBeNull();
   });

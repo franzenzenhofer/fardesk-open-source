@@ -2,28 +2,29 @@ import { describe, expect, it } from "vitest";
 import { NO_ANSWER_IN_TIME, SERVICE_NOT_RUNNING, SLOW_ANSWER } from "./failure.js";
 import { createLogger } from "../core/log.js";
 import { createPeerCache } from "./cache.js";
-import { ingest, nextStatus } from "./monitor.js";
+import { SLOW_PROBES_TOLERATED, ingest, nextStatus } from "./monitor.js";
 import type { PeerStatus } from "./monitor.js";
 import type { ProbeResult } from "./probe.js";
 
-const online: PeerStatus = { online: true, lastSeen: "2026-11-16T12:00:00.000Z", latencyMs: 20, problem: null, detail: null };
-const timeout: ProbeResult = { online: false, timedOut: true, latencyMs: null, problem: NO_ANSWER_IN_TIME, detail: "no answer within 5 s", machine: null };
-const refused: ProbeResult = { online: false, timedOut: false, latencyMs: null, problem: SERVICE_NOT_RUNNING, detail: "connection refused (ECONNREFUSED)", machine: null };
+const online: PeerStatus = { online: true, lastSeen: "2026-11-16T12:00:00.000Z", latencyMs: 20, problem: null, detail: null, reason: null };
+const timeout: ProbeResult = { online: false, timedOut: true, latencyMs: null, problem: NO_ANSWER_IN_TIME, detail: "no answer within 10 s", reason: "not-reachable", machine: null };
+const refused: ProbeResult = { online: false, timedOut: false, latencyMs: null, problem: SERVICE_NOT_RUNNING, detail: "connection refused (ECONNREFUSED)", reason: "daemon-not-running", machine: null };
 
 describe("nextStatus", () => {
-  it("keeps a busy peer online through one slow probe, and says so", () => {
-    const status = nextStatus(online, timeout, 1);
+  it("keeps a busy peer online through two slow probes in a row, and says so", () => {
+    for (const slowInARow of [1, 2]) expect(nextStatus(online, timeout, slowInARow).online).toBe(true);
+    const status = nextStatus(online, timeout, SLOW_PROBES_TOLERATED);
     expect(status.online).toBe(true);
     expect(status.lastSeen).toBe(online.lastSeen);
-    expect(status).toMatchObject({ problem: SLOW_ANSWER, detail: "no answer within 5 s" });
+    expect(status).toMatchObject({ problem: SLOW_ANSWER, detail: "no answer within 10 s", reason: "slow" });
   });
 
-  it("marks it offline on the second slow probe in a row", () => {
-    expect(nextStatus(online, timeout, 2)).toEqual({ online: false, lastSeen: online.lastSeen, latencyMs: null, problem: NO_ANSWER_IN_TIME, detail: "no answer within 5 s" });
+  it("marks it offline on the third slow probe in a row", () => {
+    expect(nextStatus(online, timeout, SLOW_PROBES_TOLERATED + 1)).toEqual({ online: false, lastSeen: online.lastSeen, latencyMs: null, problem: NO_ANSWER_IN_TIME, detail: "no answer within 10 s", reason: "not-reachable" });
   });
 
   it("marks a refused connection offline at once, and never revives an offline peer on a timeout", () => {
-    expect(nextStatus(online, refused, 0).online).toBe(false);
+    expect(nextStatus(online, refused, 0)).toMatchObject({ online: false, reason: "daemon-not-running" });
     expect(nextStatus({ ...online, online: false }, timeout, 1).online).toBe(false);
   });
 });

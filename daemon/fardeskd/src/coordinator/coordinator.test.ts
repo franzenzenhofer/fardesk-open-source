@@ -6,24 +6,16 @@ import {
   LOCAL_NAME,
   PEER_NAME,
   UNLINKED_NAME,
+  rejection,
   runTool,
   linkedPairSuite,
 } from "../../test/support/coordinator.js";
-import { FardeskError } from "../core/errors.js";
 import { coordinatorTools } from "./tools.js";
 import { createCoordinatorBackend } from "./backend.js";
 
 const ALL = { machine: null, status: null, limit: 100 };
 const suite = linkedPairSuite();
 
-async function rejection(work: Promise<unknown>): Promise<FardeskError> {
-  const error: unknown = await work.then(
-    () => null,
-    (caught: unknown) => caught,
-  );
-  if (!(error instanceof FardeskError)) throw new Error("expected a FardeskError");
-  return error;
-}
 
 describe("list_sessions", () => {
   it("lists compact rows of this machine and the linked peer, and reports the other machines", async () => {
@@ -31,7 +23,10 @@ describe("list_sessions", () => {
     const ids = (machine: string): string[] => listing.sessions.filter((row) => row.machine === machine).map((row) => row.id);
     expect(ids(LOCAL_NAME)).toEqual([suite.pair.localSessionId]);
     expect(ids(PEER_NAME)).toEqual([suite.pair.peerSessionId]);
-    expect(Object.keys(listing.sessions[0] ?? {}).toSorted()).toEqual(["id", "machine", "status", "summary", "title", "updatedAt", "waitingFor"]);
+    const keys = Object.keys(listing.sessions[0] ?? {});
+    expect(keys).toEqual(expect.arrayContaining(["agent", "can", "id", "machine", "status", "summary", "title", "updatedAt", "waitingFor"]));
+    // Only when the chat has one (#242): its family, its own name and its emoji pair.
+    expect(keys.filter((key) => !["agent", "can", "id", "machine", "status", "summary", "title", "updatedAt", "waitingFor"].includes(key)).every((key) => ["dismissed", "family", "name", "emoji"].includes(key))).toBe(true);
     const states = Object.fromEntries(listing.machines.map((report) => [report.machine, report.state]));
     expect(states).toEqual({
       [LOCAL_NAME]: "ok",
@@ -100,7 +95,7 @@ describe("send_message, spawn_session and stop_session", () => {
 
   it("spawn validates the folder on the target machine", async () => {
     const request = { cwd: "/no/such/folder", prompt: "x", model: null, worktree: false };
-    expect((await rejection(suite.backend.spawnSession(PEER_NAME, request))).message).toContain(`peer ${PEER_NAME}: cwd is not an existing directory`);
+    expect((await rejection(suite.backend.spawnSession(PEER_NAME, request))).message).toContain(`peer ${PEER_NAME}: The folder /no/such/folder does not exist on this computer`);
     expect((await rejection(suite.backend.spawnSession(LOCAL_NAME, request))).code).toBe("invalid_request");
   });
 
@@ -130,7 +125,7 @@ describe("find_folders", () => {
 describe("the MCP tools", () => {
   const run = async (name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> => runTool(suite.backend, name, args);
 
-  it("are exactly the fifteen named tools", () => {
+  it("are exactly the named tools", () => {
     expect(coordinatorTools(suite.backend).map((candidate) => candidate.name)).toEqual([
       "list_sessions",
       "read_activity",
@@ -139,6 +134,8 @@ describe("the MCP tools", () => {
       "stop_session",
       "find_folders",
       "notify_phone",
+      "read_failure",
+      "report_bug",
       "search_sessions",
       "pending_requests",
       "answer_request",
@@ -146,8 +143,12 @@ describe("the MCP tools", () => {
       "clear_session",
       "compact_session",
       "end_session",
-      "set_session_image",
+      "set_session_image", "set_session_emoji",
       "clear_session_image",
+      "rename_session",
+      "pin_session",
+      "hide_session",
+      "rename_machine",
       "update_machines",
     ]);
   });

@@ -44,6 +44,35 @@ fardesk_require() {
   fi
 }
 
+# fardesk_min_node: the oldest Node the daemon runs on (x.y), read from engines.node of the daemon's package.json.
+# The one place that knows it: the doctors and the gate all ask here.
+fardesk_min_node() {
+  local manifest="$FARDESK_REPO_ROOT/daemon/fardeskd/package.json" version
+  version="$(sed -n 's/.*"node": *">=\([0-9][0-9.]*\)".*/\1/p' "$manifest" 2> /dev/null | head -n 1)"
+  [[ -n "$version" ]] || { printf 'no engines.node (">=x.y") in %s\n' "$manifest" >&2; return 1; }
+  printf '%s\n' "$version"
+}
+
+# fardesk_version_at_least HAVE WANT: true when HAVE is WANT or newer (version order, so 22.12 is older than 22.13).
+fardesk_version_at_least() {
+  [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n 1)" == "$2" ]]
+}
+
+# fardesk_valid_port VALUE: true for a TCP port number (1 to 65535).
+fardesk_valid_port() {
+  [[ "$1" =~ ^[0-9]+$ ]] && [[ "$1" -ge 1 && "$1" -le 65535 ]]
+}
+
+# fardesk_trash PATH...: moves each path into <repo>/trash (git ignores it) under a time-stamped name. Nothing is deleted.
+fardesk_trash() {
+  local dir="$FARDESK_REPO_ROOT/trash" item
+  mkdir -p "$dir" || return 1
+  for item in "$@"; do
+    [[ -e "$item" ]] || continue
+    mv "$item" "$dir/$(basename "$item")-$(date +%Y%m%d-%H%M%S)-$$" || return 1
+  done
+}
+
 # fardesk_label: the launchd label of the daemon, <bundle prefix>.fardeskd.
 fardesk_label() {
   printf '%s.fardeskd\n' "${FARDESK_BUNDLE_PREFIX:?FARDESK_BUNDLE_PREFIX is not set}"

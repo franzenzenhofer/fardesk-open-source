@@ -1,0 +1,30 @@
+
+  ⎿  /plan to preview
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+
+  ────────────────────────────────────────────────────────────────────────────────────────────────
+   Ready to code?
+
+   Here is Claude's plan:
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   Tea morning plan
+
+   1. Step 01: put cup number 1 next to the kettle and label it with a tea name.
+   2. Step 02: put cup number 2 next to the kettle and label it with a tea name.
+   3. Step 03: put cup number 3 next to the kettle and label it with a tea name.
+   4. Step 04: put cup number 4 next to the kettle and label it with a tea name.
+   5. Step 05: put cup number 5 next to the kettle and label it with a tea name.
+   6. Step 06: put cup number 6 next to the kettle and label it with a tea name.
+   7. Step 07: put cup number 7 next to the kettle and label it with a tea name.
+   8. Step 08: put cup number 8 next to the kettle and label it with a tea name.
+   9. Step 09: put cup number 9 next to the kettle and label it with a tea name.
+   10. Step 10: put cup number 10 next to the kettle and label it with a tea name.                 ↓
+  ────────────────────────────────────────────────────────────────────────────────────────────────
+   Claude has written up a plan and is ready to execute. Would you like to proceed?
+
+   ❯ 1. Yes, and use auto mode
+     2. Yes, manually approve edits
+     3. Tell Claude what to change
+        shift+tab to approve with this feedback
+
+   ctrl+g to edit in Vim · …-right-away-immutable-yeti-of-4cb21c52-0671-4180-9a2a-47d434f97eae.md

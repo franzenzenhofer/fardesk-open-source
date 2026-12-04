@@ -27,6 +27,7 @@ public enum FardeskSymbol {
     public static let files = "doc.on.doc"
     public static let send = "arrow.up.circle.fill"
     public static let stop = "stop.fill"
+    public static let failed = "exclamationmark.triangle.fill"
 }
 
 /// Groups tool names into the kinds that share a symbol.

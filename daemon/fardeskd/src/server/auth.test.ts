@@ -82,12 +82,12 @@ describe("revoke", () => {
     daemon = await startTestDaemon();
     const [a, b, c] = [await pairAs(daemon, "Alpha"), await pairAs(daemon, "Beta"), await pairAs(daemon, "Gamma")];
     const byName = await daemon.call("POST", "/v1/auth/revoke", { device: "alpha" });
-    expect(revokeResultSchema.parse(byName.json)).toEqual({ revoked: 1 });
+    expect(revokeResultSchema.parse(byName.json)).toEqual({ revoked: 1, chained: 0 });
     expect((await daemon.call("GET", "/v1/machine", undefined, a.token)).status).toBe(401);
-    expect(revokeResultSchema.parse((await daemon.call("POST", "/v1/auth/revoke", { device: b.deviceId })).json)).toEqual({ revoked: 1 });
+    expect(revokeResultSchema.parse((await daemon.call("POST", "/v1/auth/revoke", { device: b.deviceId })).json)).toEqual({ revoked: 1, chained: 0 });
     await expectApiError(daemon, "POST", "/v1/auth/revoke", 404, "not_found", { device: "nobody" });
     expect((await daemon.call("GET", "/v1/machine", undefined, c.token)).status).toBe(200);
-    expect(revokeResultSchema.parse((await daemon.call("POST", "/v1/auth/revoke", { device: null })).json)).toEqual({ revoked: 1 });
+    expect(revokeResultSchema.parse((await daemon.call("POST", "/v1/auth/revoke", { device: null })).json)).toEqual({ revoked: 1, chained: 0 });
     const final = await daemon.call("GET", "/v1/machine", undefined, c.token);
     expect(errorResponseSchema.parse(final.json).error.code).toBe("token_revoked");
     expect((await listDevices()).every((device) => device.revoked)).toBe(true);
@@ -116,6 +116,30 @@ describe("stream", () => {
     });
     expect(body.startsWith("401:")).toBe(true);
     expect(errorResponseSchema.parse(JSON.parse(body.slice(4))).error.code).toBe("token_revoked");
+  });
+
+  it("never leaves a socket open for a device that is revoked while its upgrade is still being checked (F04)", async () => {
+    daemon = await startTestDaemon();
+    for (let round = 0; round < 12; round += 1) {
+      const { token, deviceId } = await pairAs(daemon, `Phone ${round}`);
+      const ws = daemon.connectStream("/v1/stream", { authorization: `Bearer ${token}` });
+      const ended = new Promise<string>((resolve) => {
+        ws.once("close", () => { resolve("closed"); });
+        ws.once("unexpected-response", () => { resolve("refused"); });
+        ws.once("error", () => undefined);
+      });
+      await daemon.call("POST", "/v1/auth/revoke", { device: deviceId });
+      expect(await ended).toMatch(/closed|refused/);
+    }
+  });
+
+  it("closes the open sockets of the master token when it is rotated (F04)", async () => {
+    daemon = await startTestDaemon();
+    const stream = await daemon.openStream();
+    await waitUntil(() => stream.events.length === 1);
+    const closed = new Promise<number>((resolve) => stream.ws.once("close", (code: number) => { resolve(code); }));
+    expect((await daemon.call("POST", "/v1/auth/rotate-token")).status).toBe(200);
+    expect(await closed).toBe(1008);
   });
 });
 

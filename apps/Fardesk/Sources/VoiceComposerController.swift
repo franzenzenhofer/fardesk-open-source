@@ -20,7 +20,11 @@ final class VoiceComposerController {
     private var flow = VoiceComposerFlow()
     private var textBefore = ""
 
-    var isRecording: Bool { flow.isRecording }
+    /// The recording screen shows only while the dictation really listens: a recording that ended on its own is not live.
+    var isRecording: Bool { flow.isRecording && !endedByItself }
+    /// The session failed or was interrupted while the flow still counts it as recording; the composer then settles it
+    /// like a tap on the text: the words stay in the field and the recording, when usable, stays attached.
+    var endedByItself: Bool { flow.isRecording && dictation.state.errorMessage != nil }
     var level: Double { dictation.level }
     var startedAt: Date? { dictation.startedAt }
     var committed: String { dictation.state.committedText }

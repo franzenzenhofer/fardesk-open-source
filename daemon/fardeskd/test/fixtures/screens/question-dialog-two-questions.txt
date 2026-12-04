@@ -1,0 +1,50 @@
+
+ ▐▛███▛█   Claude Code v2.1.333
+▝▜██████▀  Haiku 5.5 · Claude API
+ ▝▝   ▝▝   ~/projects/kettle
+
+
+❯ Use the AskUserQuestion tool exactly once with two questions. First: header "Kettle", question "Which tea should the
+  kettle brew for the morning meeting?", options "Green tea" and "Black tea". Second: header "Snacks", multiSelect
+  true, question "Which snacks go with the tea?", options "Biscuits" and "Scones". Do nothing else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☐ Kettle  ☐ Snacks  ✔ Submit  →
+
+Which tea should the kettle brew for the morning meeting?
+
+❯ 1. Green tea
+     Light, grassy green tea for the morning meeting.
+  2. Black tea
+     Stronger, full-bodied black tea for the morning meeting.
+  3. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel

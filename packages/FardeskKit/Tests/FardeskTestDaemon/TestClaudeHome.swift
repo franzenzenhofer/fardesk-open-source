@@ -10,7 +10,12 @@ public enum RepoPaths {
     }()
 
     public static let daemon = root.appending(path: "daemon/fardeskd", directoryHint: .isDirectory)
-    public static let daemonMain = daemon.appending(path: "dist/main.js")
+    /// The daemon the tests start. FARDESK_TEST_DAEMON_MAIN names another build (the cross-version gate points it at the
+    /// previous release); the fixtures always come from this checkout.
+    public static let daemonMain: URL = {
+        if let other = ProcessInfo.processInfo.environment["FARDESK_TEST_DAEMON_MAIN"], !other.isEmpty { return URL(filePath: other) }
+        return daemon.appending(path: "dist/main.js")
+    }()
     public static let fixtures = daemon.appending(path: "test/fixtures", directoryHint: .isDirectory)
 }
 
@@ -82,8 +87,17 @@ final class TestClaudeHome: @unchecked Sendable {
     /// stdout kept `swift test` waiting for the pipe to close for its whole lifetime (2026-11-21). So no inherited
     /// files, a short life, and it ends with this object at the latest.
     private func writeRegistry(sessionID: String) throws {
+        // The daemon checks that a registry pid runs a Claude process (command name) that started when the file says
+        // (processFit.ts): the stand-in is sleep run through a link named claude (a copy of the signed binary is killed by
+        // macOS), and the registry start time is its own start.
+        let standIn = directory.appending(path: "bin/claude")
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: standIn.path())) == nil {
+            try FileManager.default.createDirectory(at: standIn.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(at: standIn, withDestinationURL: URL(filePath: "/bin/sleep"))
+        }
+        let startedAtMs = Int(Date().timeIntervalSince1970 * 1000)
         let child = Process()
-        child.executableURL = URL(filePath: "/bin/sleep")
+        child.executableURL = standIn
         child.arguments = [Self.standInSeconds]
         child.standardInput = FileHandle.nullDevice
         child.standardOutput = FileHandle.nullDevice
@@ -94,6 +108,7 @@ final class TestClaudeHome: @unchecked Sendable {
         var entry = try JSONSerialization.jsonObject(with: Data(contentsOf: source)) as? [String: Any] ?? [:]
         entry["pid"] = Int(child.processIdentifier)
         entry["sessionId"] = sessionID
+        entry["startedAt"] = startedAtMs
         entry["updatedAt"] = Int(Date().timeIntervalSince1970 * 1000)
         let data = try JSONSerialization.data(withJSONObject: entry)
         try data.write(to: directory.appending(path: "sessions/\(child.processIdentifier).json"))

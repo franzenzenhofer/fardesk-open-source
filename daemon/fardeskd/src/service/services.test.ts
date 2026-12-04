@@ -10,11 +10,13 @@ import { createClaudeHome } from "../../test/support/claudeHome.js";
 import { freePort, makeTempDir, sleep, waitUntil } from "../../test/support/env.js";
 import { fireHook, hookFixtureText, seedHookSession } from "../../test/support/hookSession.js";
 import { createLogger } from "../core/log.js";
-import { buildHookCommand } from "../hooks/command.js";
+import { buildHookCommand } from "../agents/claude/hooks/command.js";
 import { runHook } from "../../test/support/hookRun.js";
 import { FardeskError } from "../core/errors.js";
 import { hookSocket } from "../../test/support/daemon.js";
-import { createRealOwned } from "./ownedFactory.js";
+import { createRealOwned } from "../agents/claude/service/ownedFactory.js";
+import { hasStateMarker } from "../config/stateMarker.js";
+import { makePublisherKeyPair } from "../update/publisherKey.js";
 import { createServices } from "./services.js";
 
 let daemon: TestDaemon | null = null;
@@ -102,6 +104,33 @@ describe("startup", () => {
     const config = testConfig(home, await freePort(), { apns: { keyPath, keyId: "KEY1234567", teamId: "TEAM123456", topic: "com.example.fardesk" } });
     const services = await createServices(config, { createOwned: createRealOwned, configPath: writeConfigFile(config), log: createLogger(() => undefined, () => new Date()) });
     await services.close();
+    home.dispose();
+  });
+
+  it("marks its state folder as Fardesk's own, so that an uninstall may remove it (finding N-8)", async () => {
+    const home = createClaudeHome();
+    const config = testConfig(home, await freePort(), { stateDir: join(makeTempDir(), "state") });
+    const services = await createServices(config, { createOwned: createRealOwned, configPath: writeConfigFile(config), log: createLogger(() => undefined, () => new Date()) });
+    expect(hasStateMarker(config.stateDir)).toBe(true);
+    await services.close();
+    home.dispose();
+  });
+
+  it("warns once at start while no publisher key is trusted, so signing that enforces nothing is never silent (N-1)", async () => {
+    const home = createClaudeHome();
+    // `publisherKeys` stands in for the source's list, so the test never depends on the real publisher key.
+    const start = async (trustedKeys: string[], publisherKeys: string[]): Promise<string[]> => {
+      const lines: string[] = [];
+      const config = testConfig(home, await freePort(), { update: { trustedKeys } });
+      const services = await createServices(config, { createOwned: createRealOwned, configPath: writeConfigFile(config), log: createLogger((line) => lines.push(line), () => new Date()), publisherKeys });
+      await services.close();
+      return lines.filter((line) => line.includes("update_signing_off"));
+    };
+    const off = await start([], []);
+    expect(off).toHaveLength(1);
+    expect(JSON.parse(off[0] ?? "{}")).toMatchObject({ level: "warn", msg: "update_signing_off", detail: expect.stringContaining("installs unsigned release packages") as string });
+    expect(await start([makePublisherKeyPair().publicLine], [])).toEqual([]);
+    expect(await start([], [makePublisherKeyPair().publicLine]), "a key in the source's list alone turns signing on").toEqual([]);
     home.dispose();
   });
 

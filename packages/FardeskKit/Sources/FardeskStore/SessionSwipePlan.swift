@@ -3,7 +3,7 @@ import Foundation
 
 /// The swipes of a session row, as data (docs/design/STATES.md). One button per side, and nothing runs until it is
 /// tapped (no full swipe). Left to right: Pin, or Unpin when pinned. Right to left: End this chat while it runs, or
-/// Remove from list once it stopped. Answering, approving and stopping live in the chat, where the question is.
+/// Remove from list once it stopped (a chat that cannot be ended, such as a read only one, has no End). Answering, approving and stopping live in the chat, where the question is.
 public struct SessionSwipePlan: Equatable, Sendable {
     public enum Action: Equatable, Sendable { case pin, unpin, end, hide }
 
@@ -12,7 +12,7 @@ public struct SessionSwipePlan: Equatable, Sendable {
 
     public init(session: SessionSummary) {
         leading = [session.label.pinned ? .unpin : .pin]
-        trailing = [session.status == .ended ? .hide : .end]
+        trailing = session.status == .ended ? [.hide] : (session.can(.end) ? [.end] : [])
     }
 }
 
@@ -29,6 +29,17 @@ public struct SwipeFill: Equatable, Sendable {
     public static let ready = SwipeFill(hex: 0x1C1C1E)
     public static let inactive = SwipeFill(hex: 0x4A4A4A)
     public static let all: [SwipeFill] = [ok, needsYou, broken, ready, inactive]
+
+    /// The fill of a state meaning, so a swipe button never picks its own colour.
+    public static func fill(for tone: StateTone) -> SwipeFill {
+        switch tone {
+        case .ok: ok
+        case .needsYou: needsYou
+        case .broken: broken
+        case .ready: ready
+        case .inactive: inactive
+        }
+    }
 
     /// WCAG relative-luminance contrast ratio of the white label on this fill.
     public var contrast: Double {

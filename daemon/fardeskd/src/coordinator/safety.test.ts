@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { startTestDaemon } from "../../test/support/daemon.js";
 import { makeTempDir } from "../../test/support/env.js";
 import type { NewSessionRequest } from "../contract/schema.js";
-import type { SessionExtras } from "../owned/types.js";
+import type { SessionExtras } from "../agents/claude/owned/types.js";
 import { createCoordinatorBackend } from "./backend.js";
 import { coordinatorSystemPrompt, createCoordinator } from "./session.js";
 
@@ -91,6 +91,20 @@ describe("answer_request without coordinator.mayApprove", () => {
       await expect(closed.decidePermission(daemon.config.name, "s1", "r1", { decision: "deny" })).rejects.toMatchObject({ code: "not_found" });
       const open = createCoordinatorBackend({ ...daemon.config, coordinator: { ...daemon.config.coordinator, mayApprove: true } }, daemon.services, () => null);
       await expect(open.decidePermission(daemon.config.name, "s1", "r1", { decision: "allow" })).rejects.toMatchObject({ code: "not_found" });
+    } finally {
+      await daemon.close();
+    }
+  });
+
+  it("refuses a dialog answer too, but not the option of a plain question (L17)", async () => {
+    const daemon = await startTestDaemon();
+    try {
+      const closed = createCoordinatorBackend(daemon.config, daemon.services, () => null);
+      await expect(closed.answerDialog(daemon.config.name, "s1", "r1", "Use extra usage")).rejects.toMatchObject({ code: "unsupported" });
+      await expect(closed.answerQuestion(daemon.config.name, "s1", "r1", "yes")).rejects.toMatchObject({ code: "not_found" });
+      const open = createCoordinatorBackend({ ...daemon.config, coordinator: { ...daemon.config.coordinator, mayApprove: true } }, daemon.services, () => null);
+      await expect(open.answerDialog(daemon.config.name, "s1", "r1", "Use extra usage")).rejects.toMatchObject({ code: "not_found" });
+      expect(coordinatorSystemPrompt({ fullTools: true, mayApprove: false })).toContain("every answer to a Claude Code dialog");
     } finally {
       await daemon.close();
     }

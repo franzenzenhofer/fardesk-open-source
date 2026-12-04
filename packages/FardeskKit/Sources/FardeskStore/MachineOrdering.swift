@@ -5,12 +5,14 @@ import FardeskModels
 public enum MachineOrdering {
     public static func sorted(_ machines: [MachineState], preferred: [String] = []) -> [MachineState] {
         let ranks = Dictionary(preferred.enumerated().map { ($1.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
-        return machines.sorted { precedes($0, $1, ranks: ranks) }
+        // Unlisted machines rank after every listed position, also when the list repeats a name (ranks.count would
+        // then equal the rank of the last listed machine).
+        return machines.sorted { precedes($0, $1, ranks: ranks, unlistedRank: preferred.count) }
     }
 
-    static func precedes(_ lhs: MachineState, _ rhs: MachineState, ranks: [String: Int]) -> Bool {
+    static func precedes(_ lhs: MachineState, _ rhs: MachineState, ranks: [String: Int], unlistedRank: Int) -> Bool {
         let (leftName, rightName) = (lhs.endpoint.name.lowercased(), rhs.endpoint.name.lowercased())
-        let (left, right) = (ranks[leftName] ?? ranks.count, ranks[rightName] ?? ranks.count)
+        let (left, right) = (ranks[leftName] ?? unlistedRank, ranks[rightName] ?? unlistedRank)
         if left != right { return left < right }
         if leftName != rightName { return leftName < rightName }
         return lhs.id.uuidString < rhs.id.uuidString

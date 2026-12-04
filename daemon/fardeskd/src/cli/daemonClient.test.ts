@@ -9,7 +9,7 @@ import { startTestDaemon, writeConfigFile } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { freePort } from "../../test/support/env.js";
 import { createFakeTailscale, putOnPath } from "../../test/support/fakeTailscale.js";
-import { createRealOwned } from "../service/ownedFactory.js";
+import { createRealOwned } from "../agents/claude/service/ownedFactory.js";
 import { runCli } from "./index.js";
 import type { CliDeps } from "./types.js";
 
@@ -28,7 +28,7 @@ afterEach(async () => {
 
 async function pairVia(configPath: string, deps: Partial<CliDeps>): Promise<{ code: number; io: CapturedIo }> {
   const io = captureIo();
-  const code = await runCli(["pair", "--config", configPath], io, { createOwned: createRealOwned, restartWaitMs: 300, ...deps });
+  const code = await runCli(["pair", "--config", configPath], io, { createOwned: createRealOwned, restartWaitMs: 300, stdoutIsTty: true, ...deps });
   return { code, io };
 }
 

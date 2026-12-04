@@ -1,9 +1,12 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { commonFolders } from "../sessions/startFolders.js";
 import type { z } from "zod";
 import { expectApiError } from "../../test/support/apiAssert.js";
 import { startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
-import { waitUntil } from "../../test/support/env.js";
+import { makeTempDir, waitUntil, waitUntilAsync } from "../../test/support/env.js";
 import {
   activityDetailSchema,
   activityPageSchema,
@@ -67,7 +70,11 @@ describe("read routes", () => {
     const machine = parsed(machineSchema, (await daemon.call("GET", "/v1/machine")).json);
     expect(machine).toMatchObject({ name: "test-mac", sessionsCount: 0, os: process.platform === "darwin" ? "macos" : "linux" });
     expect(machine.models).toEqual(daemon.config.models);
-    expect(machine.claudeVersion).toMatch(/^\d+\.\d+\.\d+/);
+  });
+
+  it("fills the Claude Code version once `claude --version` has answered, without holding the daemon back", async () => {
+    await waitUntilAsync(async () => parsed(machineSchema, (await daemon.call("GET", "/v1/machine")).json).claudeVersion !== null);
+    expect(parsed(machineSchema, (await daemon.call("GET", "/v1/machine")).json).claudeVersion).toMatch(/^\d+\.\d+\.\d+/);
   });
 
   it("lists sessions", async () => {
@@ -130,9 +137,18 @@ describe("read routes", () => {
     expect((await daemon.call("GET", "/v1/folders/search?q=x", undefined, null)).status).toBe(401);
   });
 
-  it("lists recent folders", async () => {
+  it("lists the folders inside a folder for a path-like query, and says so in its features (folder-browse, #214)", async () => {
+    const parent = makeTempDir("fd-browse-");
+    for (const name of ["app-one", "app-two", "other"]) mkdirSync(join(parent, name));
+    const found = parsed(folderSearchSchema, (await daemon.call("GET", `/v1/folders/search?q=${encodeURIComponent(`${parent}/app`)}`)).json);
+    expect(found.folders).toEqual([{ path: join(parent, "app-one"), recent: false }, { path: join(parent, "app-two"), recent: false }]);
+    expect(parsed(folderSearchSchema, (await daemon.call("GET", `/v1/folders/search?q=${encodeURIComponent(`${parent}/gone/`)}`)).json).folders).toEqual([]);
+    expect(parsed(machineSchema, (await daemon.call("GET", "/v1/machine")).json).features).toContain("folder-browse");
+  });
+
+  it("lists the used folders, then the common start folders of this machine", async () => {
     await seed("01b-minimal-session", null);
     const folders = parsed(recentFoldersSchema, (await daemon.call("GET", "/v1/folders/recent")).json);
-    expect(folders.folders.map((folder) => folder.path)).toEqual(["/Users/dev/dev"]);
+    expect(folders.folders.map((folder) => folder.path)).toEqual(["/Users/dev/dev", ...commonFolders()]);
   });
 });

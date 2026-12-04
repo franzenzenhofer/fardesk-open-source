@@ -15,6 +15,9 @@ final class Dictation {
     /// When the current recording began; nil while idle.
     private(set) var startedAt: Date?
     @ObservationIgnored private var session: Session?
+    /// The recording kept when the session ended on its own (an error, a call, a lost headset); handed out once by `stop`.
+    @ObservationIgnored private var rescued: URL?
+    @ObservationIgnored private var interruptionObservers: [any NSObjectProtocol] = []
 
     var isListening: Bool { state.isListening }
 
@@ -22,29 +25,29 @@ final class Dictation {
     /// written to an AAC .m4a file in the temporary directory.
     func start(appendingTo existing: String, recordAudio: Bool) async {
         guard !isListening else { return }
+        if let unclaimed = rescued { try? FileManager.default.removeItem(at: unclaimed) }
+        rescued = nil
         state.start(appendingTo: existing)
         startedAt = Date()
         do {
             session = try await Session.open(
                 recordsAudio: recordAudio,
                 onText: { [weak self] text, isFinal in self?.state.hear(text, isFinal: isFinal) },
-                onLevel: { [weak self] rms in self?.show(level: AudioLevel.normalized(rms: rms)) },
+                onLevel: { [weak self] rms in self?.show(level: LevelHistory.level(rms: rms)) },
                 onFailure: { [weak self] message in
-                    Task { _ = await self?.stop(); self?.state.fail(message) }
+                    Task { await self?.end(because: message) }
                 }
             )
+            watchAudioSession()
         } catch {
             startedAt = nil
             state.fail(Self.message(for: error))
         }
     }
 
-    /// The meter has a fixed number of bars: the level only changes when the number of lit bars does,
-    /// so the recording view is not redrawn for sound changes nobody can see.
+    /// The meter samples the level every 40 ms (`LevelHistory`), so every buffer's level is kept as it is.
     private func show(level raw: Double) {
-        let lit = (raw * Double(LevelMeter.barCount)).rounded(.up)
-        let snapped = lit / Double(LevelMeter.barCount)
-        if snapped != level { level = snapped }
+        level = raw
     }
 
     /// Stops listening, finalizes the transcript and returns the finished recording, if one was made.
@@ -54,13 +57,51 @@ final class Dictation {
         session = nil
         startedAt = nil
         level = 0
+        stopWatchingAudioSession()
         guard let open else {
             state.stop()
-            return nil
+            defer { rescued = nil }
+            return rescued
         }
         let file = await open.close()
         state.stop()
         return file
+    }
+
+    /// The session ends on its own: the recording is closed and kept if it is usable, the words heard stay in the field,
+    /// and the failure text shows. A late error after a normal stop finds nothing listening and changes nothing.
+    private func end(because message: String) async {
+        guard isListening else { return }
+        let file = await stop()
+        rescued = file
+        state.fail(message)
+    }
+
+    /// A call, another app taking the microphone or a lost headset ends the recording visibly instead of leaving it silent.
+    private func watchAudioSession() {
+        stopWatchingAudioSession()
+        let center = NotificationCenter.default
+        interruptionObservers = [
+            center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+                let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                guard raw.flatMap(AVAudioSession.InterruptionType.init(rawValue:)) == .began else { return }
+                MainActor.assumeIsolated { self?.interrupted("A call or another app interrupted the recording.") }
+            },
+            center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+                let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+                guard raw.flatMap(AVAudioSession.RouteChangeReason.init(rawValue:)) == .oldDeviceUnavailable else { return }
+                MainActor.assumeIsolated { self?.interrupted("The microphone was disconnected.") }
+            },
+        ]
+    }
+
+    private func stopWatchingAudioSession() {
+        for observer in interruptionObservers { NotificationCenter.default.removeObserver(observer) }
+        interruptionObservers = []
+    }
+
+    private func interrupted(_ message: String) {
+        Task { await end(because: message) }
     }
 
     private static func message(for error: any Error) -> String {
@@ -143,7 +184,7 @@ private final class Session: @unchecked Sendable {
             try await analyzer.start(inputSequence: stream)
             try session.startMicrophone(format: format)
         } catch {
-            _ = await session.close()
+            if let leftover = await session.close() { try? FileManager.default.removeItem(at: leftover) }
             throw error
         }
         return session

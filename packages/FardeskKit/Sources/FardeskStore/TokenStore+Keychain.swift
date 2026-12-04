@@ -1,3 +1,4 @@
+import FardeskModels
 import Foundation
 import Security
 
@@ -75,15 +76,11 @@ private struct Keychain: Sendable {
     }
 
     func accounts() throws -> [String] {
-        var query = base
-        query[kSecReturnAttributes as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitAll
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return [] }
-        try check(status)
-        let items = result as? [[String: Any]] ?? []
-        return items.compactMap { $0[kSecAttrAccount as String] as? String }
+        do {
+            return try KeychainAccounts.list(matching: base)
+        } catch let failure as KeychainStatusError {
+            throw TokenStoreError.keychain(status: failure.status)
+        }
     }
 
     private func check(_ status: OSStatus) throws {

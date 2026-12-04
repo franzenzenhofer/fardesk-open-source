@@ -2,9 +2,11 @@ import { randomBytes } from "node:crypto";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
+import { WebSocket } from "ws";
 import { TEST_TOKEN, startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { waitUntil } from "../../test/support/env.js";
+import { MISSED_PONGS_TOLERATED } from "../core/heartbeat.js";
 import { machineSchema, sessionSummarySchema } from "../contract/schema.js";
 import { sessionSummaryFixtures } from "../contract/fixturesSessions.js";
 import type { StreamEvent } from "../contract/schema.js";
@@ -66,6 +68,42 @@ describe("events", () => {
   });
 });
 
+describe("heartbeat", () => {
+  const PING_MS = 40;
+  // The first tick pings, then three ticks in a row find the previous ping unanswered: the socket ends at the 4th tick.
+  const PERIODS_ALLOWED = MISSED_PONGS_TOLERATED + 2;
+  const PERIODS_AT_LEAST = MISSED_PONGS_TOLERATED + 1;
+
+  const connect = async (autoPong: boolean): Promise<WebSocket> => {
+    const ws = new WebSocket(`${daemon.url.replace("http", "ws")}/v1/stream`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, autoPong });
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", () => { resolve(); });
+      ws.once("error", reject);
+    });
+    return ws;
+  };
+
+  it("tolerates two missed pongs and closes a socket that stays silent for the third", async () => {
+    daemon = await startTestDaemon({}, {}, { pingMs: PING_MS });
+    const ws = await connect(false);
+    const openedAt = performance.now();
+    await new Promise<void>((resolve) => { ws.once("close", () => { resolve(); }); });
+    const closedAfterMs = performance.now() - openedAt;
+    expect(closedAfterMs).toBeGreaterThan(PING_MS * PERIODS_AT_LEAST);
+    expect(closedAfterMs).toBeLessThan(PING_MS * (PERIODS_ALLOWED + 3));
+  });
+
+  it("keeps a socket that answers, for many periods", async () => {
+    daemon = await startTestDaemon({}, {}, { pingMs: PING_MS });
+    const ws = await connect(true);
+    let pongs = 0;
+    ws.on("ping", () => { pongs += 1; });
+    await waitUntil(() => pongs >= 6);
+    expect(ws.readyState).toBe(WebSocket.OPEN);
+    ws.close();
+  });
+});
+
 describe("session events and the client's list", () => {
   const base = sessionSummarySchema.parse(sessionSummaryFixtures.working);
   const live = { ...base, id: "sess_live", cwd: tmpdir() };
@@ -93,6 +131,44 @@ describe("session events and the client's list", () => {
     await waitUntil(() => sessionIds(stream.events).includes("sess_live"));
     expect(sessionIds(stream.events)).toEqual(["sess_hidden", "sess_hidden", "sess_live"]);
     expect(stream.events.filter((event) => event.type === "session" && event.session.status === "ended")).toHaveLength(1);
+  });
+});
+
+describe("hostile clients", () => {
+  it("closes only that connection on a frame over the limit, and the daemon keeps answering", async () => {
+    daemon = await startTestDaemon();
+    const stream = await daemon.openStream();
+    await waitUntil(() => stream.events.length === 1);
+    const closed = new Promise<void>((resolve) => stream.ws.once("close", () => { resolve(); }));
+    stream.ws.send("x".repeat(5000));
+    await closed;
+    expect((await daemon.call("GET", "/v1/machine")).status).toBe(200);
+    const next = await daemon.openStream();
+    await waitUntil(() => next.events.length === 1);
+    next.close();
+  });
+
+  it("answers a request target that cannot be parsed with 400, and the daemon keeps answering", async () => {
+    daemon = await startTestDaemon();
+    const socket = connect({ port: daemon.server.port, host: "127.0.0.1" });
+    const answer = new Promise<string>((resolve) => {
+      let text = "";
+      socket.on("data", (chunk) => { text += chunk.toString(); });
+      socket.once("close", () => { resolve(text); });
+    });
+    socket.write([
+      "GET // HTTP/1.1",
+      "Host: 127.0.0.1",
+      "Upgrade: websocket",
+      "Connection: Upgrade",
+      `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}`,
+      "Sec-WebSocket-Version: 13",
+      `Authorization: Bearer ${TEST_TOKEN}`,
+      "",
+      "",
+    ].join("\r\n"));
+    expect(await answer).toMatch(/^HTTP\/1\.1 400 Bad Request/);
+    expect((await daemon.call("GET", "/v1/machine")).status).toBe(200);
   });
 });
 

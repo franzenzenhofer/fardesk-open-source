@@ -2,29 +2,41 @@
 import type { Activity, NotificationType, SessionStatus, SessionSummary } from "../contract/schema.js";
 import type { PushContent } from "../config/config.js";
 import type { Bus } from "../core/bus.js";
+import { ASKED_BY } from "../permissions/coldGate.js";
 import { FardeskError } from "../core/errors.js";
 import type { Logger } from "../core/log.js";
-import { truncate } from "../transcript/text.js";
+import { truncate } from "../feed/text.js";
 import { isDeadTokenError } from "./apns.js";
+import { createAttentionWatch } from "./attentionWatch.js";
+import type { AttentionWatch, AttentionWatchDeps } from "./attentionWatch.js";
 import type { ApnsCategory, ApnsClient, ApnsNotification } from "./apns.js";
 import type { Device, DeviceStore } from "./deviceStore.js";
+import { relayDeliveries } from "./relayDelivery.js";
+import type { Delivery, RelayChannel } from "./relayDelivery.js";
 
 export const DONE_BODY_MAX_CHARS = 160;
 const ENDED_STATUS: SessionStatus = "ended";
 const ENDED_FALLBACK_BODY = "Session ended";
 const DONE_FALLBACK_BODY = "Finished";
+/** How an "ended" push starts when the session did not end at rest. */
+export const ENDED_WHILE_LEAD: Record<NonNullable<SessionSummary["endedWhile"]>, string> = { working: "Stopped while working", waiting: "Stopped while waiting for you" };
 
 export type SessionLabel = { title: string; summary: string };
 export type StopReport = { sessionId: string; lastAssistantMessage: string | null };
 
 export type NotifierDeps = {
   bus: Bus;
+  /** Direct mode: this machine's own APNs client; null in relay mode and when push is off. */
   apns: Pick<ApnsClient, "send"> | null;
   devices: DeviceStore;
+  /** Relay mode: the phones that get their pushes through the relay, end-to-end encrypted. Absent: no relay pushes. */
+  relay?: RelayChannel | undefined;
   describe(sessionId: string): SessionLabel;
   isMuted(sessionId: string): boolean;
   notificationsEnabled: readonly NotificationType[];
   machineName: string;
+  /** What people call this machine (a rename); the push text uses it, `data.machine` keeps `machineName`. */
+  displayName?: () => string | null;
   /** "generic": the push says only that a session on this machine needs you or is done; "full" adds titles, summaries and assistant text. */
   content: PushContent;
   log: Logger;
@@ -38,13 +50,17 @@ export type NotifierDeps = {
   isKnown?: (sessionId: string) => boolean;
   /** True when the session is working again, so a pending "done" push is stale. */
   isWorking?: (sessionId: string) => boolean;
+  /** How many background jobs the session still runs after its turn: "done" waits until they finished (#111). */
+  backgroundJobs?: (sessionId: string) => number;
   /** Quiet period after a Stop before "done" is pushed; a newer Stop restarts it. */
   doneDelayMs?: number;
   /** True while the request still waits at the computer: the hand-off push is only for a dialog that really is open. */
   stillWaiting?: (sessionId: string, requestId: string) => boolean;
+  /** Pushes for sessions that sit stuck without a request the phone could answer (a wait at the computer, a stall); absent: none. */
+  attention?: Pick<AttentionWatchDeps, "terminalWaitAfterMs" | "current" | "alreadyToldWaiting">;
 };
 
-export const DEFAULT_DONE_DELAY_MS = 20_000;
+export const DEFAULT_DONE_DELAY_MS = 8000;
 
 export const HAND_OFF_LEAD = "Still waiting at the computer";
 export const REQUEST_BODY_MAX_CHARS = 160;
@@ -54,8 +70,13 @@ export type Notifier = {
   /** One more push, of the kind of the request that timed out (so a device that enabled only that kind gets it), and Claude Code fell back to its dialog at the computer. It names what the dialog asks. */
   handOff(sessionId: string, request: PendingRequest): void;
   ping(sessionId: string, title: string, body: string): Promise<number>;
+  /** A notice about a chat of another machine (the hub tells of a message it kept and that machine refused): shown as written, tapped it opens that chat. */
+  notice(notice: MachineNotice): Promise<number>;
   close(): void;
 };
+
+/** Words without chat content (they show the same in every push-content setting) about a chat on `machine`. */
+export type MachineNotice = { machine: string; sessionId: string; title: string; body: string };
 
 type Pending = Extract<Activity, { kind: "permission" | "question" | "dialog" }>;
 export type PendingRequest = Pending;
@@ -69,6 +90,8 @@ type Outgoing = {
   replaces?: ApnsCategory;
   /** The quiet "handled" notice that withdraws an earlier request push (passive, same collapse id, `kind: "resolved"`). */
   resolved?: true;
+  /** A notice about a chat of another machine (`MachineNotice`): its words show as they are, and it opens that machine. */
+  about?: string;
 };
 
 const isPendingRequest = (activity: Activity): activity is Pending =>
@@ -82,7 +105,9 @@ type SentRequests = Map<string, ApnsCategory>;
 
 export const RESOLVED_TITLE = "Answered";
 export const RESOLVED_GENERIC_BODY = "A request was handled";
-const DIALOG_BODY = "Claude Code asks for your decision";
+const DIALOG_BODY = "Claude Code needs your decision";
+/** Fardesk's own cold question (#237): generic, no chat content. */
+export const COLD_WAIT_BODY = "A message waits: the chat was idle, sending it reads the whole chat again. Choose how to go on";
 
 /** A dialog is pushed as a question: the same notification category and type setting. */
 const requestType = (kind: Pending["kind"]): NotificationType => (kind === "permission" ? "permission" : "question");
@@ -91,7 +116,7 @@ const requestCategory = (kind: Pending["kind"]): ApnsCategory => (kind === "perm
 /** What the request is about: the (first) question, or the tool with a short summary of its input. */
 function requestBody(activity: Pending): string {
   if (activity.kind === "question") return truncate(activity.text, REQUEST_BODY_MAX_CHARS);
-  if (activity.kind === "dialog") return DIALOG_BODY;
+  if (activity.kind === "dialog") return activity.payload["askedBy"] === ASKED_BY ? COLD_WAIT_BODY : DIALOG_BODY;
   return activity.summary === "" ? activity.title : truncate(`${activity.tool}: ${activity.summary}`, REQUEST_BODY_MAX_CHARS);
 }
 
@@ -116,20 +141,44 @@ const GENERIC_TITLE = "Fardesk";
 const GENERIC_WORDING: Record<NotificationType, string> = { permission: "needs you", question: "needs you", done: "is done", ended: "has ended" };
 
 /** What the push shows: the real texts with `full`, else only the machine name and the kind of event. */
-function visibleText(deps: NotifierDeps, outgoing: Outgoing, title: string): { title: string; body: string } {
+function visibleText(deps: NotifierDeps, outgoing: Outgoing, title: string, content: PushContent): { title: string; body: string } {
+  if (outgoing.about !== undefined) return { title, body: outgoing.body };
   if (outgoing.resolved === true) {
-    return deps.content === "full" ? { title: RESOLVED_TITLE, body: title } : { title: GENERIC_TITLE, body: RESOLVED_GENERIC_BODY };
+    return content === "full" ? { title: RESOLVED_TITLE, body: title } : { title: GENERIC_TITLE, body: RESOLVED_GENERIC_BODY };
   }
-  if (deps.content === "full") return { title, body: outgoing.body };
-  return { title: GENERIC_TITLE, body: `A session on ${deps.machineName} ${GENERIC_WORDING[outgoing.type]}` };
+  if (content === "full") return { title, body: outgoing.body };
+  return { title: GENERIC_TITLE, body: `A session on ${deps.displayName?.() ?? deps.machineName} ${GENERIC_WORDING[outgoing.type]}` };
 }
 
-function buildNotification(deps: NotifierDeps, outgoing: Outgoing, title: string): ApnsNotification {
-  const data: Record<string, string> = { sessionId: outgoing.sessionId, machine: deps.machineName };
+function buildNotification(deps: NotifierDeps, outgoing: Outgoing, title: string, content: PushContent = deps.content): ApnsNotification {
+  const data: Record<string, string> = { sessionId: outgoing.sessionId, machine: outgoing.about ?? deps.machineName };
   if (outgoing.requestId !== null) data["requestId"] = outgoing.requestId;
   if (outgoing.resolved === true) data["kind"] = "resolved";
-  return { ...visibleText(deps, outgoing, title), category: outgoing.category, threadId: outgoing.sessionId, data };
+  return { ...visibleText(deps, outgoing, title, content), category: outgoing.category, threadId: outgoing.sessionId, data };
 }
+
+/** Direct pushes to the registered devices that want `type` (all of them when null); a dead token also removes the device. */
+function directDeliveries(deps: NotifierDeps, apns: Pick<ApnsClient, "send">, type: NotificationType | null, notification: ApnsNotification): Delivery[] {
+  return deps.devices
+    .list()
+    .filter((device) => type === null || device.notifications.includes(type))
+    .map((device) => async (): Promise<boolean> => deliver(deps, apns, device, notification));
+}
+
+/**
+ * Every delivery of one push: direct with the machine's own key, and through the relay. The relay text is end-to-end encrypted, so it
+ * always carries the real texts (`full`): neither Apple nor the relay can read it, which is what `content: "generic"` protects against.
+ */
+function deliveriesFor(deps: NotifierDeps, outgoing: Outgoing, audience: Audience): Delivery[] {
+  const { type, title, collapseId } = audience;
+  const extra = collapseId === undefined ? {} : { collapseId };
+  const direct = deps.apns === null ? [] : directDeliveries(deps, deps.apns, type, { ...buildNotification(deps, outgoing, title), ...extra });
+  const relayed = deps.relay === undefined ? [] : relayDeliveries(deps.relay, deps.log, type, { ...buildNotification(deps, outgoing, title, "full"), ...extra });
+  return [...direct, ...relayed];
+}
+
+/** Who gets one push: the devices that want `type` (every device when null), with the session title shown and an optional collapse id. */
+type Audience = { type: NotificationType | null; title: string; collapseId?: string };
 
 /** Why this push must not go out (logged), or null to send it. A withdrawal always goes out: the stale request must not stay. */
 function skipReason(deps: NotifierDeps, outgoing: Outgoing): string | null {
@@ -141,34 +190,29 @@ function skipReason(deps: NotifierDeps, outgoing: Outgoing): string | null {
 
 /** True when the push was handed to APNs for the registered devices (not skipped, not switched off). */
 function push(deps: NotifierDeps, outgoing: Outgoing): boolean {
-  const { apns } = deps;
   const withdrawal = outgoing.resolved === true;
-  if (apns === null || !deps.notificationsEnabled.includes(outgoing.type) || (!withdrawal && deps.isMuted(outgoing.sessionId))) return false;
+  if ((deps.apns === null && deps.relay === undefined) || !deps.notificationsEnabled.includes(outgoing.type) || (!withdrawal && deps.isMuted(outgoing.sessionId))) return false;
   const reason = skipReason(deps, outgoing);
   if (reason !== null) {
     deps.log.info("push_skipped", { reason, type: outgoing.type, sessionId: outgoing.sessionId });
     return false;
   }
   // One notification per session and kind: a newer one replaces the older one on the device.
-  const notification: ApnsNotification = {
-    ...buildNotification(deps, outgoing, deps.describe(outgoing.sessionId).title),
-    collapseId: `${outgoing.sessionId}:${outgoing.replaces ?? outgoing.category}`,
-  };
-  const targets = deps.devices.list().filter((entry) => entry.notifications.includes(outgoing.type));
-  void Promise.all(targets.map(async (device) => deliver(deps, apns, device, notification))).then((results) => {
+  const collapseId = `${outgoing.sessionId}:${outgoing.replaces ?? outgoing.category}`;
+  const deliveries = deliveriesFor(deps, outgoing, { type: outgoing.type, title: deps.describe(outgoing.sessionId).title, collapseId });
+  void Promise.all(deliveries.map(async (run) => run())).then((results) => {
     deps.log.info("push_sent", { type: outgoing.type, sessionId: outgoing.sessionId, devices: results.filter(Boolean).length });
   });
   return true;
 }
 
-/** Pushes a "done" notification with a chosen title to every registered device and counts the ones APNs accepted. */
-async function ping(deps: NotifierDeps, sessionId: string, title: string, body: string): Promise<number> {
-  const { apns } = deps;
-  if (apns === null) throw new FardeskError("unsupported", "push is not configured on this machine (config.apns is null)");
-  const devices = deps.devices.list();
-  if (devices.length === 0) throw new FardeskError("conflict", "no device is registered on this machine for push");
-  const notification = buildNotification(deps, { type: "done", category: "DONE", sessionId, body, requestId: null }, title);
-  const results = await Promise.all(devices.map(async (device) => deliver(deps, apns, device, notification)));
+/** Pushes a "done" notification with a chosen title to every registered device and counts the ones that accepted it. */
+async function ping(deps: NotifierDeps, { sessionId, title, body, machine }: Omit<MachineNotice, "machine"> & { machine?: string }): Promise<number> {
+  if (deps.apns === null && deps.relay === undefined) throw new FardeskError("unsupported", "push is not configured on this machine (mode off, or direct without config.apns)");
+  const outgoing: Outgoing = { type: "done", category: "DONE", sessionId, body, requestId: null, ...(machine === undefined ? {} : { about: machine }) };
+  const deliveries = deliveriesFor(deps, outgoing, { type: null, title });
+  if (deliveries.length === 0) throw new FardeskError("conflict", "no device is registered on this machine for push");
+  const results = await Promise.all(deliveries.map(async (run) => run()));
   return results.filter(Boolean).length;
 }
 
@@ -176,7 +220,8 @@ function onSession(deps: NotifierDeps, lastStatus: Map<string, SessionStatus>, s
   const previous = lastStatus.get(session.id);
   lastStatus.set(session.id, session.status);
   if (session.status !== ENDED_STATUS || previous === undefined || previous === ENDED_STATUS) return;
-  const body = session.summary === "" ? ENDED_FALLBACK_BODY : session.summary;
+  const summary = session.summary === "" ? ENDED_FALLBACK_BODY : session.summary;
+  const body = session.endedWhile === undefined ? summary : `${ENDED_WHILE_LEAD[session.endedWhile]}: ${summary}`;
   push(deps, { type: "ended", category: "ENDED", sessionId: session.id, body, requestId: null });
 }
 
@@ -202,35 +247,88 @@ function onDone(deps: NotifierDeps, { sessionId, lastAssistantMessage }: StopRep
   push(deps, { type: "done", category: "DONE", sessionId, body, requestId: null });
 }
 
-/** Delays "done" per session: a newer Stop restarts the wait, and a session working again drops it. */
-function createDoneQuiet(deps: NotifierDeps): { schedule(report: StopReport): void; close(): void } {
+type DoneQuiet = { schedule(report: StopReport): void; onSession(session: SessionSummary): void; close(): void };
+type DoneHold = { hold(report: StopReport): void; drop(sessionId: string): void; onSession(session: SessionSummary): void; clear(): void };
+
+/** "done" held while the session's background jobs still run (#111: the AI still works, it is not done yet): sent when
+ * the last job finished, dropped when the session works again first. */
+function createDoneHold(deps: NotifierDeps): DoneHold {
+  const held = new Map<string, StopReport>();
+  return {
+    hold: (report): void => { held.set(report.sessionId, report); },
+    drop: (sessionId): void => { held.delete(sessionId); },
+    onSession(session): void {
+      const report = held.get(session.id);
+      if (report === undefined || (session.status !== "working" && session.background > 0)) return;
+      held.delete(session.id);
+      if (session.status === "working") deps.log.info("push_skipped", { reason: "working again", type: "done", sessionId: session.id });
+      else onDone(deps, report);
+    },
+    clear: (): void => { held.clear(); },
+  };
+}
+
+/** Delays "done" per session: a newer Stop restarts the wait, a session working again drops it, and one whose
+ * background jobs still run hands it to the hold. */
+function createDoneQuiet(deps: NotifierDeps): DoneQuiet {
   const delay = deps.doneDelayMs ?? DEFAULT_DONE_DELAY_MS;
   const timers = new Map<string, NodeJS.Timeout>();
+  const hold = createDoneHold(deps);
+  const fire = (report: StopReport): void => {
+    timers.delete(report.sessionId);
+    if (deps.isWorking?.(report.sessionId) === true) {
+      deps.log.info("push_skipped", { reason: "working again", type: "done", sessionId: report.sessionId });
+    } else if ((deps.backgroundJobs?.(report.sessionId) ?? 0) > 0) {
+      hold.hold(report);
+    } else {
+      onDone(deps, report);
+    }
+  };
   return {
     schedule(report): void {
       clearTimeout(timers.get(report.sessionId));
-      timers.set(report.sessionId, setTimeout(() => {
-        timers.delete(report.sessionId);
-        if (deps.isWorking?.(report.sessionId) === true) {
-          deps.log.info("push_skipped", { reason: "working again", type: "done", sessionId: report.sessionId });
-          return;
-        }
-        onDone(deps, report);
-      }, delay));
+      hold.drop(report.sessionId);
+      timers.set(report.sessionId, setTimeout(() => { fire(report); }, delay));
     },
+    onSession: (session): void => { hold.onSession(session); },
     close(): void {
+      hold.clear();
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
     },
   };
 }
 
+/** The watch for sessions that sit stuck. A stuck session "needs you" like a question does, so it goes to the devices that take questions. */
+function createStuckWatch(deps: NotifierDeps): AttentionWatch | null {
+  if (deps.attention === undefined) return null;
+  const tell = (sessionId: string, body: string): void => {
+    push(deps, { type: "question", category: "TERMINAL", sessionId, body, requestId: null });
+  };
+  return createAttentionWatch({ ...deps.attention, now: Date.now, tell });
+}
+
+function handOff(deps: NotifierDeps, sessionId: string, request: PendingRequest): void {
+  if (deps.stillWaiting?.(sessionId, request.requestId) === false) {
+    deps.log.info("push_skipped", { reason: "nothing waits", type: request.kind, sessionId });
+    return;
+  }
+  // Same collapse id as the request push: the device swaps the stale Allow/Deny notification for this one.
+  const body = `${HAND_OFF_LEAD}: ${requestBody(request)}`;
+  push(deps, { type: requestType(request.kind), category: "TERMINAL", sessionId, body, requestId: null, replaces: requestCategory(request.kind) });
+}
+
 export function createNotifier(deps: NotifierDeps): Notifier {
   const lastStatus = new Map<string, SessionStatus>();
   const quiet = createDoneQuiet(deps);
   const sent: SentRequests = new Map();
+  const attention = createStuckWatch(deps);
   const unsubscribe = deps.bus.subscribe((event) => {
-    if (event.type === "session") onSession(deps, lastStatus, event.session);
+    if (event.type === "session") {
+      onSession(deps, lastStatus, event.session);
+      quiet.onSession(event.session);
+      attention?.onSession(event.session);
+    }
     if (event.type !== "activity") return;
     if (isPendingRequest(event.activity)) onRequest(deps, sent, event.sessionId, event.activity);
     else if (isSettledRequest(event.activity)) onSettled(deps, sent, event.sessionId, event.activity);
@@ -239,19 +337,13 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     done: (report): void => {
       quiet.schedule(report);
     },
-    handOff: (sessionId, request): void => {
-      if (deps.stillWaiting?.(sessionId, request.requestId) === false) {
-        deps.log.info("push_skipped", { reason: "nothing waits", type: request.kind, sessionId });
-        return;
-      }
-      // Same collapse id as the request push: the device swaps the stale Allow/Deny notification for this one.
-      const body = `${HAND_OFF_LEAD}: ${requestBody(request)}`;
-      push(deps, { type: requestType(request.kind), category: "TERMINAL", sessionId, body, requestId: null, replaces: requestCategory(request.kind) });
-    },
-    ping: async (sessionId, title, body) => ping(deps, sessionId, title, body),
+    handOff: (sessionId, request): void => { handOff(deps, sessionId, request); },
+    ping: async (sessionId, title, body) => ping(deps, { sessionId, title, body }),
+    notice: async (notice) => ping(deps, notice),
     close: (): void => {
       unsubscribe();
       quiet.close();
+      attention?.close();
     },
   };
 }

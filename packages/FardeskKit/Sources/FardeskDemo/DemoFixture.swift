@@ -8,6 +8,8 @@ struct DemoFixture {
         let key: String
         let machine: Machine
         let folders: [RecentFolder]
+        /// What the hub says about a machine that is not fully online (STATES.md M2, M4-M7); nil for a machine that is.
+        let hub: HubMachine?
     }
 
     struct SessionRecord {
@@ -21,6 +23,22 @@ struct DemoFixture {
     let sessions: [SessionRecord]
 
     static let fileName = "world"
+    /// The one demo machine that reports a Coordinator (there is always one, owner 2026-12-02).
+    static let coordinatorMachine = "studio"
+
+    /// Only this machine and its chats: the demo of a single computer without a hub.
+    func withOnly(machine key: String) -> DemoFixture {
+        DemoFixture(machines: machines.filter { $0.key == key }, sessions: sessions.filter { $0.machine == key })
+    }
+
+    /// Only these machines, in this order, and their chats (the chip row tests of #262); an unknown key is an error.
+    func withOnly(machines keys: [String]) throws -> DemoFixture {
+        let chosen = try keys.map { key in
+            guard let record = machines.first(where: { $0.key == key }) else { throw DemoError.fixtureInvalid("no demo computer \(key)") }
+            return record
+        }
+        return DemoFixture(machines: chosen, sessions: sessions.filter { keys.contains($0.machine) })
+    }
     static let imageName = "hero"
 
     static func resource(_ name: String, _ ext: String) throws -> Data {
@@ -46,7 +64,14 @@ struct DemoFixture {
             let path = folder["path"] as? String ?? ""
             return try DemoJSON.decode(from: ["path": path, "lastUsedAt": DemoJSON.iso(ago(folder["agoSec"], from: now))])
         }
-        return MachineRecord(key: key, machine: try DemoJSON.decode(from: machine), folders: recent)
+        return MachineRecord(key: key, machine: try DemoJSON.decode(from: machine), folders: recent, hub: try hubInfo(raw["hub"] as? [String: Any], now: now))
+    }
+
+    private static func hubInfo(_ raw: [String: Any]?, now: Date) throws -> HubMachine? {
+        guard var info = raw else { return nil }
+        let seenAgo = info.removeValue(forKey: "lastSeenAgoSec") as? Double
+        info["lastSeen"] = DemoJSON.orNull(seenAgo.map { DemoJSON.iso(now.addingTimeInterval(-$0)) })
+        return try DemoJSON.decode(from: info)
     }
 
     private static func session(_ raw: [String: Any], now: Date) throws -> SessionRecord {

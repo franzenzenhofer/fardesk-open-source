@@ -1,0 +1,50 @@
+
+ ▐▛███▛█   Claude Code v2.1.333
+▝▜██████▀  Haiku 5.5 · Claude API
+ ▝▝   ▝▝   ~/projects/kettle
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and
+▎ prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ Use the AskUserQuestion tool exactly once to ask me one question: header "Kettle", question "Which tea should the
+  kettle brew for the morning meeting?", options "Green tea" (description "Light and grassy") and "Black tea"
+  (description "Strong and malty"). Do nothing else.
+
+⏺ Declined to answer Claude's questions:
+  ⎿  · Which tea should the kettle brew for the morning meeting? (Green tea / Black tea)
+
+❯ Ask the same question again with AskUserQuestion, exactly the same header, question and options.
+
+⏺ Answered Claude's questions:
+  ⎿  · Which tea should the kettle brew for the morning meeting? → Black tea
+
+⏺ The kettle should brew black tea for the morning meeting.
+
+✻ Cogitated for 2s · done 1:42 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

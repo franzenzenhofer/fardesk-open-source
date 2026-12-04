@@ -1,52 +1,67 @@
 import FardeskStore
 import SwiftUI
 
-/// A message the user just sent, in the feed before the machine confirmed it, with its state in place.
+/// A message the user just sent, in the feed before the machine confirmed it, with its state in place. What may be done
+/// with it comes from `DeliveryFooter` alone. Failed for good: a red "!" beside the bubble, red "Not sent" where the
+/// time was, a tap on the bubble tries again (its text is drawn verbatim, so it has no links: a tap always means try
+/// again), and the menu holds Try Again, Discard and Info, whose screen gives the reason (chat feel spec 6.3 rules 7, 8
+/// and 10; #186).
 struct PendingMessageRow: View {
     @Environment(AppModel.self) private var model
     let message: PendingMessage
 
     var body: some View {
+        FeedDrawGuard.drawing { content }
+    }
+
+    private var content: some View {
         VStack(alignment: .trailing, spacing: 6) {
-            HStack {
+            HStack(spacing: 8) {
                 Spacer(minLength: 48)
-                Text(message.text)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(.secondary.opacity(0.12), in: .rect(cornerRadius: 20))
-                    .opacity(message.canRetry ? 0.6 : 1)
+                if footer.isFailed { FailureBadge() }
+                MessageMenu(text: message.text, bubble: .own, info: .pending(message.id)) { bubble } actions: { actions }
             }
             if !message.message.attachments.isEmpty {
-                PendingAttachmentsView(message: message).opacity(message.canRetry ? 0.6 : 1)
+                PendingAttachmentsView(message: message).overlay { UploadRing(messageID: message.id) }
             }
-            if let mark = message.deliveryMark {
-                DeliveryMarkView(mark: mark)
-            } else {
-                stateLine
+            DeliveryFooterView(footer: footer)
+            // Not sent for good by a computer that recorded why: Report (a tap on the message is its Try again).
+            if footer.isFailed, let failure = message.failure {
+                FailureWaysView(failure: failure, showsTryAgain: false)
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .contain)
-        // The container speaks the whole state in words (its children stay reachable for Retry): "offline probe. Queued - waiting for Linux".
+        // The container speaks the whole state in words, the reason of a failure too: "hello. Not sent: refused ...".
         .accessibilityLabel("\(message.text). \(message.statusLabel)")
         .accessibilityIdentifier("pending-message")
         .onAppear { TapClock.finish("send.pending", model: model) }
+        // Felt once, when it turns failed while in sight; a row drawn already failed gives nothing.
+        .onChange(of: footer.isFailed) { was, now in Haptics.play(StateTick.tick(for: .messageFailure(wasFailed: was, isFailed: now))) }
     }
 
-    private var stateLine: some View {
-        HStack(spacing: 6) {
-            if message.isInFlight {
-                ProgressView().controlSize(.small)
-            } else {
-                Image(systemName: message.symbolName).font(.callout).foregroundStyle(stateColor)
-            }
-            Text(message.statusLabel).font(.callout).foregroundStyle(stateColor)
-            if message.canRetry {
-                Button("Retry") { model.retry(message.id) }.buttonStyle(.fardeskSecondary).accessibilityIdentifier("retry-button")
-                Button("Discard") { model.discard(message.id) }.buttonStyle(.plain).font(.callout)
-            }
+    private var footer: DeliveryFooter { message.deliveryFooter }
+
+    @ViewBuilder private var bubble: some View {
+        if footer.isFailed {
+            Text(verbatim: message.text).ownMessageBox()
+                .contentShape(Rectangle())
+                .onTapGesture { model.retry(message.id) }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Tap to try again")
+        } else {
+            Text(verbatim: message.text).ownMessageBox()
         }
     }
 
-    private var stateColor: Color { StateColor.color(StateTone(outbox: message.state)) }
+    /// The menu's own part: Try Again and Discard for a message that surely never reached the computer. Why it waits or
+    /// failed is on its details screen (Info, #186).
+    @ViewBuilder private var actions: some View {
+        if footer.isFailed {
+            Button("Try Again", systemImage: "arrow.clockwise") { model.retry(message.id) }
+        }
+        if footer.offersDiscard {
+            Button("Discard", systemImage: "trash", role: .destructive) { model.discard(message.id) }
+        }
+    }
 }

@@ -26,6 +26,14 @@ export default defineConfig(
     },
   },
   {
+    // PLAN-AGENT-ADAPTERS rule 1: the core never reaches into an agent's folder. Only src/agents/ does (src/agents/coreNaming.test.ts checks the same).
+    files: ["src/**/*.ts"],
+    ignores: ["src/agents/**", "src/**/*.test.ts"],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: [{ group: ["**/agents/*/**"], message: "The core works on src/agents/types.ts and the registry, never on the folder of one agent." }] }],
+    },
+  },
+  {
     files: ["**/*.test.ts"],
     rules: { "max-lines-per-function": "off" },
   },

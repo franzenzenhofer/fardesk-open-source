@@ -1,5 +1,5 @@
 import type { FixtureCases } from "./fixtureTypes.js";
-import { deniedMachine, machineFixtures } from "./fixturesSessions.js";
+import { deniedMachine, machineFixtures, pendingMachine } from "./fixturesSessions.js";
 
 const FAKE_DEVICE_TOKEN = "d0e1f2a3".repeat(8);
 const [firstMachine, secondMachine] = Object.values(machineFixtures);
@@ -11,6 +11,7 @@ export const pairRequestFixtures: FixtureCases<"PairRequest"> = {
 
 export const pairCodeResultFixtures: FixtureCases<"PairCodeResult"> = {
   fresh: { code: "Zk3vQ9mT2xLp7WcR5nYb8HdJ4sGfA1uEoIq6VtXzNaM", expiresAt: "2026-11-17T09:10:00.000Z" },
+  withLink: { code: "Zk3vQ9mT2xLp7WcR5nYb8HdJ4sGfA1uEoIq6VtXzNaM", expiresAt: "2026-11-17T09:10:00.000Z", link: "fardesk://pair?d=eyJ2Ijo0fQ" },
 };
 
 
@@ -25,9 +26,10 @@ export const loginResultFixtures: FixtureCases<"LoginResult"> = {
     ],
   },
   deniedAutomation: { token: FAKE_DEVICE_TOKEN, deviceId: "dev_03", machine: deniedMachine, peers: [] },
+  pendingAutomation: { token: FAKE_DEVICE_TOKEN, deviceId: "dev_04", machine: pendingMachine, peers: [] },
   noPeers: { token: FAKE_DEVICE_TOKEN, deviceId: "dev_02", machine: secondMachine, peers: [] },
   ...Object.fromEntries(
-    Object.entries(machineFixtures).filter(([name]) => /^(tailscale|update)/.test(name)).map(([name, machine]) => [`${name}Login`, { token: FAKE_DEVICE_TOKEN, deviceId: "dev_04", machine, peers: [] }]),
+    Object.entries(machineFixtures).filter(([name]) => /^(tailscale|update|withPush)/.test(name)).map(([name, machine]) => [`${name}Login`, { token: FAKE_DEVICE_TOKEN, deviceId: "dev_04", machine, peers: [] }]),
   ),
 };
 
@@ -60,6 +62,14 @@ export const authDeviceListFixtures: FixtureCases<"AuthDeviceList"> = {
     ],
   },
   none: { devices: [] },
+  /** SEC-04: who opened each device's pairing window; the second device was paired before the field (unknown). */
+  withPairedBy: {
+    devices: [
+      { id: "dev_01", name: "iPhone", createdAt: "2026-11-14T08:00:00.000Z", lastSeenAt: null, lastIp: null, revoked: false, current: true, pairedBy: "master" },
+      { id: "dev_02", name: "Studio CLI", createdAt: "2026-11-13T08:00:00.000Z", lastSeenAt: null, lastIp: null, revoked: false, current: false },
+      { id: "dev_03", name: "iPad", createdAt: "2026-12-01T08:00:00.000Z", lastSeenAt: null, lastIp: null, revoked: true, current: false, pairedBy: "dev_01" },
+    ],
+  },
 };
 
 export const revokeRequestFixtures: FixtureCases<"RevokeRequest"> = {
@@ -67,4 +77,4 @@ export const revokeRequestFixtures: FixtureCases<"RevokeRequest"> = {
   all: { device: null },
 };
 
-export const revokeResultFixtures: FixtureCases<"RevokeResult"> = { two: { revoked: 2 } };
+export const revokeResultFixtures: FixtureCases<"RevokeResult"> = { two: { revoked: 2 }, withChain: { revoked: 3, chained: 2 } };

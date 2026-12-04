@@ -11,14 +11,35 @@ public enum ConnectivityBanner: Equatable, Sendable {
 
     public var text: String {
         switch self {
-        case .notOnTailscale: "Not on Tailscale. Turn on Tailscale to reach your machines."
-        case .tailscaleOnButSilent: "Tailscale is on, but no machine answers."
+        case .notOnTailscale: "Tailscale is off on this phone."
+        case .tailscaleOnButSilent:
+            "No machine answers. In the Tailscale app, switch Tailscale off and on."
         }
     }
 
-    /// Only offered when Tailscale is off: a button that opens the Tailscale app.
-    public var opensTailscale: Bool { self == .notOnTailscale }
+    /// The telemetry line when the banner appears on screen or goes away, nil when nothing changed. The report is queued
+    /// and reaches the hub once a machine answers again, with how long the banner showed (`AppModel.showConnectivityBanner`).
+    /// `restarted`: the banner went because the app connects again (launch, foreground, reconnect), not because a machine
+    /// answered; it comes back after its quiet time if nothing answers (`ConnectivityBannerClock`).
+    public static func report(from old: ConnectivityBanner?, to new: ConnectivityBanner?, restarted: Bool = false) -> String? {
+        switch (old, new) {
+        case (nil, nil): nil
+        case (nil, let now?): "no machine answers: \(now.reportName)"
+        case (let was?, nil) where restarted: "connecting again, banner hidden after: \(was.reportName)"
+        case (let was?, nil): "machines answer again after: \(was.reportName)"
+        case (let was?, let now?): was == now ? nil : "no machine answers: \(now.reportName)"
+        }
+    }
 
+    private var reportName: String {
+        switch self {
+        case .notOnTailscale: "Tailscale off"
+        case .tailscaleOnButSilent: "Tailscale on, no handshake (switch Tailscale off and on)"
+        }
+    }
+
+    /// Both cases come with a button that opens the Tailscale app (`ConnectivityBannerView`): to turn it on, or to switch
+    /// a stuck tunnel off and on (seen 2026-11-24: Tailscale on, no handshake with any machine, fixed by switching it).
     /// The banner for the current situation, or nil when nothing is wrong.
     /// `tailscaleIsOn` is only read once every machine has failed to answer.
     public static func decide(connections: [ConnectionState], tailscaleIsOn: () -> Bool) -> ConnectivityBanner? {

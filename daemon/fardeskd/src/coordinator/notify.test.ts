@@ -23,7 +23,7 @@ afterEach(async () => {
 
 async function start(withPush: boolean): Promise<{ daemon: TestDaemon; server: ApnsTestServer }> {
   server = await startApnsServer();
-  daemon = await startTestDaemon({ push: { content: "full" } }, { apns: withPush ? createTestApnsClient(server) : null });
+  daemon = await startTestDaemon({ push: { content: "full", mode: "direct" } }, { apns: withPush ? createTestApnsClient(server) : null });
   return { daemon, server };
 }
 

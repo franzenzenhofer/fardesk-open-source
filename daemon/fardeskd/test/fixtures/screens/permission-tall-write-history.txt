@@ -1,0 +1,232 @@
+ ▐▛███▛█   Claude Code v2.1.334
+▝▜██████▀  Haiku 5.5 · Claude API
+ ▝▝   ▝▝   ~/projects/kettle
+
+
+❯ Use the Write tool once to create the file notes.txt in the current folder with exactly these 150
+  lines, nothing else first:
+
+  Line 001: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 002: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 003: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 004: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 005: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 006: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 007: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 008: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 009: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 010: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 011: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 012: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 013: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 014: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 015: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 016: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 017: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 018: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 019: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 020: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 021: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 022: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 023: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 024: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 025: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 026: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 027: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 028: green tea, blac
+  ──── (94 lines hidden) ──────────────────────────────────────────────────────────────────────────
+  lack tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 123: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 124: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 125: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 126: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 127: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 128: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 129: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 130: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 131: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 132: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 133: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 134: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 135: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 136: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 137: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 138: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 139: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 140: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 141: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 142: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 143: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 144: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 145: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 146: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 147: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 148: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 149: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  Line 150: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+
+⏺ Write(notes.txt)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Create file
+ notes.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+    1 Line 001: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+    2 Line 002: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+    3 Line 003: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+    4 Line 004: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+    5 Line 005: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+    6 Line 006: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+    7 Line 007: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+    8 Line 008: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+    9 Line 009: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   10 Line 010: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   11 Line 011: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   12 Line 012: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   13 Line 013: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   14 Line 014: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   15 Line 015: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   16 Line 016: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   17 Line 017: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   18 Line 018: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   19 Line 019: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   20 Line 020: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   21 Line 021: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   22 Line 022: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   23 Line 023: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   24 Line 024: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   25 Line 025: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   26 Line 026: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   27 Line 027: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   28 Line 028: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   29 Line 029: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   30 Line 030: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   31 Line 031: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   32 Line 032: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   33 Line 033: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   34 Line 034: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   35 Line 035: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   36 Line 036: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   37 Line 037: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   38 Line 038: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   39 Line 039: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   40 Line 040: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   41 Line 041: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   42 Line 042: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   43 Line 043: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   44 Line 044: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   45 Line 045: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   46 Line 046: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   47 Line 047: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   48 Line 048: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   49 Line 049: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   50 Line 050: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   51 Line 051: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   52 Line 052: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   53 Line 053: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   54 Line 054: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   55 Line 055: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   56 Line 056: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   57 Line 057: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   58 Line 058: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   59 Line 059: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   60 Line 060: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   61 Line 061: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   62 Line 062: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   63 Line 063: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   64 Line 064: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   65 Line 065: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   66 Line 066: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   67 Line 067: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   68 Line 068: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   69 Line 069: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   70 Line 070: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   71 Line 071: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   72 Line 072: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   73 Line 073: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   74 Line 074: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   75 Line 075: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   76 Line 076: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   77 Line 077: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   78 Line 078: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   79 Line 079: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   80 Line 080: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   81 Line 081: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   82 Line 082: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   83 Line 083: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   84 Line 084: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   85 Line 085: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   86 Line 086: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   87 Line 087: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   88 Line 088: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   89 Line 089: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   90 Line 090: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   91 Line 091: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   92 Line 092: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   93 Line 093: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   94 Line 094: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   95 Line 095: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   96 Line 096: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   97 Line 097: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   98 Line 098: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+   99 Line 099: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  100 Line 100: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  101 Line 101: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  102 Line 102: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  103 Line 103: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  104 Line 104: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  105 Line 105: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  106 Line 106: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  107 Line 107: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  108 Line 108: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  109 Line 109: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  110 Line 110: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  111 Line 111: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  112 Line 112: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  113 Line 113: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  114 Line 114: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  115 Line 115: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  116 Line 116: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  117 Line 117: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  118 Line 118: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  119 Line 119: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  120 Line 120: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  121 Line 121: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  122 Line 122: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  123 Line 123: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  124 Line 124: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  125 Line 125: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  126 Line 126: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  127 Line 127: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  128 Line 128: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  129 Line 129: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  130 Line 130: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  131 Line 131: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  132 Line 132: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  133 Line 133: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  134 Line 134: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  135 Line 135: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  136 Line 136: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  137 Line 137: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  138 Line 138: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  139 Line 139: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  140 Line 140: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  141 Line 141: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  142 Line 142: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  143 Line 143: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  144 Line 144: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  145 Line 145: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  146 Line 146: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  147 Line 147: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  148 Line 148: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  149 Line 149: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+  150 Line 150: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to create notes.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this
+      session (shift+tab)
+   3. No
+ ↑ 133 more lines
+ Esc to cancel · Tab to amend
+

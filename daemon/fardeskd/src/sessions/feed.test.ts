@@ -7,7 +7,7 @@ import { createBus } from "../core/bus.js";
 import { FardeskError } from "../core/errors.js";
 import { createLogger } from "../core/log.js";
 import { createBroker } from "../permissions/broker.js";
-import { pagedFeed, sessionDetail, sessionFeed } from "./feed.js";
+import { createSessionDetail, pagedFeed, sessionFeed } from "./feed.js";
 import { createSessionStore } from "./store.js";
 import type { SessionStore } from "./store.js";
 
@@ -59,6 +59,35 @@ describe("sessionFeed", () => {
     expect(sessionFeed(store, broker, sessionId)).toHaveLength(base);
   });
 
+  it("keeps a settled cold question that did not send a message of the app, at its own time (#239)", () => {
+    const { store, sessionId } = setup("01-simple-session");
+    const rows = store.activities(sessionId);
+    const first = rows[0]?.ts ?? "";
+    const broker = createBroker({ timeoutMs: 60_000, bus: createBus(), now: () => new Date(first), newId: () => "c1", allowBypass: true });
+    const asked = broker.askDialog({ sessionId, dialogKind: "cold_resume_quota", payload: {}, choices: ["resume", "discard"], messages: [{ clientMessageId: "m1", state: "held" }] });
+    broker.answerDialog(sessionId, asked.requestId, "discard");
+    expect(sessionFeed(store, broker, sessionId)).toHaveLength(rows.length);
+    broker.setDialogMessages(sessionId, asked.requestId, [{ clientMessageId: "m1", state: "not_sent", reason: "No." }]);
+    const feed = sessionFeed(store, broker, sessionId);
+    expect(feed).toHaveLength(rows.length + 1);
+    expect(feed[rows.filter((row) => row.ts <= first).length]).toMatchObject({ kind: "dialog", state: "answered", messages: [{ state: "not_sent" }] });
+    expect(store.activities(sessionId)).toHaveLength(rows.length);
+  });
+
+  it("keeps a settled cold question whose message went into another chat (a new conversation), not one whose message stayed (#246)", () => {
+    const { store, sessionId } = setup("01-simple-session");
+    const rows = store.activities(sessionId);
+    const broker = createBroker({ timeoutMs: 60_000, bus: createBus(), now: () => new Date(rows[0]?.ts ?? ""), newId: () => "c1", allowBypass: true });
+    const asked = broker.askDialog({ sessionId, dialogKind: "cold_resume_quota", payload: {}, choices: ["resume", "new_conversation"], messages: [{ clientMessageId: "m1", state: "held" }] });
+    broker.answerDialog(sessionId, asked.requestId, "resume");
+    broker.setDialogMessages(sessionId, asked.requestId, [{ clientMessageId: "m1", state: "sent", sessionId }]);
+    expect(sessionFeed(store, broker, sessionId)).toHaveLength(rows.length);
+    broker.setDialogMessages(sessionId, asked.requestId, [{ clientMessageId: "m1", state: "sent", sessionId: "sess_new_conversation" }]);
+    const feed = sessionFeed(store, broker, sessionId);
+    expect(feed).toHaveLength(rows.length + 1);
+    expect(feed.find((row) => row.kind === "dialog")).toMatchObject({ state: "answered", messages: [{ state: "sent", sessionId: "sess_new_conversation" }] });
+  });
+
   it("throws not_found for an unknown session", () => {
     const { store, broker } = setup("01b-minimal-session");
     expect(() => sessionFeed(store, broker, "nope")).toThrow(FardeskError);
@@ -82,7 +111,7 @@ describe("sessionDetail", () => {
     const { store, sessionId } = setup("05-edit-write-read-test-run");
     const row = store.activities(sessionId).find((activity) => activity.kind === "tool" && activity.hasDetail);
     if (row === undefined) throw new Error("fixture has no tool row with detail");
-    const detail = sessionDetail(store, sessionId, row.id, { maxOutputLines: 40, maxDiffLines: 400 });
+    const detail = createSessionDetail(store, { maxOutputLines: 40, maxDiffLines: 400 })(sessionId, row.id);
     expect(detail.activityId).toBe(row.id);
     expect(detail.sections.length).toBeGreaterThan(0);
   });
@@ -90,7 +119,7 @@ describe("sessionDetail", () => {
   it("throws not_found for an unknown activity and for an unknown session", () => {
     const { store, sessionId } = setup("01b-minimal-session");
     const limits = { maxOutputLines: 40, maxDiffLines: 400 };
-    expect(() => sessionDetail(store, sessionId, "nope", limits)).toThrow(FardeskError);
-    expect(() => sessionDetail(store, "nope", "x", limits)).toThrow(FardeskError);
+    expect(() => createSessionDetail(store, limits)(sessionId, "nope")).toThrow(FardeskError);
+    expect(() => createSessionDetail(store, limits)("nope", "x")).toThrow(FardeskError);
   });
 });

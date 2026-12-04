@@ -1,0 +1,26 @@
+{
+  "messages": [
+    {
+      "clientMessageId": "6F1C2A4E-8B3D-4C5E-9A7F-1D2E3F4A5B6C",
+      "machine": "Studio",
+      "sessionId": "sess_7f3a91",
+      "state": "delivered",
+      "at": "2026-11-16T09:31:00.000Z"
+    },
+    {
+      "clientMessageId": "0B9D8C7E-6F5A-4B3C-2D1E-0F9A8B7C6D5E",
+      "machine": "Studio",
+      "sessionId": "sess_7f3a92",
+      "state": "failed",
+      "reason": "no session sess_7f3a92",
+      "at": "2026-11-16T09:31:05.000Z"
+    },
+    {
+      "clientMessageId": "1A2B3C4D-5E6F-4A8B-9C0D-1E2F3A4B5C6D",
+      "machine": "Laptop",
+      "sessionId": "sess_7f3a93",
+      "state": "held",
+      "at": "2026-11-16T09:32:00.000Z"
+    }
+  ]
+}

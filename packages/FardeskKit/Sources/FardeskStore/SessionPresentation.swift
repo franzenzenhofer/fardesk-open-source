@@ -5,6 +5,22 @@ public enum ComposerMode: Equatable, Sendable {
     case composer
     case takeover(label: String)
     case resume(label: String)
+    /// A chat Fardesk cannot write to (a Codex chat today): one line of why, no field and no button.
+    case readOnly(reason: String)
+
+    /// The reply area of a session, by what can be done with it: the reply field, take over, resume, else one line of why not.
+    /// `agents` is the machine's list (`Machine.agents`), which names the agent in that line; nil for an older machine.
+    public init(session: SessionSummary, agents: [AgentInfo]? = nil) {
+        if let reason = session.readOnlyReason(agent: AgentPresentation(session: session, agents: agents)) {
+            self = .readOnly(reason: reason)
+        } else if session.can(.message) {
+            self = .composer
+        } else if session.can(.takeover) {
+            self = .takeover(label: "Take over to reply")
+        } else {
+            self = .resume(label: "Resume to reply")
+        }
+    }
 
     public init(replyMode: ReplyMode) {
         switch replyMode {
@@ -12,6 +28,20 @@ public enum ComposerMode: Equatable, Sendable {
         case .takeover: self = .takeover(label: "Take over to reply")
         case .resume: self = .resume(label: "Resume to reply")
         }
+    }
+}
+
+/// What a list row reads of a session: the status words and the time, without the rest of the presentation (folder,
+/// terminal command, composer mode), which only the chat screen needs. A list of many rows builds one per row.
+public struct RowWords: Equatable, Sendable {
+    public let statusLabel: String
+    public let subtitleParts: [String]
+    public let relativeTime: String
+
+    public init(session: SessionSummary, now: Date) {
+        statusLabel = SessionPresentation.statusLabel(for: session)
+        subtitleParts = SessionPresentation.subtitleParts(for: session, statusLabel: statusLabel)
+        relativeTime = RelativeTimeFormat.short(from: session.updatedAt, to: now)
     }
 }
 
@@ -24,38 +54,78 @@ public struct SessionPresentation: Equatable, Sendable {
     public let relativeTime: String
     public let folderLabel: String
     public let composerMode: ComposerMode
-    /// The command that continues this session in a terminal on its machine.
-    public let terminalCommand: String
+    /// The agent named in the chat header when it is not the machine's main agent ("Codex"); nil for a chat of the main agent.
+    public let agentTag: String?
+    /// The command that continues this session in a terminal on its machine; nil when its agent names none.
+    public let terminalCommand: String?
 
-    public init(session: SessionSummary, now: Date) {
-        let label = Self.statusLabel(for: session)
-        statusLabel = label
-        subtitleParts = Self.subtitleParts(for: session, statusLabel: label)
+    public init(session: SessionSummary, now: Date, agents: [AgentInfo]? = nil) {
+        let words = RowWords(session: session, now: now)
+        statusLabel = words.statusLabel
+        subtitleParts = words.subtitleParts
+        relativeTime = words.relativeTime
         symbolName = SessionRowGlyph(session: session).symbolName
-        relativeTime = RelativeTimeFormat.short(from: session.updatedAt, to: now)
         folderLabel = FolderLabel.shortened(session.cwd)
-        composerMode = ComposerMode(replyMode: session.replyMode)
-        terminalCommand = "claude --resume \(session.id)"
+        composerMode = ComposerMode(session: session, agents: agents)
+        let agent = AgentPresentation(session: session, agents: agents)
+        agentTag = agent.isDefault ? nil : agent.displayName
+        terminalCommand = agent.terminalCommand(sessionID: session.id)
+    }
+
+    /// The status word of a session that finished its turn; the list row highlights it (owner, 2026-11-24).
+    public static let yourTurn = "Your turn"
+
+    /// The status word while Claude runs; the list row highlights it in green.
+    public static let working = "Working"
+    public static let needsApproval = "Needs your approval"
+    public static let needsAnswer = "Needs your answer"
+
+    /// Claude's turn is over but jobs it started still run (owner, 2026-11-24): "Your turn · 1 job running".
+    public static func jobsRunning(_ count: Int) -> String {
+        "\(yourTurn)\(TextSeparator.dot)\(count) \(count == 1 ? "job" : "jobs") running"
     }
 
     /// The one status word (docs/design/STATES.md): what the session does, in words a non-specialist reads at a glance.
     static func statusLabel(for session: SessionSummary) -> String {
         switch (session.status, session.waitingFor) {
+        // A wait at the computer the owner dismissed (#260) says so quietly.
+        case (.waiting, .terminal?) where session.attentionDismissed: CardWords.waitingAtComputer
         case (.waiting, .terminal?): "Needs you at the computer"
-        case (.waiting, .permission?): "Needs your approval"
-        case (.waiting, .question?), (.waiting, .dialog?): "Needs your answer"
+        case (.waiting, .permission?): needsApproval
+        case (.waiting, .question?), (.waiting, .dialog?): needsAnswer
         case (.waiting, .unknown?), (.waiting, nil): "Needs you"
-        case (.working, _): "Working"
-        case (.idle, _) where session.background > 0: "In background"
-        case (.idle, _): "Your turn"
-        case (.ended, _): "Stopped"
+        case (.working, _): working
+        case (.idle, _) where session.background > 0: jobsRunning(session.background)
+        case (.idle, _): yourTurn
+        case (.ended, _): stoppedWords(for: session)
         case (.unknown, _): unknownStateText
+        }
+    }
+
+    /// The status words where the full ones do not fit (the chat header between Back and Actions at 320 pt): the state
+    /// alone, without what it waits for or what runs. The same as `statusLabel(for:)` where that is already that short.
+    public static func shortStatusLabel(for session: SessionSummary) -> String {
+        switch session.status {
+        case .waiting where session.waitDismissed: "Waiting"
+        case .waiting: CardWords.needsYou
+        case .idle: yourTurn
+        case .ended: "Stopped"
+        case .working, .unknown: statusLabel(for: session)
+        }
+    }
+
+    /// "Stopped", or what it was in the middle of when its process went away.
+    public static func stoppedWords(for session: SessionSummary) -> String {
+        switch session.endedWhile {
+        case .working?: "Stopped while working"
+        case .waiting?: "Stopped while waiting for you"
+        case .unknown?, nil: "Stopped"
         }
     }
 
     /// The status word, then one short sentence when there is something to say: what it works on, which dialog waits
     /// at the computer, or the last line of the answer. A stopped session says only that it stopped.
-    private static func subtitleParts(for session: SessionSummary, statusLabel: String) -> [String] {
+    static func subtitleParts(for session: SessionSummary, statusLabel: String) -> [String] {
         let detail = detail(of: session)
         return detail.isEmpty ? [statusLabel] : [statusLabel, detail]
     }

@@ -232,7 +232,7 @@ struct SessionOrderingTests {
             try session("e", "ended"), try session("i", "idle"),
             try session("w", "working"), try session("n", "waiting"),
         ]
-        #expect(SessionOrdering.sorted(sessions).map(\.id) == ["n", "w", "i", "e"])
+        #expect(SessionOrdering.sorted(sessions).map(\.id) == ["n", "i", "w", "e"], "working and idle share the list's live group")
     }
 
     @Test func newestFirstInsideAGroup() throws {
@@ -251,8 +251,10 @@ struct SessionOrderingTests {
     @Test func fixtureSessionsSortWaitingFirst() throws {
         let names = ["endedTakeover", "idleResume", "working", "waitingQuestion", "waitingPermission"]
         let sessions = try names.map { try Fixtures.session($0) }
-        let sorted = SessionOrdering.sorted(sessions).map(\.id)
-        #expect(sorted == ["sess_2c84be", "sess_91d0aa", "sess_7f3a91", "sess_e5517c", "sess_0b6e12"])
+        let sorted = SessionOrdering.sorted(sessions)
+        #expect(sorted.prefix(2).allSatisfy { $0.status == .waiting })
+        #expect(sorted.last?.status == .ended)
+        #expect(sorted.map(\.id) == SessionOrdering.listOrder(sessions, sortedAt: [:]).map(\.id), "the CLI order is the list order")
     }
 
     @Test func prefixMatchHelperHandlesEmptyAndEquatable() {

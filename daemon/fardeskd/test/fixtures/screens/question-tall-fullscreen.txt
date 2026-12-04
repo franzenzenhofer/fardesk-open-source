@@ -1,0 +1,30 @@
+│ drink, cup 2 wants a calm warm drink, cup 3 wants a calm warm drink, cup 4 wants a calm warm
+│ drink, cup 5 wants a calm warm drink, cup 6 wants a calm warm drink, cup 7 wants a calm warm
+│ drink, cup 8 wants a calm warm drink, cup 9 wants a calm warm drink, cup 10 wants a calm warm
+│ drink, cup 11 wants a calm warm drink, cup 12 wants a calm warm drink, cup 13 wants a calm warm
+│ drink, cup 14 wants a calm warm drink, cup 15 wants a calm warm drink, cup 16 wants a calm warm
+│ drink, cup 17 wants a calm warm drink, cup 18 wants a calm warm drink, cup 19 wants a calm warm
+│ drink, cup 20 wants a calm warm drink, cup 21 wants a calm warm drink, cup 22 wants a calm warm
+│ drink, cup 23 wants a calm warm drink, cup 24 wants a calm warm drink, cup 25 wants a calm warm
+│ drink, cup 26 wants a calm warm drink, cup 27 wants a calm warm drink, cup 28 wants a calm warm
+│ drink, cup 29 wants a calm warm drink, cup 30 wants a calm warm drink, cup 31 wants a calm warm
+│ drink, cup 32 wants a calm warm drink, cup 33 wants a calm warm drink, cup 34 wants a calm warm
+│ drink, cup 35 wants a calm warm drink, cup 36 wants a calm warm drink, cup 37 wants a calm warm
+│ drink, cup 38 wants a calm warm drink, cup 39 wants a calm warm drink, cup 40 wants a calm warm
+│ drink, cup 41 wants a calm warm drink, cup 42 wants a calm warm drink, cup 43 wants a calm warm
+│ drink, cup 44 wants a calm warm drink, cup 45 wants a calm warm drink, cup 46 wants a calm warm
+│ drink, cup 47 wants a calm warm drink, cup 48 wants a calm warm drink, cup 49 wants a calm warm
+│ drink, cup 50 wants a calm warm drink, cup 51 wants a calm warm drink, cup 52 wants a calm warm
+│ drink, cup 53 wants a calm warm drink, cup 54 wants a calm warm drink, cup 55 wants a calm warm
+│ drink, cup 56 wants a calm warm drink, cup 57 wants a calm warm drink, cup 58 wants a calm warm
+│ drink, cup 59 wants a calm warm drink, cup 60 wants a calm warm drink?
+
+❯ 1. Green tea
+     Light and grassy
+  2. Black tea
+     Strong and malty
+  3. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+ ↑ 3 more lines
+Enter to select · ↑/↓ to navigate · Esc to cancel

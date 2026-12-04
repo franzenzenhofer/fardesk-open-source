@@ -7,25 +7,44 @@ import Foundation
 /// they only exist for a real machine.
 public protocol FardeskService: Sendable {
     func machine() async throws -> Machine
+    /// Sets or clears (nil) the machine's display name; needs "machine-display-name". `conflict` when another machine has the name.
+    func renameMachine(name: String?) async throws -> Machine
     func sessions() async throws -> [SessionSummary]
+    /// Every session of the machine (`scope=all`), for the "Older chats" screen.
+    func allSessions() async throws -> [SessionSummary]
     func activity(sessionID: String, before: String?, limit: Int?) async throws -> ActivityPage
     func detail(sessionID: String, activityID: String) async throws -> ActivityDetail
     func recentFolders() async throws -> RecentFolders
+    /// The folder finder of the New chat sheet: a name searches, a path ("/...", "~/...") lists the folders inside it
+    /// (feature "folder-browse").
+    func searchFolders(query: String, limit: Int?) async throws -> FolderSearch
 
     @discardableResult
-    func message(sessionID: String, text: String, attachments: [String]?) async throws -> MessageResult
+    func message(sessionID: String, text: String, attachments: [String]?, clientMessageId: String?) async throws -> MessageResult
     func stop(sessionID: String) async throws
     @discardableResult
     func kill(sessionID: String, closeTab: Bool) async throws -> KillResult
-    func uploadAttachment(sessionID: String, data: Data, mediaType: String, filename: String?) async throws -> AttachmentResult
+    /// Stores a file for the session; `progress` hears how many bytes of `data` the system has sent so far, as it sends them.
+    func uploadAttachment(
+        sessionID: String, data: Data, mediaType: String, filename: String?, progress: @escaping @Sendable (Int64) -> Void
+    ) async throws -> AttachmentResult
     func attachment(sessionID: String, path: String) async throws -> Data
     func resume(sessionID: String) async throws -> ActionResult
     func takeover(sessionID: String) async throws -> ActionResult
     func fork(sessionID: String) async throws -> ActionResult
+    /// Moves the chat into a visible terminal window on its computer (feature "open-terminal").
+    func openInTerminal(sessionID: String) async throws -> ActionResult
     func clear(sessionID: String) async throws -> ActionResult
     func compact(sessionID: String) async throws -> ActionResult
     func mute(sessionID: String, muted: Bool) async throws
+    /// Dismisses the chat's wait at the computer `attentionID` for every device (feature "dismiss-attention"); nothing
+    /// reaches the computer's dialog. `conflict` when that wait is over.
+    func dismissAttention(sessionID: String, attentionID: String) async throws
+    /// Changes the model of a running chat (feature "change-model"); nil = the default. The row shows it after the next answer.
+    func setModel(sessionID: String, model: String?) async throws -> ActionResult
     func label(sessionID: String, _ request: LabelRequest) async throws
+    /// The Generate button: the machine names the chat "project: current task" and stores it. Needs "generate-name".
+    func generateName(sessionID: String) async throws -> NameResult
     func setImage(sessionID: String, data: Data, mediaType: String) async throws -> ImageResult
     func clearImage(sessionID: String) async throws
     func image(sessionID: String) async throws -> Data
@@ -35,18 +54,42 @@ public protocol FardeskService: Sendable {
     func hiddenSessions() async throws -> [HiddenSession]
     /// `message` is the feedback of a plan answered with `revise`; nil for every other decision.
     func decide(sessionID: String, requestID: String, decision: PermissionDecision, message: String?) async throws
-    func answer(sessionID: String, requestID: String, option: String) async throws
+    /// `answers` (one per question) are sent only to a machine with "question-parts", `notes` only to one with
+    /// "question-notes"; `option` is then the first answer.
+    func answer(sessionID: String, requestID: String, request: AnswerRequest) async throws
+    /// "Chat about this": hands the question to the chat, with an optional first line to Claude. Needs "question-notes".
+    func chatAboutQuestion(sessionID: String, requestID: String, message: String?) async throws
     func answerDialog(sessionID: String, requestID: String, answer: String) async throws
+    /// The dialog no request describes, read from the chat's terminal (feature "screen-dialogs"); its text goes to the
+    /// card only, never into a notification, a log, telemetry or a report.
+    func screenDialog(sessionID: String) async throws -> ScreenDialogResult
+    /// Types the chosen digit, only into the very dialog the card showed (`conflict` otherwise, nothing typed).
+    func answerScreenDialog(sessionID: String, _ request: ScreenDialogAnswerRequest) async throws
     func newSession(_ request: NewSessionRequest) async throws -> ActionResult
     func notifications() async throws -> NotificationState
     func pauseNotifications(minutes: Int) async throws -> NotificationState
     func coordinatorState() async throws -> CoordinatorState
     func askCoordinator(prompt: String) async throws -> ActionResult
+    /// Asks macOS (once) whether the daemon may drive Ghostty, and answers what it found.
+    func probeGhostty() async throws -> GhosttyProbeResult
 }
 
 extension FardeskAPI: FardeskService {}
 
 extension FardeskService {
+    /// The upload when nobody shows its progress.
+    public func uploadAttachment(sessionID: String, data: Data, mediaType: String, filename: String?) async throws -> AttachmentResult {
+        try await uploadAttachment(sessionID: sessionID, data: data, mediaType: mediaType, filename: filename) { _ in }
+    }
+
+    public func answer(sessionID: String, requestID: String, option: String) async throws {
+        try await answer(sessionID: sessionID, requestID: requestID, request: AnswerRequest(option: option))
+    }
+
+    public func answer(sessionID: String, requestID: String, option: String, answers: [String]?) async throws {
+        try await answer(sessionID: sessionID, requestID: requestID, request: AnswerRequest(option: option, answers: answers))
+    }
+
     public func decide(sessionID: String, requestID: String, decision: PermissionDecision) async throws {
         try await decide(sessionID: sessionID, requestID: requestID, decision: decision, message: nil)
     }
