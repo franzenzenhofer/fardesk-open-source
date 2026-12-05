@@ -2,7 +2,7 @@
 
 # Fardesk - fast iPhone app to manage your Claude sessions
 
-[![Version 4.6](https://img.shields.io/badge/version-4.6-blue)](https://github.com/franzenzenhofer/fardesk-open-source)
+[![Version 4.43](https://img.shields.io/badge/version-4.43-blue)](https://github.com/franzenzenhofer/fardesk-open-source)
 [![iOS 26](https://img.shields.io/badge/iOS-26-000000?logo=apple&logoColor=white)](https://developer.apple.com/ios/)
 [![macOS 26](https://img.shields.io/badge/macOS-26-000000?logo=apple&logoColor=white)](https://developer.apple.com/macos/)
 [![Swift 6.2](https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white)](https://swift.org)
@@ -22,13 +22,27 @@ everything runs on your own machines inside your own Tailscale network.
 Site: https://fardesk.franzai.com - Source: https://github.com/franzenzenhofer/fardesk-open-source
 
 <p>
-  <img src="docs/screenshots/01-machines-light.png" alt="Every session on every machine in one list" width="24%">
-  <img src="docs/screenshots/02-chat-thumbnail-light.png" alt="A session chat with an attached picture" width="24%">
-  <img src="docs/screenshots/03-question-light.png" alt="A session asks a question, answered with one tap" width="24%">
-  <img src="docs/screenshots/05-coordinator-light.png" alt="The Coordinator says which session needs you" width="24%">
+  <img src="docs/screenshots/01-pocket.png" alt="Your AI coders. In your pocket. Every Claude Code session on every computer you own, in one list" width="32%">
+  <img src="docs/screenshots/02-live.png" alt="They build. You watch live. A working session with its task list" width="32%">
+  <img src="docs/screenshots/03-allow.png" alt="It asks. You say yes. Allow a command with one tap" width="32%">
+</p>
+<p>
+  <img src="docs/screenshots/04-answer.png" alt="Answer from anywhere. A question from Claude with answer options to tap" width="32%">
+  <img src="docs/screenshots/05-plan.png" alt="Approve the plan. Ship it. A plan with its approve buttons" width="32%">
+  <img src="docs/screenshots/06-private.png" alt="Your machines. Your network. The list of computers in dark mode" width="32%">
 </p>
 
-*Screenshots show demo data from three made-up machines, not real work.*
+*The screens in the pictures show demo data from made-up machines, not real work.*
+
+## You need a free Tailscale account
+
+Fardesk works only over [Tailscale](https://tailscale.com), and Tailscale handles the security: it encrypts and
+authenticates every connection between your phone and your computers. There is no Fardesk server, no Fardesk account
+and no other way in.
+
+**[Create your free Tailscale account](https://login.tailscale.com/start)**, then install Tailscale on every computer and on the phone and sign
+in with the same account everywhere. Tailscale's Personal plan is free for personal, non-commercial use; work use
+follows [Tailscale's pricing](https://tailscale.com/pricing).
 
 ## Read this first: security model
 
@@ -80,8 +94,9 @@ Then follow AGENT-INSTALL.md and all security best practices. Ask me which of my
 and which one is always on.
 ```
 
-The agent follows [AGENT-INSTALL.md](AGENT-INSTALL.md). You do the few things only you can do: log in to
-Tailscale, sign in to Xcode with your Apple account, trust the app on your phone, scan one QR code. The manual
+The agent follows [AGENT-INSTALL.md](AGENT-INSTALL.md). You do the few things only you can do: create a free
+[Tailscale account](https://login.tailscale.com/start) and log in to Tailscale, scan one QR code, and, only if you build the app yourself,
+sign in to Xcode with your Apple account and trust the app on your phone. The manual
 version is the same file read by a person.
 
 ### One command on one computer
@@ -128,11 +143,13 @@ list is in [AGENT-INSTALL.md](AGENT-INSTALL.md#remove-fardesk).
 
 ## Requirements
 
-- A Mac with Xcode (the project targets iOS 26 and macOS 26, Swift 6) to build the app. There is no App Store
-  build: the app is yours, under your bundle id, and talks to your machines.
-- An Apple account. A free account works, but the app must be reinstalled every 7 days and has no push
-  notifications. A paid developer account gives push and TestFlight.
-- Tailscale on every computer and on the phone: https://tailscale.com
+- A free Tailscale account, and Tailscale on every computer and on the phone, all signed in to that account.
+  Required: Fardesk works only over Tailscale. Create the account at https://login.tailscale.com/start
+- An iPhone, iPad or Mac with iOS 26, iPadOS 26 or macOS 26 for the app. The App Store version (free) was submitted
+  to Apple in December 2026 and is in review; until it is live, build the app yourself.
+- Only for your own build of the app: a Mac with Xcode (the project targets iOS 26 and macOS 26, Swift 6) and an
+  Apple account. A free account works, but the app must be reinstalled every 7 days and has no push notifications.
+  A paid developer account gives push and TestFlight.
 - Node 22 or later on every computer that runs a daemon.
 - Claude Code installed and logged in on every computer: https://code.claude.com
 - Optional: one always-on machine (a small Linux server or a Mac) as the hub, so the phone talks to one address.
@@ -254,9 +271,10 @@ for example from `claude setup-token`), the chat gets that token; otherwise the 
 **Will it break with the next Claude Code release?**
 It can. See "What it does not do".
 
-**Why do I have to build the app myself?**
-It is your app under your bundle id talking to your machines. There is no shared backend an App Store build
-could use for push.
+**Do I have to build the app myself?**
+Not once the App Store version is live (submitted to Apple in December 2026, in review). It talks only to your own
+computers over Tailscale; its push goes through the optional push relay, which forwards notifications that are
+sealed on your computer and cannot read them. You can always build the app yourself from this repository instead.
 
 **Did an agent really install it?**
 The install file is written for an agent and is tested by having a fresh Claude Code session follow only that
