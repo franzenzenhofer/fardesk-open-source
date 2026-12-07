@@ -92,7 +92,7 @@ async function presentCode(context: CommandContext, link: string): Promise<() =>
   return () => screen.close();
 }
 
-const NOT_A_TERMINAL = "stdout is not a terminal, so the pairing code is not printed (an agent or a log would keep it): run `fardeskd pair --show` to open it on this computer's screen, or use 'Pair another device' in the Fardesk app";
+const NOT_A_TERMINAL = "stdout is not a terminal, so the pairing code is not printed (an agent or a log would keep it): run `fardeskd pair --show` to open it on this computer's screen, let the person run `fardeskd pair` in a terminal of their own on this computer (an SSH session works), or use 'Pair another device' in the Fardesk app";
 
 /** Plain mode prints the link and the QR code: only into a terminal someone looks at. */
 function requireTerminal(context: CommandContext): void {

@@ -6,6 +6,19 @@ All notable changes to Fardesk are in this file. The format follows
 minor number, a fix the patch number, and every release ships a higher version than the one before.
 The daemon, the app and the command-line tool share one version and are updated together.
 
+## [4.43.2] - 2026-12-07
+
+### Added
+- The install steps live in one file, docs/INSTALL.md: six steps from Tailscale to notifications, each with its command and how you know it worked. The README, AGENT-INSTALL.md and the website show the same text.
+- Every public release carries its signed daemon package as a GitHub release named after the version; `bash scripts/setup.sh` and `fardeskd update` download it from the repository the checkout was cloned from and check the signature. No setting is needed.
+- The setup ends with a short "Next" list: the PATH line for `fardeskd` when it is missing, pairing, notifications, another computer.
+
+### Fixed
+- A fresh clone could not install: the setup asked for a release source that was only set on the publisher's machines. An install from 4.43.0 or 4.43.1 whose `fardeskd update` stops with "no release source is set" updates once with `git pull && bash scripts/update.sh` in its checkout.
+- The setup no longer says Tailscale is off on a Mac that has only the Tailscale app (no `tailscale` command on PATH).
+- On a computer without a screen (a server, an SSH session) the setup prints the pairing QR code into the terminal instead of stopping with "pairing failed".
+- The README no longer says the App Store app is in review: it is out for iPhone and iPad; the Mac app is in review.
+
 ## [4.43.0] - 2026-12-04
 
 ### Added

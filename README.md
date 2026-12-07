@@ -34,15 +34,112 @@ Site: https://fardesk.franzai.com - Source: https://github.com/franzenzenhofer/f
 
 *The screens in the pictures show demo data from made-up machines, not real work.*
 
-## You need a free Tailscale account
+## Install in 6 steps
 
-Fardesk works only over [Tailscale](https://tailscale.com), and Tailscale handles the security: it encrypts and
-authenticates every connection between your phone and your computers. There is no Fardesk server, no Fardesk account
-and no other way in.
+<!-- generated:steps from docs/INSTALL.md: edit the steps there, not here -->
+You need:
 
-**[Create your free Tailscale account](https://login.tailscale.com/start)**, then install Tailscale on every computer and on the phone and sign
-in with the same account everywhere. Tailscale's Personal plan is free for personal, non-commercial use; work use
-follows [Tailscale's pricing](https://tailscale.com/pricing).
+- A Mac or a Linux computer with Claude Code. This is where your sessions run and where the small Fardesk daemon goes.
+- An iPhone or iPad with iOS 26 or iPadOS 26. The Mac app (macOS 26) is in App Store review; until it is out, the Mac app is built from the source with [AGENT-INSTALL.md](https://github.com/franzenzenhofer/fardesk-open-source/blob/main/AGENT-INSTALL.md).
+- A free [Tailscale account](https://login.tailscale.com/start). Fardesk works only over Tailscale.
+
+About 10 minutes. Steps 1 to 3 you may have done already.
+
+### 1. Put Tailscale on the computer and the phone
+
+Install [Tailscale](https://tailscale.com/download) on the computer and the Tailscale app on the phone, and sign in on both with the same account. On a Mac the Tailscale app is enough.
+
+Then open the [Tailscale admin console](https://login.tailscale.com/admin/machines), click the "..." of the computer and choose **Disable key expiry**, so the computer does not drop off your network after a few months.
+
+Done when: both show **Connected**.
+
+### 2. Check Node, git and Claude Code on the computer
+
+Run these in a terminal on the computer:
+
+```
+node --version
+git --version
+claude --version
+```
+
+Node must be 22.13 or newer: get it from [nodejs.org](https://nodejs.org). No git on a Mac: run `xcode-select --install`. No Claude Code: install it from [code.claude.com](https://code.claude.com), then run `claude` once and log in.
+
+Done when: all three print a version.
+
+### 3. Get the app
+
+Install [Fardesk from the App Store](https://apps.apple.com/app/id6835099723) on the iPhone or iPad. It is free.
+
+Done when: the app opens and says **Connected to Tailscale**. If it says Tailscale is off, turn Tailscale on in the Tailscale app.
+
+### 4. Install the daemon on the computer
+
+Run this in a terminal on the computer:
+
+```
+git clone https://github.com/franzenzenhofer/fardesk-open-source.git
+cd fardesk-open-source
+bash scripts/setup.sh --check
+bash scripts/setup.sh
+```
+
+The check changes nothing and lists what is missing. The setup downloads the signed release, checks its signature and installs the daemon `fardeskd` so that it starts with the computer. It shows the exact lines it wants to add to your Claude Code settings and asks: answer `y`. If it finds more Claude homes, it asks about them too. At the end it lists what is left to do, for example one line that puts `fardeskd` on your PATH.
+
+Done when: the setup ends with **all good** and a QR code opens on the screen.
+
+### 5. Pair the phone
+
+Point the app at the QR code (on the first start the camera is already on). The code works once, for 2 minutes. For a new one, run this on the computer:
+
+```
+fardeskd pair --show
+```
+
+On a computer without a screen (a server, or over SSH), run `fardeskd pair` in a terminal there: it prints the QR code into the terminal. The Mac app has no camera: run `fardeskd pair` in a terminal and paste the link it prints into **Pair with a link**.
+
+Done when: the computer appears in the app with its sessions.
+
+### 6. Turn on notifications
+
+Allow notifications when the app asks. Then open **Settings**, **Notifications** and turn on **Notifications through the Fardesk relay**. The relay passes on sealed notifications: only your phone can read them.
+
+Done when: a session that needs you sends a notification.
+
+### Add another computer
+
+Do steps 1, 2 and 4 on the other computer. Then in the app open **Settings**, **Machines**, **Add machine** and scan its code. Each computer is paired on its own; one always-on computer as a hub for the others is the advanced setup in [AGENT-INSTALL.md](https://github.com/franzenzenhofer/fardesk-open-source/blob/main/AGENT-INSTALL.md).
+
+### Update and remove
+
+```
+fardeskd update
+fardeskd status
+fardeskd uninstall --dry-run
+fardeskd uninstall
+```
+
+`update` installs the newest signed release, `status` shows whether the daemon runs and where it listens, `uninstall --dry-run` lists what an uninstall would remove and `uninstall` removes Fardesk from this computer (run it in a terminal of your own, not from a chat that Fardesk started). Your chats and project folders are never touched.
+<!-- /generated:steps -->
+
+### Let Claude Code do it
+
+Instead of steps 4 and 5 by hand, paste this into Claude Code on the computer. It reviews the code first and asks
+before it installs anything, then follows [AGENT-INSTALL.md](AGENT-INSTALL.md), which also covers several computers,
+a hub and your own build of the app.
+
+<!-- generated:agent-prompt from docs/INSTALL.md: edit the steps there, not here -->
+```text
+Set up Fardesk for me: https://github.com/franzenzenhofer/fardesk-open-source
+This is an external open-source repository, so work carefully and precisely. Before you install anything:
+clone it, read AGENT-INSTALL.md and every script it runs, do a code review and a security review of what will
+run on my computers, and check that it fits my setup. Tell me what you found and wait for my OK.
+Then follow AGENT-INSTALL.md and all security best practices. Ask me which of my computers it should cover
+and which one is always on.
+```
+<!-- /generated:agent-prompt -->
+
+What `fardeskd uninstall` removes and what it keeps, path by path: [AGENT-INSTALL.md](AGENT-INSTALL.md#remove-fardesk).
 
 ## Read this first: security model
 
@@ -80,78 +177,14 @@ user, by design. The rules that keep it safe for one person:
 
 Full detail, limits and how to report a problem: [SECURITY.md](SECURITY.md).
 
-## Install with your agent
-
-Fardesk is made to be set up by Claude Code. Paste this into Claude Code on the computer you want as your main
-machine:
-
-```text
-Set up Fardesk for me: https://github.com/franzenzenhofer/fardesk-open-source
-This is an external open-source repository, so work carefully and precisely. Before you install anything:
-clone it, read AGENT-INSTALL.md and every script it runs, do a code review and a security review of what will
-run on my computers, and check that it fits my setup. Tell me what you found and wait for my OK.
-Then follow AGENT-INSTALL.md and all security best practices. Ask me which of my computers it should cover
-and which one is always on.
-```
-
-The agent follows [AGENT-INSTALL.md](AGENT-INSTALL.md). You do the few things only you can do: create a free
-[Tailscale account](https://login.tailscale.com/start) and log in to Tailscale, scan one QR code, and, only if you build the app yourself,
-sign in to Xcode with your Apple account and trust the app on your phone. The manual
-version is the same file read by a person.
-
-### One command on one computer
-
-If you only want the daemon on the computer in front of you (for example to use the App Store app), clone the
-repository and run the guided setup. The GitHub repository is the only source: nothing is installed from a package
-registry, and the daemon updates itself from the same repository.
-
-```bash
-git clone https://github.com/franzenzenhofer/fardesk-open-source.git && cd fardesk-open-source
-bash scripts/setup.sh --check    # changes nothing, reports what is missing
-bash scripts/setup.sh            # doctor, install with safe defaults, Claude homes, hooks (diff + yes/no), pairing QR
-fardeskd update                  # later: fetch the newest release from the repository and reinstall
-```
-
-The setup checks Node, Claude Code and Tailscale, installs the daemon as a launchd agent (macOS) or a systemd user
-unit (Linux) with bypass off, the Coordinator limited (no shell, no approvals) and generic push text, lists the
-Claude homes it finds, shows the exact change to your Claude settings and asks before writing it, then opens the
-pairing QR code on your screen.
-
-### Remove Fardesk
-
-One command removes Fardesk from a computer. Run it in a terminal of your own, not from a chat the daemon started
-(it refuses there: stopping the daemon would end that chat and the uninstall with it).
-
-```bash
-fardeskd uninstall --dry-run       # changes nothing, lists what it found, what it would do and what it keeps
-fardeskd uninstall                 # the same list, one question, then it removes; keeps the config and the pairing
-fardeskd uninstall --yes --purge   # no question, removes everything, the config and the pairing too
-bash scripts/uninstall.sh          # from the clone: the same command, also when `fardeskd` is gone already
-```
-
-By default it stops and removes the service (the launchd agent or the systemd user unit), removes Fardesk's own
-hooks from every Claude home (your other settings stay as they are, a backup is written next to the file), removes
-`crossSessionInbound` where `fardeskd cross-session accept` set it, and removes the `fardeskd` command, the program
-folder (`~/.local/share/fardeskd`) and the Node.js copy it installed (`~/.local/share/fardeskd-node`). It keeps the
-config folder `~/.config/fardesk` (master token, keys) and the state folder `~/.local/state/fardesk` (paired
-devices, push keys, logs), says so and prints the `rm -r` line that removes them: a new install uses them again and
-your phone stays paired. `--purge` (or a yes to its second question) removes them too. Each path is checked before
-it is removed: it must be inside your home folder, have the expected name and not be a symbolic link; anything else
-is listed as "left alone". A second run changes nothing. It does not touch the repository checkout, the backups of
-your Claude settings, your chats, project folders, or the app on your phone (remove the computer there). The full
-list is in [AGENT-INSTALL.md](AGENT-INSTALL.md#remove-fardesk).
-
 ## Requirements
 
-- A free Tailscale account, and Tailscale on every computer and on the phone, all signed in to that account.
-  Required: Fardesk works only over Tailscale. Create the account at https://login.tailscale.com/start
-- An iPhone, iPad or Mac with iOS 26, iPadOS 26 or macOS 26 for the app. The App Store version (free) was submitted
-  to Apple in December 2026 and is in review; until it is live, build the app yourself.
-- Only for your own build of the app: a Mac with Xcode (the project targets iOS 26 and macOS 26, Swift 6) and an
-  Apple account. A free account works, but the app must be reinstalled every 7 days and has no push notifications.
-  A paid developer account gives push and TestFlight.
-- Node 22 or later on every computer that runs a daemon.
-- Claude Code installed and logged in on every computer: https://code.claude.com
+The install steps above list what you need. In addition:
+
+- Only for your own build of the app (the Mac app until it is out of App Store review): a Mac with Xcode (the project
+  targets iOS 26 and macOS 26, Swift 6) and an Apple account. A free account works, but the app must be reinstalled
+  every 7 days and has no push notifications. A paid developer account gives push and TestFlight.
+- Linux: systemd, for the user service the daemon runs as.
 - Optional: one always-on machine (a small Linux server or a Mac) as the hub, so the phone talks to one address.
 - Optional: tmux or Ghostty, so Fardesk can type into sessions you started in a terminal.
 
@@ -272,9 +305,11 @@ for example from `claude setup-token`), the chat gets that token; otherwise the 
 It can. See "What it does not do".
 
 **Do I have to build the app myself?**
-Not once the App Store version is live (submitted to Apple in December 2026, in review). It talks only to your own
-computers over Tailscale; its push goes through the optional push relay, which forwards notifications that are
-sealed on your computer and cannot read them. You can always build the app yourself from this repository instead.
+No, for iPhone and iPad: [Fardesk is on the App Store](https://apps.apple.com/app/id6835099723), free. The Mac app is
+in App Store review; until it is out, build it yourself with [AGENT-INSTALL.md](AGENT-INSTALL.md). The App Store app
+talks only to your own computers over Tailscale; its push goes through the optional push relay, which forwards
+notifications that are sealed on your computer and cannot read them. You can always build the app yourself from this
+repository instead.
 
 **Did an agent really install it?**
 The install file is written for an agent and is tested by having a fresh Claude Code session follow only that

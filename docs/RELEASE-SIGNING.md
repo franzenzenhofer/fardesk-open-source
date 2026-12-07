@@ -103,21 +103,25 @@ the tag or branch), the package of exactly that version comes from the release s
 Refusals (each stops the run; nothing is installed and, for `update.sh`, the checkout does not move): every refusal of the
 update route above (no signature, unreadable, another package, unknown key, bad signature, signed for another version), and:
 
-- `no release source is set: FARDESK_RELEASE_SOURCE names the folder (or file:// URL) that holds <version>/release.tgz and its release-signature.json`
+- `no release source is set: FARDESK_RELEASE_SOURCE names the folder, file:// or https:// URL that holds <version>/release.tgz and its release-signature.json`
 - `the release source has no package of version <v> (<folder>/<v>/release.tgz is missing)`
-- `the release source <source> is not supported: only a local folder or a file:// URL so far`
+- `the release source <source> is not supported: only a local folder, a file:// or an https:// URL`
 - `the repository asks for version <v>, but the package is version <w>`
 - `the package is version <v>, older than the installed version <w>: an older version installs only when it is named (fardeskd update <tag>)`
 - `the publisher keys this computer trusts could not be read, nothing was updated: ...` (for example a malformed key line)
 
-**The release source** (`FARDESK_RELEASE_SOURCE`, in the environment or in `fardesk.env`) is a local folder or a `file://`
-URL laid out as `<source>/<version>/release.tgz` and `<source>/<version>/release-signature.json`, the layout the publisher's
-release keeps its packages in. Fetching is one function, `release_fetch` in `scripts/lib/signed-release.sh`. Where the
-publisher's packages live for everybody is not decided yet: assets of the public release tag on GitHub are the proposal. That
-variant needs a tag on the public repository named after its version (the download path is then
-`https://github.com/<owner>/<repo>/releases/download/<version>/<file>`, the same layout), the release to upload both files
-to it, `release_fetch` to download an `https://` source (with a size limit), and a default source derived from the
-checkout's remote, so a public install needs no setting.
+**The release source.** By default it is the GitHub release named after the version on the repository the checkout
+was cloned from: for a clone of `https://github.com/<owner>/<repo>` the package is
+`https://github.com/<owner>/<repo>/releases/download/<version>/release.tgz` with `release-signature.json` next to it.
+Every public release attaches both files (`attach-package.sh`, run by the release), so a public install needs no
+setting. `FARDESK_RELEASE_SOURCE` (in the environment or in `fardesk.env`) replaces the default: a local folder, a
+`file://` URL or an `https://` URL laid out as `<source>/<version>/release.tgz` and
+`<source>/<version>/release-signature.json`. Downloads are https only (also after a redirect), at most 50 MB, and a
+checkout whose origin is not a GitHub repository needs the setting. Fetching is one function, `release_fetch` in
+`scripts/lib/signed-release.sh`; the default comes from `release_source` there. More refusals:
+
+- `no release source: FARDESK_RELEASE_SOURCE is not set and the origin remote (<url>) is not a GitHub repository`
+- `the release source has no package of version <v> (download of <url> failed)`
 
 What the check covers and what not: the daemon that is installed is exactly the publisher's package. The scripts of the
 checkout itself (`setup.sh`, the hook and home steps) still come from git: `update.sh` moves the checkout only after the

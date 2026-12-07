@@ -61,8 +61,8 @@ configured() { [[ -f "$CONFIG" ]]; }
 doctor() {
   say "== Doctor"
   doctor_node
-  command -v git > /dev/null 2>&1 && ok "git found" || problem "git is missing (updates come from the repository)"
-  command -v npm > /dev/null 2>&1 && ok "npm found (it only builds this checkout from its locked dependencies)" || problem "npm is missing (it ships with Node)"
+  command -v git > /dev/null 2>&1 && ok "git found" || problem "git is missing (updates come from the repository): on a Mac run \`xcode-select --install\`, on Linux install the git package"
+  command -v npm > /dev/null 2>&1 && ok "npm found (it only builds this checkout from its locked dependencies)" || problem "npm is missing (it ships with Node from https://nodejs.org)"
   doctor_claude_and_tailscale
   doctor_ghostty
   doctor_tmux
@@ -102,7 +102,7 @@ service() {
 # stops the run before anything is installed.
 RELEASE_DIR=""
 signed_package() {
-  local trust=0 version dir reason
+  local trust=0 version dir reason source
   release_trust "$INSTALL_DIR" "$REPO_ROOT" || trust=$?
   case "$trust" in
     0) ;;
@@ -122,7 +122,9 @@ signed_package() {
     dir="$PACKAGE"
   else
     mkdir -p "$REPO_ROOT/trash" && dir="$(mktemp -d "$REPO_ROOT/trash/release-XXXXXX")" || die "no folder for the release package in $REPO_ROOT/trash"
-    reason="$(release_fetch "${FARDESK_RELEASE_SOURCE:-}" "$version" "$dir" 2>&1)" ||
+    source="$(release_source "$REPO_ROOT" 2>&1)" ||
+      die "the signed package of version $version has no source, nothing was installed: $source"
+    reason="$(release_fetch "$source" "$version" "$dir" 2>&1)" ||
       die "the signed package of version $version could not be fetched, nothing was installed: $reason"
   fi
   # This checkout's version is the owner's own choice, so it may be older than an installed daemon.
@@ -143,11 +145,57 @@ hooks() {
   setup_hooks_step
 }
 
+# Where the pairing QR code can be shown: "screen" (a picture on this computer's screen), "terminal" (printed into the
+# terminal the person runs this in: a computer without a screen, or an SSH session) or "none".
+pair_place() {
+  if [[ -z "${SSH_CONNECTION:-}" ]]; then
+    [[ "$(uname -s)" == "Darwin" ]] && { echo screen; return; }
+    [[ -n "${DISPLAY:-}" || -n "${WAYLAND_DISPLAY:-}" ]] && { echo screen; return; }
+  fi
+  [[ -t 1 ]] && { echo terminal; return; }
+  echo none
+}
+
+PAIRED=0
 pair() {
   [[ "$CHECK_ONLY" -eq 1 || "$NO_PAIR" -eq 1 || "$UPDATE" -eq 1 || "$FAILED" -ne 0 ]] && return
   say "== Pairing"
-  say "The QR code opens as a picture on this screen. Scan it in the Fardesk app (Settings, Add machine). It is open 2 minutes."
-  fd pair --show || problem "pairing failed: a computer without a screen is paired from an app that is already paired (Settings, Pair another device)"
+  case "$(pair_place)" in
+    screen)
+      say "The QR code opens as a picture on this screen. Scan it in the Fardesk app (first start, or Settings, Machines, Add machine). It is open 2 minutes."
+      fd pair --show && PAIRED=1 || problem "pairing did not finish: run \`fardeskd pair --show\` for a new code"
+      ;;
+    terminal)
+      say "This computer has no screen to show a picture on, so the QR code is printed here. Scan it in the Fardesk app (first start, or Settings, Machines, Add machine). It is open 2 minutes."
+      fd pair && PAIRED=1 || problem "pairing did not finish: run \`fardeskd pair\` in a terminal on this computer for a new code"
+      ;;
+    *) problem "no screen and no terminal to show the pairing code: run \`fardeskd pair\` in a terminal on this computer (an SSH session works)" ;;
+  esac
+}
+
+# The few things a person still has to do, as one short block at the very end where nobody misses them.
+next_steps() {
+  [[ "$CHECK_ONLY" -eq 1 || "$UPDATE" -eq 1 ]] && return
+  installed || return 0
+  say ""
+  say "== Next"
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *)
+      say "- The command fardeskd is in ~/.local/bin, which is not on your PATH. Add it, then open a new terminal:"
+      if [[ "${SHELL:-}" == */zsh ]]; then say "    echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc"; else say "    echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc"; fi
+      ;;
+  esac
+  if [[ "$HOOKS_DECLINED" -eq 1 ]]; then
+    say "- The hooks were not installed, so the pairing QR code was not shown. Run this again and answer y, or: bash scripts/setup.sh --approve-hooks"
+  elif [[ "$PAIRED" -eq 0 && "$NO_PAIR" -eq 0 && "$FAILED" -ne 0 ]]; then
+    say "- Pair the app when the problems above are fixed: fardeskd pair --show (or fardeskd pair in a terminal on a computer without a screen)"
+  elif [[ "$PAIRED" -eq 0 ]]; then
+    say "- Pair the app: fardeskd pair --show (or fardeskd pair in a terminal on a computer without a screen)"
+  fi
+  say "- In the app: allow notifications, then turn on Settings, Notifications, the Fardesk relay."
+  say "- Another computer: run this setup there, then in the app Settings, Machines, Add machine."
+  say "- Later: fardeskd update (newest release), fardeskd status (health), fardeskd uninstall (remove)."
 }
 
 doctor
@@ -156,4 +204,5 @@ service
 homes
 hooks
 pair
+next_steps
 setup_finish

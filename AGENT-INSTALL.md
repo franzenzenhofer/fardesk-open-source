@@ -5,6 +5,7 @@ by hand: run the same commands, and do the steps marked HUMAN.
 
 ## What the user pastes into Claude Code
 
+<!-- generated:agent-prompt from docs/INSTALL.md: edit the steps there, not here -->
 ```text
 Set up Fardesk for me: https://github.com/franzenzenhofer/fardesk-open-source
 This is an external open-source repository, so work carefully and precisely. Before you install anything:
@@ -13,6 +14,7 @@ run on my computers, and check that it fits my setup. Tell me what you found and
 Then follow AGENT-INSTALL.md and all security best practices. Ask me which of my computers it should cover
 and which one is always on.
 ```
+<!-- /generated:agent-prompt -->
 
 ## Before you install: review it (the user asked for this)
 
@@ -32,19 +34,28 @@ This repository is external code for the user. Do not install or run anything fr
 ## Quick path: one computer, one command
 
 When the user wants the daemon on this computer only (the usual case with the App Store app), after the review
-above and their OK:
+above and their OK, follow the steps in [docs/INSTALL.md](docs/INSTALL.md), the one source of the install steps (the
+README and the website show the same text). For an agent this means:
 
-1. `bash scripts/setup.sh --check`: changes nothing, lists what is missing (Node 22+, Claude Code, Tailscale).
-   HUMAN: install and log in whatever it names; disable Tailscale key expiry for this computer (see Step 0).
-2. `bash scripts/setup.sh`: installs the daemon from this checkout (launchd on macOS through the detached install,
-   systemd user unit on Linux) with the safe defaults, lists the Claude homes it finds, prints the diff for the Claude
-   settings and asks yes or no, then opens the pairing QR code on the screen. Without a terminal it stops at the
-   hooks and homes; rerun with `--approve-hooks` and `--add-homes` only after the user has read the diff.
-3. HUMAN: scan the QR code in the app within 2 minutes.
-4. Later updates: `fardeskd update` (or `bash scripts/update.sh`). It fetches the repository the install was made
-   from, moves the checkout to the newest `main` (or to a branch or tag you name), refuses a checkout with local
-   changes, and reinstalls the service. The repository on GitHub is the only source; nothing comes from a package
-   registry.
+1. `bash scripts/setup.sh --check`: changes nothing, lists what is missing (Node 22.13+, git, npm, Claude Code,
+   Tailscale). HUMAN: install and log in whatever it names; disable Tailscale key expiry for this computer (Step 0).
+2. `bash scripts/setup.sh`: downloads the signed release package of the checkout's version from the GitHub release of
+   the repository it was cloned from, has the daemon check the signature, and installs it (launchd on macOS through
+   the detached install, a systemd user unit on Linux) with the safe defaults. It lists the Claude homes it finds,
+   prints the diff for the Claude settings and asks yes or no. Without a terminal it stops at the hooks and homes;
+   rerun with `--approve-hooks` and `--add-homes` only after the user has read the diff, and with `--no-pair`.
+3. Pairing never goes through you: the code must not enter your output. HUMAN: run `fardeskd pair --show` on a
+   computer with a screen, or `fardeskd pair` in their own terminal on a computer without one (also over SSH), and
+   scan the code in the app within 2 minutes.
+4. HUMAN, in the app: allow notifications and turn on Settings, Notifications, the Fardesk relay. A computer without
+   its own push key needs nothing more.
+5. Later updates: `fardeskd update` (or `bash scripts/update.sh`). It fetches the repository the install was made
+   from, checks the signed package of the newest version, moves the checkout to the newest `main` (or to a branch or
+   tag you name), refuses a checkout with local changes, and reinstalls the service. The repository on GitHub is the
+   only source; nothing comes from a package registry.
+
+A second computer: the same steps there, then in the app Settings, Machines, Add machine. A hub needs the full flow
+below (`fardesk.env` with SSH access to every machine); the app cannot link a hub.
 
 The sections below are the full flow for several computers, a hub and an own build of the app.
 
@@ -172,8 +183,9 @@ Check: `xcodebuild` finishes without error and the app is installed on the phone
 
 `bash scripts/setup/50-pair.sh` runs `fardeskd pair --show`: the QR code of the hub (or of the one machine, if there is no hub)
 opens as a picture on that machine's screen and is never printed, so it does not enter your output. A machine without a
-screen (a headless hub) refuses: then the user pairs from an app that is already paired (Settings, Pair another device),
-which shows the code on its own screen.
+screen (a headless hub) refuses: then the user runs `fardeskd pair` in their own terminal there (an SSH session works;
+it prints the code into that terminal, never into yours), or pairs from an app that is already paired (Settings, Pair
+another device), which shows the code on its own screen.
 
 HUMAN: open the app and scan the QR code. The pairing window lives 2 minutes, only while the command runs, and takes one device.
 

@@ -53,7 +53,9 @@ if [[ "$SIGNED" -eq 1 ]]; then
   # A ref named on purpose may be older than the installed version (the owner's way back); the default branch may not.
   ALLOW=()
   [[ $# -ge 1 ]] && ALLOW=(--allow-older)
-  reason="$(release_fetch "${FARDESK_RELEASE_SOURCE:-}" "$WANTED" "$PACKAGE_DIR" 2>&1)" ||
+  source="$(release_source "$ROOT" 2>&1)" ||
+    { echo "ERROR    the signed package of $REF has no source, nothing was updated: $source" >&2; exit 1; }
+  reason="$(release_fetch "$source" "$WANTED" "$PACKAGE_DIR" 2>&1)" ||
     { echo "ERROR    the signed package of $REF could not be fetched, nothing was updated: $reason" >&2; exit 1; }
   release_verify "$PACKAGE_DIR" "$WANTED" ${ALLOW[@]+"${ALLOW[@]}"} ||
     { echo "ERROR    the package of version $WANTED was not installed, nothing was updated: $RELEASE_LINE" >&2; exit 1; }

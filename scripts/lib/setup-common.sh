@@ -27,6 +27,7 @@ ARGS=()
 FAILED=0
 APPROVE_HOOKS=0
 ADD_HOMES=0
+HOOKS_DECLINED=0
 DAEMON_RUN=()
 SCOPE=""
 
@@ -100,9 +101,19 @@ doctor_node() {
   if fardesk_version_at_least "$have" "$minimum"; then ok "node v$have"; else problem "node v$have is too old, $minimum or newer is needed (the daemon runs on it): https://nodejs.org"; fi
 }
 
+# The command line tool inside the macOS Tailscale app, the same one the daemon falls back to (MAC_APP_CLI in
+# daemon/fardeskd/src/config/tailscale.ts): a Mac with only the Tailscale app has no `tailscale` on PATH.
+TAILSCALE_MAC_APP_CLI="${FARDESK_TAILSCALE_MAC_APP_CLI:-/Applications/Tailscale.app/Contents/MacOS/Tailscale}"
+
+# 0 when one of the Tailscale commands the daemon uses says Tailscale is up and logged in.
+tailscale_is_up() {
+  tailscale status > /dev/null 2>&1 && return 0
+  [[ "$(uname -s)" == "Darwin" && -x "$TAILSCALE_MAC_APP_CLI" ]] && "$TAILSCALE_MAC_APP_CLI" status > /dev/null 2>&1
+}
+
 doctor_claude_and_tailscale() {
-  if claude --version > /dev/null 2>&1; then ok "claude $(claude --version 2>&1 | head -1)"; else problem "Claude Code is missing or not working: install it and log in once"; fi
-  if tailscale status > /dev/null 2>&1; then ok "tailscale is up"; else problem "Tailscale is not running or not logged in on this computer"; fi
+  if claude --version > /dev/null 2>&1; then ok "claude $(claude --version 2>&1 | head -1)"; else problem "Claude Code is missing or not working: install it from https://code.claude.com, then run \`claude\` once and log in"; fi
+  if tailscale_is_up; then ok "tailscale is up"; else problem "Tailscale is not running or not logged in on this computer: install it from https://tailscale.com/download, sign in, and check that it says Connected"; fi
 }
 
 doctor_ghostty() {
@@ -127,6 +138,7 @@ setup_hooks_step() {
   else
     say "The hooks above are not installed: chats are listed but get no live state. Run again with --approve-hooks to install them."
     FAILED=1
+    HOOKS_DECLINED=1
   fi
 }
 

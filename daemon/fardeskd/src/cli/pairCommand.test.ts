@@ -78,6 +78,7 @@ describe("fardeskd pair", () => {
     const text = [...io.out, ...io.err].join("\n");
     expect(text).toContain("fardeskd pair --show");
     expect(text).toContain("Pair another device");
+    expect(text).toContain("a terminal of their own on this computer (an SSH session works)");
     expect(text).not.toContain("fardesk://");
     expect(text).not.toContain("█");
     expect(text).not.toMatch(/[A-Za-z0-9_-]{40,}/);
