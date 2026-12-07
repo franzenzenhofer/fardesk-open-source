@@ -6,6 +6,20 @@ All notable changes to Fardesk are in this file. The format follows
 minor number, a fix the patch number, and every release ships a higher version than the one before.
 The daemon, the app and the command-line tool share one version and are updated together.
 
+## [4.43.3] - 2026-12-07
+
+### Added
+- `bash scripts/setup.sh --yes` installs without a single question: the hooks and the Claude homes are added and printed. The install prompt for Claude Code now has the agent do every step itself; what is left for a person is signing in to Tailscale and scanning the QR code.
+
+### Changed
+- `setup.sh --check` on a new computer ends with "check done" instead of "check failed": a missing daemon is what the setup installs, not a problem.
+- On a computer without a screen, when an agent runs the setup, the install finishes and the "Next" list says how to pair, instead of ending with a problem.
+- A first install is faster and smaller. The signature of the downloaded daemon package is checked by plain Node modules in the checkout, so `bash scripts/setup.sh` no longer installs the checkout's development packages first: on a signed install, no package from the registry runs before the signature is checked. The daemon also no longer downloads the Agent SDK's bundled copy of Claude Code (about 160 MB), because it always uses the Claude Code installed on the computer.
+- A long message sent while the chat works reads whole and shows two blue checks; every message Claude received shows two blue checks.
+
+### Fixed
+- The bug report privacy check matches a folder name only as a whole word, so a folder named like a common word no longer blocks a report.
+
 ## [4.43.2] - 2026-12-07
 
 ### Added

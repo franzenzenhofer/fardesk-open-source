@@ -6,7 +6,8 @@
 // sent. The same idea as the text check the project runs on its own tickets and commits, built into the daemon.
 //
 // The rule for names: a name that is a common word (commonWords.ts) is never a hit. Any other name of four or more
-// characters is a hit anywhere, also inside a longer word; a name of two or three characters only as a whole word.
+// characters is a hit anywhere, also inside a longer word; a name of two or three characters only as a whole word. A
+// part of a folder path (a chat's folder, a Claude home) is a hit only as a whole word (#267).
 import { isCommonWord } from "./commonWords.js";
 
 /** What the scrubber knows of this computer. Every list may be empty. */
@@ -30,7 +31,9 @@ export type KnownValues = {
 export const NO_KNOWN_VALUES: KnownValues = { computerNames: [], addresses: [], userNames: [], homePaths: [], deviceNames: [], peerNames: [], claudeHomes: [], folders: [] };
 
 /** One line with one kind of private value on it (`line` counts from 1). */
-export type ScrubHit = { line: number; what: string };
+/** `column` and `length`: where the first such value on the line starts (1-based) and how long it is; absent for a value
+ * split over two lines. They let the text be rewritten in one try without the refusal repeating the value (#267). */
+export type ScrubHit = { line: number; what: string; column?: number; length?: number };
 export type ScrubResult = { clean: true } | { clean: false; hits: ScrubHit[] };
 
 /** One kind of private value: what the refusal calls it, the general words the builder puts in its place, how it is found. */
@@ -136,7 +139,7 @@ function namesRules(kind: Kind, names: readonly string[]): Rule[] {
 function pathsRules(kind: Kind, values: readonly string[], homes: readonly string[]): Rule[] {
   const paths = values.map(trimPath).filter((value) => value.includes("/") && value.length >= MIN_TERM_CHARS);
   const names = values.filter((value) => !value.includes("/"));
-  const parts = paths.flatMap((path) => pathParts(path, homes)).map((part) => nameRule(kind, { term: part, whole: part.length <= SHORT_NAME_CHARS }));
+  const parts = paths.flatMap((path) => pathParts(path, homes)).map((part) => nameRule(kind, { term: part, whole: true }));
   return [...paths.map((path) => pathRule(kind, path)), ...parts, ...namesRules(kind, names)];
 }
 
@@ -193,9 +196,13 @@ export function scrub(text: string, known: KnownValues): ScrubResult {
   const rules = rulesFor(known);
   const lines = text.split("\n");
   const hits = new Map<string, ScrubHit>();
-  const add = (line: number, what: string): void => { hits.set(`${String(line)}|${what}`, { line, what }); };
+  const add = (line: number, what: string, span?: Span): void => {
+    const key = `${String(line)}|${what}`;
+    if (hits.has(key)) return;
+    hits.set(key, span === undefined ? { line, what } : { line, what, column: span.start + 1, length: span.end - span.start });
+  };
   lines.forEach((line, index) => {
-    for (const span of spansIn(line, rules)) add(index + 1, span.rule.what);
+    for (const span of spansIn(line, rules)) add(index + 1, span.rule.what, span);
   });
   for (let index = 0; index + 1 < lines.length; index += 1) {
     for (const what of splitKinds(lines[index] ?? "", lines[index + 1] ?? "", rules)) {
@@ -207,10 +214,13 @@ export function scrub(text: string, known: KnownValues): ScrubResult {
   return sorted.length === 0 ? { clean: true } : { clean: false, hits: sorted };
 }
 
-/** The refusal: each line and the kinds of value on it, never the value itself. */
+const placeOf = (hit: ScrubHit): string =>
+  hit.column === undefined || hit.length === undefined ? hit.what : `${hit.what} (column ${String(hit.column)}, ${String(hit.length)} characters)`;
+
+/** The refusal: each line and the kinds of value on it with where the first one starts and its length, never the value. */
 export function refusalText(hits: readonly ScrubHit[]): string {
   const byLine = new Map<number, string[]>();
-  for (const hit of hits) byLine.set(hit.line, [...(byLine.get(hit.line) ?? []), hit.what]);
+  for (const hit of hits) byLine.set(hit.line, [...(byLine.get(hit.line) ?? []), placeOf(hit)]);
   const lines = [...byLine.entries()].toSorted((a, b) => a[0] - b[0]).map(([line, kinds]) => `line ${String(line)}: ${[...new Set(kinds)].join(", ")}`);
   return `The text holds private values and was not taken (${lines.join("; ")}). Rewrite these lines in general words (a computer, a project folder, the phone, an address) and try again; the values are not repeated here.`;
 }

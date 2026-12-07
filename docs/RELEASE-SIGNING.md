@@ -78,7 +78,10 @@ than this sends no signature: against a machine that trusts a key, use a newer a
 `scripts/setup.sh`, `scripts/update.sh` and `fardeskd update` (which runs the checkout's `update.sh`) install from a clone of
 the repository. Which keys count is asked of a daemon with `fardeskd release-check` (see [DAEMON.md](DAEMON.md)): the installed
 daemon when it knows the command (`fardeskd update` names its own install folder in `FARDESK_INSTALL_DIR`), else the
-checkout's own source (a first install, after `npm ci`). So an update is judged by the keys the computer already runs with,
+checkout's own source (a first install). The check is a plain Node program (`daemon/fardeskd/src/update/release-check.mjs`,
+the same rules the daemon uses, importing only Node's own modules), so `setup.sh` verifies the signed package before it runs
+`npm ci`: no registry code runs before the signature is checked, and a signed install needs no `npm ci` of the checkout at
+all. So an update is judged by the keys the computer already runs with,
 never by keys the remote serves next.
 
 **No trusted key (a self-builder who removed the publisher line): nothing changes.** `update.sh` moves the checkout as before, `setup.sh` builds the daemon from the

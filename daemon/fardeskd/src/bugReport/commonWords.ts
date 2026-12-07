@@ -15,6 +15,9 @@ export const COMMON_WORDS: ReadonlySet<string> = new Set([
   "code", "src", "source", "sources", "repo", "repos", "repositories", "project", "projects", "documents", "downloads",
   "library", "applications", "volumes", "archive", "backup", "data", "tmp", "temp", "private", "var", "opt", "app", "apps",
   "web", "site", "website", "api", "lib", "packages", "daemon", "scripts", "notes", "git", "github", "worktrees",
+  // folders of the system and of the home's hidden data (#267: "state" from a folder under it blocked every report)
+  "state", "share", "config", "cache", "caches", "logs", "log", "bin", "etc", "usr", "public", "pictures", "music",
+  "movies", "sessions", "history", "files", "folder", "folders",
   // the tools (each coding agent by its id, from the registry)
   "fardesk", "fardeskd", "coordinator", "tailscale", "npm",
   ...AGENT_DESCRIPTORS.map((descriptor) => descriptor.id),

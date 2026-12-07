@@ -26,8 +26,11 @@ const HARNESS_BLOCK = new RegExp(`<(${HARNESS_TAGS.join("|")})(?:\\s[^>]*)?>[\\s
 // Claude Code wraps a long message that was pasted (also one Fardesk types into a terminal chat) in
 // <pasted_content id="x"> ... </pasted_content id="x">. The words inside ARE the message, with its "Attached" lines:
 // only the two tags go. Left in, the phone showed the tags and found no picture (2026-11-26).
-const PASTED_OPEN = /<pasted_content(?:\s[^>]*)?>\n?/g;
-const PASTED_CLOSE = /\n?<\/pasted_content(?:\s[^>]*)?>/g;
+// Claude Code sets the wrapper apart with its own blank line on each side ("\n\n<pasted_content>\n...\n</pasted_content>
+// \n\n"); those breaks are the wrapper's, not the writer's, and go with it. A long text that reached the terminal in two
+// reads was cut into a paste chunk and typed keys INSIDE a word: kept, the breaks split "ac" / blank / "tually" (#266).
+const PASTED_OPEN = /(?:\n\n)?<pasted_content(?:\s[^>]*)?>\n?/g;
+const PASTED_CLOSE = /\n?<\/pasted_content(?:\s[^>]*)?>(?:\n\n)?/g;
 const COMMAND_NAME = /<command-name>([^<]*)<\/command-name>/;
 const COMMAND_ARGS = /<command-args>([^<]*)<\/command-args>/;
 const INTERRUPT_MARKER = /^\[Request interrupted by user[^\]]*\]$/;

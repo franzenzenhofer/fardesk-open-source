@@ -51,7 +51,7 @@ struct FeedChangesTests {
                 new: make(F.blocks(3, from: 90) + F.blocks(7), previous: base).items,
                 rows: ["u90": .inserted, "a91": .inserted, "s92": .inserted, "u6": .inserted], atEnd: ["u6"]
             ),
-            Case(name: "a delivery mark", old: base.items, new: make(F.blocks(6), previous: base, delivered: ["u3"]).items, rows: ["u3": .stateChanged]),
+            Case(name: "a delivery mark (no change: every row shows Claude got it, #266)", old: base.items, new: make(F.blocks(6), previous: base, delivered: ["u3"]).items, rows: [:]),
             Case(name: "a changed answer", old: base.items, new: make(answer, previous: base).items, rows: ["a4": .appearanceChanged]),
             Case(name: "the last row gone", old: base.items, new: make(Array(F.blocks(6).dropLast()), previous: base).items, rows: [:], removed: ["s5"]),
             Case(name: "the own bubble", old: base.items, new: withBubble.items, rows: [bubble: .inserted], atEnd: [bubble], animated: [bubble]),

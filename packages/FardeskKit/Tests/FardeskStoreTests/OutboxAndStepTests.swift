@@ -45,6 +45,22 @@ struct OutboxAndStepTests {
         #expect(Outbox.gotItLabel == "Claude got it")
     }
 
+    /// #266: Claude Code cut a long typed message into a paste chunk and typed keys inside a word, and a daemon before the
+    /// fix showed the row as "we see ac" / blank line / "tually". The words are the message; only the breaks differ.
+    @Test func aLongMessageWhoseRowGotLineBreaksInsideIsStillGotIt() throws {
+        var outbox = Outbox()
+        let sentAt = Date()
+        let id = outbox.add(OutgoingMessage(text: "the small chart, actually we see actually what is compared"), to: ref, kind: .reply, at: sentAt)
+        outbox.set(id, .sent)
+        let split = try Fixtures.userRow("the small chart, actually we see ac\n\ntually what is compared", id: "u3", at: sentAt.addingTimeInterval(40))
+        outbox.reconcile(ref, rows: [split])
+        #expect(outbox.pending(for: ref).isEmpty && outbox.isDelivered(rowID: "u3"))
+        let other = outbox.add(OutgoingMessage(text: "we see actually what"), to: ref, kind: .reply, at: sentAt)
+        outbox.set(other, .sent)
+        outbox.reconcile(ref, rows: [try Fixtures.userRow("we see act ually what else", id: "u4", at: sentAt.addingTimeInterval(41))])
+        #expect(outbox.pending(for: ref).count == 1, "a space inside a word is not a line break the paste wrapper made")
+    }
+
     /// Owner bug 2026-11-22: a message sent while Claude was busy stayed "pending" at the bottom of the chat for hours.
     /// Claude Code joins queued messages into one user turn, so the sent text is in the middle of the row, not at its start.
     @Test func aQueuedMessageJoinedToAnEarlierOneIsStillGotIt() throws {

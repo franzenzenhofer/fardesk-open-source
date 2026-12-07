@@ -235,6 +235,19 @@ describe("tmux keys (real tmux)", () => {
     expect(await paneText(name)).not.toContain("^[[200~plain");
   });
 
+  it("types a long line as ONE paste, so the agent never cuts it into a paste chunk and typed keys (#266)", async () => {
+    // Raw mode like the agent's own input: a terminal in line mode keeps at most 1024 characters of one line.
+    const name = await startSession("stty raw; printf '\\033[?2004h'; exec cat -v");
+    const pane = (await runCommand(TMUX, ["list-panes", "-t", name, "-F", "#{pane_id}"])).trim();
+    await sleep(300);
+    const long = `${"actually ".repeat(160)}END`;
+    await sendText({ tmuxBinary: TMUX, pane, run: runCommand, runWithInput: runCommandWithInput, text: long });
+    const joined = async (): Promise<string> => runCommand(TMUX, ["capture-pane", "-p", "-J", "-S", "-", "-t", name]);
+    await waitUntilAsync(async () => (await joined()).includes("END"));
+    const shown = (await joined()).replace(/\n/g, "");
+    expect(shown).toContain(`^[[200~${long}^[[201~`);
+  });
+
   it("fails as unsupported for an unknown pane", async () => {
     await expectFardeskError(sendEscape({ tmuxBinary: TMUX, pane: "fdtest-nonexistent:@0.%0", run: runCommand }), "unsupported", "is not reachable");
   });

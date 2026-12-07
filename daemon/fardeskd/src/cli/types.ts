@@ -77,8 +77,5 @@ export type CommandContext = {
   tailnetTiming: TailnetTiming;
 };
 
-export const EXIT_OK = 0;
-export const EXIT_FAILURE = 1;
-export const EXIT_USAGE = 2;
-/** `release-check`: this computer trusts no publisher key, so nothing was checked (the scripts then install as before). */
-export const EXIT_NO_KEY = 3;
+/** The exit codes of the commands; `EXIT_NO_KEY` (`release-check`): no publisher key is trusted, so nothing was checked. One list, in release-check.mjs. */
+export { EXIT_FAILURE, EXIT_NO_KEY, EXIT_OK, EXIT_USAGE } from "../update/release-check.mjs";

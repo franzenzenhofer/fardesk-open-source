@@ -7,12 +7,12 @@ const MAX_FUNCTION_LINES = 30;
 const MAX_PARAMS = 4;
 
 export default defineConfig(
-  { ignores: ["dist/", "coverage/", "node_modules/", "scripts/**/*.mjs", "test/fixtures/", "test/support/*.mjs"] },
+  { ignores: ["dist/", "coverage/", "node_modules/", "scripts/**/*.mjs", "src/**/*.mjs", "test/fixtures/", "test/support/*.mjs"] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {
     languageOptions: {
-      parserOptions: { projectService: { allowDefaultProject: ["eslint.config.js"] }, tsconfigRootDir: import.meta.dirname },
+      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
     },
     rules: {
       "@typescript-eslint/no-explicit-any": "error",

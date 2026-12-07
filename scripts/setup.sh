@@ -2,14 +2,16 @@
 # Guided setup of Fardesk on THIS computer, from a checkout of the public repository. One command, no package registry:
 # the GitHub repository is the only source. Safe to run again at any time.
 #
-#   bash scripts/setup.sh [--check] [--name <machine name>] [--approve-hooks] [--add-homes] [--no-pair]
+#   bash scripts/setup.sh [--check] [--yes] [--name <machine name>] [--approve-hooks] [--add-homes] [--no-pair]
 #
 # Steps: doctor (Node, Claude Code, Tailscale, optional Ghostty/tmux), init with safe defaults (bypass off, the
 # Coordinator limited to no shell and no approvals, generic push text, Tailscale-only bind), build and service
 # install (launchd on macOS through deploy/detach.sh + deploy/swap-launchd.sh, a systemd user unit on Linux), the Claude homes found on this computer,
 # the Claude Code hooks (the diff is shown, then you answer yes or no), and `fardeskd pair --show`.
 #   --check          change nothing, report what is done and what is missing (exit 1 when anything is missing)
-#   --approve-hooks / --add-homes   answer yes without asking (for a run without a terminal)
+#   --yes            no questions: installs the hooks and adds the Claude homes it finds (both diffs are still printed),
+#                    so an agent can run the whole install; the only step left for a person is scanning the QR code
+#   --approve-hooks / --add-homes   answer yes to one of the two questions without asking
 #   --update         used by scripts/update.sh: doctor, rebuild, reinstall the service, report the hooks
 #   --package <dir>  used by scripts/update.sh: install dir/release.tgz (with dir/release-signature.json) instead of
 #                    fetching the package of this checkout's version
@@ -34,6 +36,7 @@ NEXT_IS_PACKAGE=0
 for arg in ${ARGS[@]+"${ARGS[@]}"}; do
   if [[ "$NEXT_IS_PACKAGE" -eq 1 ]]; then PACKAGE="$arg"; NEXT_IS_PACKAGE=0; continue; fi
   case "$arg" in
+    --yes) APPROVE_HOOKS=1; ADD_HOMES=1 ;;
     --approve-hooks) APPROVE_HOOKS=1 ;;
     --add-homes) ADD_HOMES=1 ;;
     --no-pair) NO_PAIR=1 ;;
@@ -84,11 +87,13 @@ service() {
     [[ "$UPDATE" -eq 1 ]] || { ok "the daemon answers (machine name $name)"; return; }
   fi
   if [[ "$CHECK_ONLY" -eq 1 ]]; then would "the daemon is not installed or does not answer on this computer"; return; fi
-  (cd "$REPO_ROOT/daemon/fardeskd" && npm ci --no-audit --no-fund) || die "installing the locked dependencies failed"
+  # The signature is checked first, by plain node and without the checkout's dependencies: registry code runs only after.
   signed_package
   if [[ -n "$RELEASE_DIR" ]]; then
     FARDESK_RELEASE_PACKAGE_DIR="$RELEASE_DIR" FARDESK_SKIP_HOOKS=1 bash "$REPO_ROOT/deploy/deploy.sh" local "$name" || die "the install failed"
   else
+    # Only the build from the checkout (no trusted key) needs its locked dependencies, dev ones included.
+    (cd "$REPO_ROOT/daemon/fardeskd" && npm ci --no-audit --no-fund) || die "installing the locked dependencies failed"
     FARDESK_SKIP_HOOKS=1 bash "$REPO_ROOT/deploy/deploy.sh" local "$name" || die "the install failed"
   fi
   mkdir -p "$INSTALL_DIR"
@@ -169,7 +174,9 @@ pair() {
       say "This computer has no screen to show a picture on, so the QR code is printed here. Scan it in the Fardesk app (first start, or Settings, Machines, Add machine). It is open 2 minutes."
       fd pair && PAIRED=1 || problem "pairing did not finish: run \`fardeskd pair\` in a terminal on this computer for a new code"
       ;;
-    *) problem "no screen and no terminal to show the pairing code: run \`fardeskd pair\` in a terminal on this computer (an SSH session works)" ;;
+    # Run by an agent on a computer without a screen: the install itself is done. The code is never handed to an agent
+    # to show (it would pass through its output); the person pairs in a terminal of their own, see "== Next".
+    *) say "No screen and no terminal here (an agent runs this): the QR code is left for you, see Next." ;;
   esac
 }
 
@@ -187,7 +194,9 @@ next_steps() {
       ;;
   esac
   if [[ "$HOOKS_DECLINED" -eq 1 ]]; then
-    say "- The hooks were not installed, so the pairing QR code was not shown. Run this again and answer y, or: bash scripts/setup.sh --approve-hooks"
+    say "- The hooks were not installed, so the pairing QR code was not shown. Run this again with: bash scripts/setup.sh --yes"
+  elif [[ "$PAIRED" -eq 0 && "$NO_PAIR" -eq 0 && "$FAILED" -eq 0 && "$(pair_place)" == "none" ]]; then
+    say "- Pair the app: open a terminal on this computer (an SSH session works) and run: fardeskd pair"
   elif [[ "$PAIRED" -eq 0 && "$NO_PAIR" -eq 0 && "$FAILED" -ne 0 ]]; then
     say "- Pair the app when the problems above are fixed: fardeskd pair --show (or fardeskd pair in a terminal on a computer without a screen)"
   elif [[ "$PAIRED" -eq 0 ]]; then

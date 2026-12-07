@@ -111,7 +111,7 @@ struct MessageDetailsFactsTests {
             let own2 = model.messageDetailsFacts(.own(rowID: "row", writtenAt: tapped), in: chat)
             #expect(own2 == .transcript(writtenAt: tapped, gotIt: true, record: record, machine: "Studio"))
             let typed = model.messageDetailsFacts(.own(rowID: "typed", writtenAt: tapped), in: chat)
-            #expect(typed == .transcript(writtenAt: tapped, gotIt: false, record: nil, machine: "Studio"))
+            #expect(typed == .transcript(writtenAt: tapped, gotIt: true, record: nil, machine: "Studio"), "every row of the chat reached Claude (#266)")
             #expect(model.messageDetailsFacts(.own(rowID: "typed", writtenAt: tapped), in: nil) == nil, "no chat, no computer")
             guard case .answer(let answer)? = model.messageDetailsFacts(.answer(rowID: "answer"), in: chat) else { Issue.record("an answer"); return }
             #expect(answer.model == model.session(chat)?.model && answer.model != nil && answer.writtenAt == tapped.addingTimeInterval(4))

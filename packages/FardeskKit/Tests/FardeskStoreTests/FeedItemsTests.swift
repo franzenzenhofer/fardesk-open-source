@@ -24,7 +24,7 @@ struct FeedItemsTests {
               case .steps = render.items[2].content, case .note(nil, "Session resumed") = render.items[3].content
         else { Issue.record("the rows have the wrong content"); return }
         #expect(text == "question 0" && files.isEmpty && parts == ParsedMarkdown.parse("Answer **1** with `code` and a [link](https://example.com)"))
-        #expect(render.items[0].state.footer == .transcript(sentAt: F.start, gotIt: false) && render.items[1].state.footer == nil)
+        #expect(render.items[0].state.footer == .transcript(sentAt: F.start, gotIt: true) && render.items[1].state.footer == nil)
         #expect(counter.count == 1)
     }
 
@@ -84,7 +84,7 @@ struct FeedItemsTests {
         let second = make(F.input(changed, version: 2, delivered: ["u0"]), previous: first, counter: counter)
         #expect(counter.count == 2)
         #expect(second.items[0].state.footer == .transcript(sentAt: F.start, gotIt: true))
-        #expect(second.items[0] != first.items[0] && second.items[0].block == first.items[0].block)
+        #expect(second.items[0] == first.items[0], "a delivery changes no row: every row shows Claude got it (#266)")
     }
 
     @Test func anotherStyleKeepsTheContent() {

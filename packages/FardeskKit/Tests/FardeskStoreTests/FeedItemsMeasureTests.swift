@@ -103,7 +103,7 @@ struct FeedItemsMeasureTests {
         let counter = ParseCounter()
         let first = make(F.input(F.blocks(3)), M.style(), counter: counter)
         let got = make(F.input(F.blocks(3), delivered: ["u0"]), M.style(), previous: first, counter: counter)
-        #expect(got.items[0] !== first.items[0] && got.items[0].size == first.items[0].size)
+        #expect(got.items[0] === first.items[0], "every row of the chat already shows Claude got it: a delivery changes no row (#266)")
         var outbox = Outbox()
         let ref = SessionRef(machineID: UUID(), sessionID: "s")
         _ = outbox.add(OutgoingMessage(text: "on its way"), to: ref, kind: .reply, at: F.start)

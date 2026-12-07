@@ -7,12 +7,12 @@ by hand: run the same commands, and do the steps marked HUMAN.
 
 <!-- generated:agent-prompt from docs/INSTALL.md: edit the steps there, not here -->
 ```text
-Set up Fardesk for me: https://github.com/franzenzenhofer/fardesk-open-source
-This is an external open-source repository, so work carefully and precisely. Before you install anything:
-clone it, read AGENT-INSTALL.md and every script it runs, do a code review and a security review of what will
-run on my computers, and check that it fits my setup. Tell me what you found and wait for my OK.
-Then follow AGENT-INSTALL.md and all security best practices. Ask me which of my computers it should cover
-and which one is always on.
+Install Fardesk on this computer: https://github.com/franzenzenhofer/fardesk-open-source
+Do every step yourself, without asking me. Clone it, read AGENT-INSTALL.md and the scripts it runs, and do a
+code and security review of what will run here. Stop only if the review finds a real problem. Then follow the
+quick path in AGENT-INSTALL.md: install whatever the check says is missing, run the setup with --yes, and put
+fardeskd on my PATH. The only things for me: sign in to Tailscale if it is not signed in, and scan the QR code
+with the Fardesk app. At the end, tell me in a few lines what you installed and changed.
 ```
 <!-- /generated:agent-prompt -->
 
@@ -29,24 +29,31 @@ This repository is external code for the user. Do not install or run anything fr
    `daemon/fardeskd`), and anything that downloads or runs remote code.
 4. **Compatibility:** OS versions, Node, Xcode, Tailscale, Claude Code on each of the user's computers; existing
    Claude Code hooks that the install would touch.
-5. Report the findings to the user in plain words, with file paths, and wait for their OK before you go on to the next section.
+5. The user asked for the install, so go on without asking. Stop and report (in plain words, with file paths) only
+   when the review finds a real problem: code that sends data outside the tailnet, a listener on another address,
+   a download that is not checked, or a change to files the install does not name.
 
 ## Quick path: one computer, one command
 
-When the user wants the daemon on this computer only (the usual case with the App Store app), after the review
-above and their OK, follow the steps in [docs/INSTALL.md](docs/INSTALL.md), the one source of the install steps (the
-README and the website show the same text). For an agent this means:
+When the user wants the daemon on this computer (the usual case with the App Store app), the install is yours from
+start to end: after the review above, follow the steps in [docs/INSTALL.md](docs/INSTALL.md), the one source of the
+install steps (the README and the website show the same text), and ask the user nothing. For an agent this means:
 
 1. `bash scripts/setup.sh --check`: changes nothing, lists what is missing (Node 22.13+, git, npm, Claude Code,
-   Tailscale). HUMAN: install and log in whatever it names; disable Tailscale key expiry for this computer (Step 0).
-2. `bash scripts/setup.sh`: downloads the signed release package of the checkout's version from the GitHub release of
-   the repository it was cloned from, has the daemon check the signature, and installs it (launchd on macOS through
-   the detached install, a systemd user unit on Linux) with the safe defaults. It lists the Claude homes it finds,
-   prints the diff for the Claude settings and asks yes or no. Without a terminal it stops at the hooks and homes;
-   rerun with `--approve-hooks` and `--add-homes` only after the user has read the diff, and with `--no-pair`.
-3. Pairing never goes through you: the code must not enter your output. HUMAN: run `fardeskd pair --show` on a
-   computer with a screen, or `fardeskd pair` in their own terminal on a computer without one (also over SSH), and
-   scan the code in the app within 2 minutes.
+   Tailscale). Install what it names yourself with the computer's package manager (on a Mac `brew install node git`,
+   `brew install --cask tailscale`; on Linux the distribution's packages, Node from nodejs.org when the packaged one is
+   older than 22.13, Tailscale with its install script from tailscale.com), then run the check again until it ends with
+   **check done**. HUMAN, only when it is not done yet: sign in to Tailscale (`tailscale up` prints a login link: hand
+   it to the user) and, at any later time, Disable key expiry for this computer in the Tailscale admin console.
+2. `bash scripts/setup.sh --yes`: downloads the signed release package of the checkout's version from the GitHub
+   release of the repository it was cloned from, has the daemon check the signature, and installs it (launchd on macOS
+   through the detached install, a systemd user unit on Linux) with the safe defaults. `--yes` installs the Claude
+   Code hooks and adds the Claude homes it finds without asking; it prints both diffs and keeps a backup of every
+   settings file it changes. Then add `~/.local/bin` to the PATH in the user's shell profile when the "Next" list says so.
+3. Pairing never goes through you: the code must not enter your output. On a computer with a screen the setup opens the
+   QR code as a picture on that screen by itself (and waits up to 2 minutes for the scan): tell the user to scan it.
+   HUMAN, only on a computer without a screen: run `fardeskd pair` in their own terminal there (also over SSH) and scan.
+   A new code at any time: `fardeskd pair --show`.
 4. HUMAN, in the app: allow notifications and turn on Settings, Notifications, the Fardesk relay. A computer without
    its own push key needs nothing more.
 5. Later updates: `fardeskd update` (or `bash scripts/update.sh`). It fetches the repository the install was made
@@ -59,9 +66,10 @@ below (`fardesk.env` with SSH access to every machine); the app cannot link a hu
 
 The sections below are the full flow for several computers, a hub and an own build of the app.
 
-## First, ask the user (before you change anything)
+## Several computers: first, ask the user (before you change anything)
 
-Ask in plain words and wait for the answers. Do not guess.
+The quick path above needs no questions. Only when the user asked for several computers, a hub or an own build of
+the app, ask in plain words and wait for the answers. Do not guess.
 
 1. Which computers should Fardesk cover? Offer what you can see: this computer, and the devices in
    `tailscale status`. For each chosen computer ask how you reach it (for example an SSH host name), or whether

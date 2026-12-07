@@ -12,11 +12,13 @@ import { INSTALL_DIR, RELEASE_SIGNATURE_FILE, updatePaths } from "./paths.js";
 import type { UpdatePaths } from "./paths.js";
 import { trustedKeysOf } from "./publisherKey.js";
 import type { TrustedKey } from "./publisherKey.js";
+import * as rules from "./releaseRules.mjs";
+import { asFardeskError } from "./ruleErrors.js";
 import { readSignature, verifyRelease } from "./signature.js";
 import type { ReleaseSignature } from "./signature.js";
 import { createTracker, DEFAULT_STALE_MS } from "./tracker.js";
 
-export const MAX_UPDATE_PACKAGE_BYTES = 20_000_000;
+export { MAX_UPDATE_PACKAGE_BYTES } from "./releaseFiles.mjs";
 
 export type UpdaterOptions = {
   stateDir: string;
@@ -49,10 +51,7 @@ export type Updater = {
 };
 
 /** The signed version must be the version inside the package (its own package.json); also used by `fardeskd release-check`. */
-export function checkSignedVersion(version: string, signed: ReleaseSignature | null): void {
-  // Stops a signed statement that travels with a package of another version (a build mix-up or an edited package.json).
-  if (signed !== null && signed.version !== version) throw new FardeskError("forbidden", `the package is version ${version}, but its signature is for version ${signed.version}`);
-}
+export const checkSignedVersion = (version: string, signed: ReleaseSignature | null): void => { asFardeskError(() => { rules.checkSignedVersion(version, signed); }); };
 
 /** The version check after the package is unpacked (its own package.json says which version it is). */
 function checkVersion(version: string, signed: ReleaseSignature | null, own: string, force: boolean): void {

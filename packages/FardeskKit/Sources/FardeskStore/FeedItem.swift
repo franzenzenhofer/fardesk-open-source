@@ -44,7 +44,7 @@ public final class FeedItem: Identifiable, Sendable {
         case .steps(_, let steps): .steps(steps)
         case .note(_, let symbolName, let text): .note(symbolName: symbolName, text: text)
         }
-        let state = Self.state(of: block, delivered: delivered)
+        let state = Self.state(of: block)
         self.init(id: block.id, block: block, content: content, state: state, size: style.size(of: content, state: state))
     }
 
@@ -59,7 +59,7 @@ public final class FeedItem: Identifiable, Sendable {
     /// state changes a row's height (the footer's mark has one slot for every mark).
     func restated(delivered: Set<String>) -> FeedItem {
         guard let block else { return self }
-        let state = Self.state(of: block, delivered: delivered)
+        let state = Self.state(of: block)
         return state == self.state ? self : FeedItem(id: id, block: block, content: content, state: state, size: size)
     }
 
@@ -69,10 +69,12 @@ public final class FeedItem: Identifiable, Sendable {
         return size == self.size ? self : FeedItem(id: id, block: block, content: content, state: state, size: size)
     }
 
-    /// Own rows get the footer facts, "got it" when their id is among `delivered`.
-    private static func state(of block: FeedBlock, delivered: Set<String>) -> State {
-        guard case .user(let id, _, _, let sentAt) = block else { return State(footer: nil) }
-        return State(footer: .transcript(sentAt: sentAt, gotIt: delivered.contains(id)))
+    /// Own rows get the footer facts. Every user row of the transcript is in Claude's context, so Claude got it: two blue
+    /// checks, also for a message sent before the app started or matched to no outbox entry (#266; before, such a row
+    /// showed the time alone and looked unread). `delivered` (the rows this app saw arrive) no longer changes the mark.
+    private static func state(of block: FeedBlock) -> State {
+        guard case .user(_, _, _, let sentAt) = block else { return State(footer: nil) }
+        return State(footer: .transcript(sentAt: sentAt, gotIt: true))
     }
 
     var pendingMessage: PendingMessage? {

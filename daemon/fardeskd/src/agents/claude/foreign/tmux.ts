@@ -113,10 +113,17 @@ function hasControlCharacter(text: string): boolean {
   return false;
 }
 
-/** Types `text` into the pane as if the user typed it, then presses Enter. Text with a control character (several lines too) goes in as one bracketed paste, so none of it acts as a key. */
+/**
+ * Longer than this, a text goes in as one bracketed paste even on one line. Typed keys reach the agent in terminal reads
+ * of about 1 KB; Claude Code took the first read of a 1,247-character message as a paste and the rest as keys, so the
+ * message was cut inside a word ("ac" / "tually") and the phone could not find its own message in the chat (#266).
+ */
+export const PASTE_ABOVE_CHARACTERS = 256;
+
+/** Types `text` into the pane as if the user typed it, then presses Enter. Text with a control character (several lines too) or a long line goes in as one bracketed paste, so none of it acts as a key and the agent gets it whole. */
 export async function sendText(options: TmuxOptions & { text: string; runWithInput: RunWithInput }): Promise<void> {
   const target = validPane(options.pane);
-  if (!hasControlCharacter(options.text)) {
+  if (!hasControlCharacter(options.text) && options.text.length <= PASTE_ABOVE_CHARACTERS) {
     await tmux(options, ["send-keys", "-t", target, "-l", "--", options.text], "type text");
   } else {
     const buffer = `fardesk-${randomUUID()}`;

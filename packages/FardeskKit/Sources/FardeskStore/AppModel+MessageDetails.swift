@@ -14,8 +14,8 @@ extension AppModel {
         case .own(let rowID, let writtenAt):
             let record = outbox.record(rowID: rowID)
             guard let machineID = record?.machineID ?? ref?.machineID else { return nil }
-            let gotIt = outbox.isDelivered(rowID: rowID)
-            return .transcript(writtenAt: writtenAt, gotIt: gotIt, record: record, machine: machineName(machineID))
+            // A row of the chat is in Claude's context: Claude got it, whoever sent it (#266).
+            return .transcript(writtenAt: writtenAt, gotIt: true, record: record, machine: machineName(machineID))
         case .answer(let rowID):
             guard let ref else { return nil }
             let activities = feeds.feed(for: ref).activities

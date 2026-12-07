@@ -29,11 +29,11 @@ describe("the plain-node release signer (N-2)", () => {
     expect(verifyRelease(readFileSync(path), output, [parsePublicKeyLine(publicLine)])).toMatchObject({ version: "4.33.0" });
   });
 
-  it("imports nothing but Node's own modules", () => {
+  it("imports nothing but Node's own modules and the plain release rules (plainModules.test.ts holds those to the same)", () => {
     const source = readFileSync(SIGNER, "utf8");
     const imported = [...source.matchAll(/\bfrom\s+["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']|\brequire\s*\(\s*["']([^"']+)["']/gu)].map((match) => match[1] ?? match[2] ?? match[3] ?? "");
     expect(imported.length).toBeGreaterThan(0);
-    expect(imported.filter((name) => !name.startsWith("node:"))).toEqual([]);
+    expect(imported.filter((name) => !name.startsWith("node:") && name !== "../src/update/releaseRules.mjs")).toEqual([]);
   });
 
   it("says how to call it, refuses a version that could be read two ways, and never prints the key", () => {

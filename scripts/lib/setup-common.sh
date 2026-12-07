@@ -25,6 +25,7 @@ MACHINE_CONFIG="\"\${FARDESK_CONFIG:-\$HOME/$FARDESK_CONFIG_REL}\""
 CHECK_ONLY=0
 ARGS=()
 FAILED=0
+PROBLEMS=0
 APPROVE_HOOKS=0
 ADD_HOMES=0
 HOOKS_DECLINED=0
@@ -45,12 +46,16 @@ say() { printf '%s\n' "$*"; }
 ok() { printf 'ok       %s\n' "$*"; }
 changed() { printf 'changed  %s\n' "$*"; }
 would() { printf 'needs    %s\n' "$*"; FAILED=1; }
-problem() { printf 'PROBLEM  %s\n' "$*" >&2; FAILED=1; }
+problem() { printf 'PROBLEM  %s\n' "$*" >&2; FAILED=1; PROBLEMS=1; }
 die() { printf 'ERROR    %s\n' "$*" >&2; exit 1; }
 
 setup_finish() {
+  # A check that found only "needs" lines (work the setup does, such as a first install) is not a failure for the
+  # person reading it; the exit code stays 1 so scripts still see that something is left to do.
   if [[ "$FAILED" -ne 0 ]]; then
-    if [[ "$CHECK_ONLY" -eq 1 ]]; then say "check failed"; else say "finished with problems"; fi
+    if [[ "$CHECK_ONLY" -eq 0 ]]; then say "finished with problems"
+    elif [[ "$PROBLEMS" -eq 0 ]]; then say "check done: nothing is in the way, run the same command without --check to do the steps marked needs"
+    else say "check failed: fix the PROBLEM lines above first"; fi
     exit 1
   fi
   say "all good"

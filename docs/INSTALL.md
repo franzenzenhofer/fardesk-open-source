@@ -48,10 +48,10 @@ Run this in a terminal on the computer:
 git clone https://github.com/franzenzenhofer/fardesk-open-source.git
 cd fardesk-open-source
 bash scripts/setup.sh --check
-bash scripts/setup.sh
+bash scripts/setup.sh --yes
 ```
 
-The check changes nothing and lists what is missing. The setup downloads the signed release, checks its signature and installs the daemon `fardeskd` so that it starts with the computer. It shows the exact lines it wants to add to your Claude Code settings and asks: answer `y`. If it finds more Claude homes, it asks about them too. At the end it lists what is left to do, for example one line that puts `fardeskd` on your PATH.
+The check changes nothing and lists what is missing; on a new computer it ends with **check done**, because the daemon is what the setup installs. The setup asks nothing: it downloads the signed release, checks its signature, installs the daemon `fardeskd` so that it starts with the computer, and adds the Fardesk hooks to your Claude Code settings (it prints exactly what it adds, and keeps a backup). Without `--yes` it asks before each change instead. At the end it lists what is left to do, for example one line that puts `fardeskd` on your PATH.
 
 Done when: the setup ends with **all good** and a QR code opens on the screen.
 
@@ -91,15 +91,15 @@ fardeskd uninstall
 
 ## Let Claude Code do it
 
-Instead of steps 4 and 5 by hand, paste this into Claude Code on the computer. It reviews the code first and asks before it installs anything.
+Instead of steps 2 to 5 by hand, paste this into Claude Code on the computer. It reviews the code, installs everything itself and leaves you only the QR code to scan.
 
 <!-- part:agent-prompt -->
 ```text
-Set up Fardesk for me: https://github.com/franzenzenhofer/fardesk-open-source
-This is an external open-source repository, so work carefully and precisely. Before you install anything:
-clone it, read AGENT-INSTALL.md and every script it runs, do a code review and a security review of what will
-run on my computers, and check that it fits my setup. Tell me what you found and wait for my OK.
-Then follow AGENT-INSTALL.md and all security best practices. Ask me which of my computers it should cover
-and which one is always on.
+Install Fardesk on this computer: https://github.com/franzenzenhofer/fardesk-open-source
+Do every step yourself, without asking me. Clone it, read AGENT-INSTALL.md and the scripts it runs, and do a
+code and security review of what will run here. Stop only if the review finds a real problem. Then follow the
+quick path in AGENT-INSTALL.md: install whatever the check says is missing, run the setup with --yes, and put
+fardeskd on my PATH. The only things for me: sign in to Tailscale if it is not signed in, and scan the QR code
+with the Fardesk app. At the end, tell me in a few lines what you installed and changed.
 ```
 <!-- /part:agent-prompt -->

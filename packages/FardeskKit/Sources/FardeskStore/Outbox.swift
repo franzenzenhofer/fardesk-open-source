@@ -315,10 +315,15 @@ public struct Outbox: Sendable {
     /// contains, not hasPrefix: messages sent while Claude is busy are queued, and Claude Code joins the queued ones into
     /// one user turn ("<earlier words>See attached."), so ours may sit anywhere in it. A very short text is the exception:
     /// found inside a longer row it is nearly always somebody else's words, so it must equal the row (the row carries no
-    /// client message id to tell better).
+    /// client message id to tell better). Line breaks do not count (#266): Claude Code cut a long typed message into a
+    /// paste chunk and typed keys inside a word, and a daemon before 4.43.2 showed the row with the wrapper's breaks in it.
     private static func rowText(_ row: String, isMessage wanted: String) -> Bool {
-        guard wanted.count < shortTextLength else { return row.contains(wanted) }
+        guard wanted.count < shortTextLength else { return withoutLineBreaks(row).contains(withoutLineBreaks(wanted)) }
         return row.trimmingCharacters(in: .whitespacesAndNewlines) == wanted
+    }
+
+    private static func withoutLineBreaks(_ text: String) -> String {
+        String(text.unicodeScalars.filter { !CharacterSet.newlines.contains($0) })
     }
 
     /// The ids of the user rows that are not older than `time`: the only ones that could be a message written at that

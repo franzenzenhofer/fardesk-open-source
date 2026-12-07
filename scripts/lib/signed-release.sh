@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Sourced by scripts/update.sh and scripts/setup.sh: the signed release package of one version, for an install from the
 # repository (public/docs/RELEASE-SIGNING.md, "Install from the repository"). A script never checks a signature itself:
-# the check is the daemon's own (`fardeskd release-check`, daemon/fardeskd/src/update/releaseCheck.ts), the same code
-# that checks a package posted to POST /v1/machine/update.
+# the check is the daemon's own (`fardeskd release-check`), the same rules that check a package posted to
+# POST /v1/machine/update. Those rules are plain Node modules that import only `node:` modules
+# (daemon/fardeskd/src/update/*.mjs), so a first install runs the checkout's own copy with plain `node`: no `npm ci`,
+# no tsx, no registry code runs before the signature is checked.
 #
 #   release_trust <install dir> <checkout>        Which publisher keys does this computer trust? Asked of the installed
 #                                                 daemon when it knows release-check (the keys this computer runs with), else
-#                                                 of the checkout's own source (a first install; needs npm ci there).
+#                                                 of the checkout's own release-check.mjs (a first install; no npm ci needed).
 #                                                 0: at least one key; 3: none; 1: the keys could not be read. RELEASE_LINE: why.
 #   release_source <checkout>                     prints the release source: FARDESK_RELEASE_SOURCE when set, else the
 #                                                 GitHub release downloads of the checkout's origin remote
@@ -26,7 +28,7 @@ RELEASE_LINE=""
 release_check() {
   case "$RELEASE_CHECK_MODE" in
     installed) node "$RELEASE_CHECK_TARGET" release-check "$@" ;;
-    checkout) (cd "$RELEASE_CHECK_TARGET" && ./node_modules/.bin/tsx src/main.ts release-check "$@") ;;
+    checkout) node "$RELEASE_CHECK_TARGET/src/update/release-check.mjs" "$@" ;;
     *) return 2 ;;
   esac
 }
@@ -46,14 +48,14 @@ release_trust() {
     release_answer installed "$install/dist/main.js" || code=$?
     [[ "$code" -eq 2 ]] || return "$code"
   fi
-  if [[ -x "$checkout/daemon/fardeskd/node_modules/.bin/tsx" ]]; then
+  if [[ -f "$checkout/daemon/fardeskd/src/update/release-check.mjs" ]]; then
     code=0
     release_answer checkout "$checkout/daemon/fardeskd" || code=$?
     [[ "$code" -eq 2 ]] && code=1
     return "$code"
   fi
   RELEASE_CHECK_MODE=""
-  RELEASE_LINE="no daemon on this computer can check a signature (no installed daemon knows release-check, and this checkout has no npm ci)"
+  RELEASE_LINE="no daemon on this computer can check a signature (no installed daemon knows release-check, and this checkout has no src/update/release-check.mjs)"
   return 3
 }
 

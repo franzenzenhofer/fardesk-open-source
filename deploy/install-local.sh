@@ -47,7 +47,10 @@ install_dependencies() {
   move_to_trash "$INSTALL_DIR/node_modules.previous"
   mkdir "$staging"
   cp "$INSTALL_DIR/package.json" "$INSTALL_DIR/package-lock.json" "$staging/"
-  (cd "$staging" && npm ci --omit=dev --no-audit --no-fund)
+  # --omit=optional leaves out the Agent SDK's bundled Claude Code binaries (about 160 MB per platform): the daemon
+  # always hands the SDK the Claude Code it found itself (pathToClaudeCodeExecutable). optionalDeps.test.ts keeps the
+  # optional set to exactly those packages, and the release gate runs the daemon tests without them.
+  (cd "$staging" && npm ci --omit=dev --omit=optional --no-audit --no-fund)
   [ -d "$staging/node_modules" ] || { echo "npm ci wrote no node_modules in $staging" >&2; exit 1; }
   if [ -d "$INSTALL_DIR/node_modules" ]; then mv "$INSTALL_DIR/node_modules" "$INSTALL_DIR/node_modules.previous"; fi
   mv "$staging/node_modules" "$INSTALL_DIR/node_modules"

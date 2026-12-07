@@ -112,6 +112,21 @@ describe("the rule for a name inside a longer word", () => {
     expect(scrub("the field q7x and aq7 are fine", known)).toEqual({ clean: true });
   });
 
+  // #267: a chat folder under the home's hidden local-data folder made "state" private, and every report that said
+  // "state" (or "statement") was refused. A folder part is a hit only as a whole word; plain folder words never.
+  it("takes a part of a chat folder only as a whole word, and never a plain folder word", () => {
+    const known = { ...NO_KNOWN_VALUES, homePaths: [HOME], folders: [`${HOME}/.local/state/${PROJECT}`, `${HOME}/work/marlowe`] };
+    expect(scrub("the state of the chat, a statement, the cache and the config", known)).toEqual({ clean: true });
+    expect(scrub("the marlowes and premarlowe are fine", known)).toEqual({ clean: true });
+    expect(scrub("the marlowe chat failed", known).clean).toBe(false);
+    expect(scrub(`the ${PROJECT} chat failed`, known).clean).toBe(false);
+  });
+
+  it("says where on the line the value starts and how long it is, never the value (#267)", () => {
+    const hits = hitsOf(textOf("clean", `it broke on ${COMPUTER} today`));
+    expect(refusalText(hits)).toContain(`line 2: this computer's name (column 13, ${String(COMPUTER.length)} characters)`);
+  });
+
   it("refuses a home path whose account only starts with the user name, and a file inside a chat folder", () => {
     expect(linesOf(`${HOME}x/notes`)).toEqual([1]);
     expect(linesOf(`the file ${FOLDER}/src/app.ts`)).toEqual([1]);
