@@ -77,8 +77,22 @@ function pollOnce(deps: TailerDeps, follower: Follower): void {
     follower.parser.reset();
   }
   if (size === follower.offset) return;
-  const lines = readNew(deps.path, size, follower, deps.chunkBytes ?? READ_CHUNK_BYTES);
+  const lines = readNewUnlessGone(deps.path, size, follower, deps.chunkBytes ?? READ_CHUNK_BYTES);
   if (lines.length > 0) deps.onLines(lines);
+}
+
+// The file can be deleted between the size check and the read (a chat removed, a test folder cleaned up). That is
+// the "deleted" case above, not an error: start over. Thrown from a watch callback it would end the daemon.
+function readNewUnlessGone(path: string, size: number, follower: Follower, chunkBytes: number): TranscriptLine[] {
+  try {
+    return readNew(path, size, follower, chunkBytes);
+  } catch (error) {
+    if (!isNotFound(error)) throw error;
+    follower.lines = [];
+    follower.offset = 0;
+    follower.parser.reset();
+    return [];
+  }
 }
 
 type FileWatch = { arm(): void; close(): void };

@@ -6,6 +6,15 @@ All notable changes to Fardesk are in this file. The format follows
 minor number, a fix the patch number, and every release ships a higher version than the one before.
 The daemon, the app and the command-line tool share one version and are updated together.
 
+## [4.43.4] - 2026-12-07
+
+### Changed
+- The install guide in the README and on the website is three steps: get Tailscale, Claude Code and the app; paste one prompt into Claude Code; scan the QR code. A one-line quick install prompt sits at the top.
+- Every gate run also tests the app version people have from the App Store against the daemon of the checkout, so a daemon change that would break the store app fails the gates.
+
+### Fixed
+- A chat transcript deleted while the daemon was reading it could end the daemon. The daemon now treats it as a deleted file and goes on.
+
 ## [4.43.3] - 2026-12-07
 
 ### Added

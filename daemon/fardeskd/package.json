@@ -1,6 +1,6 @@
 {
   "name": "fardeskd",
-  "version": "4.43.3",
+  "version": "4.43.4",
   "private": true,
   "description": "Fardesk daemon: observes and controls Claude Code sessions on one machine",
   "type": "module",

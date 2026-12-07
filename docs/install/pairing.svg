@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <circle cx="23" cy="42" r="10.5" fill="#1A1614"/>
+  <path d="M23 56c-9 0-16 7-16 16v30h31V72c0-9-6-16-15-16Z" fill="#1A1614"/>
+  <path d="m31 63 13 9 10-17" fill="none" stroke="#1A1614" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="53" y="33" width="13" height="24" rx="2.5" transform="rotate(10 59.5 45)" fill="none" stroke="#1A1614" stroke-width="3.5"/>
+  <path d="m59.4 37.2 2.8.5" fill="none" stroke="#1A1614" stroke-width="1.5" stroke-linecap="round"/>
+  <rect x="75" y="26" width="46" height="38" rx="3" fill="none" stroke="#1A1614" stroke-width="4"/>
+  <path d="M98 64v13m-11 0h22" fill="none" stroke="#1A1614" stroke-width="4" stroke-linecap="round"/>
+  <path d="M83 36v-5h5m20 0h5v5m0 18v5h-5m-20 0h-5v-5" fill="none" stroke="#FF6E0D" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M87 34h8v8h-8zm2 2h4v4h-4zm1 1h2v2h-2z
+           M101 34h8v8h-8zm2 2h4v4h-4zm1 1h2v2h-2z
+           M87 48h8v8h-8zm2 2h4v4h-4zm1 1h2v2h-2z
+           M97 34h2v5h-2zm-10 10h5v2h-5zm7 0h4v-3h2v5h-6z
+           M103 44h6v4h-2v-2h-4zm-6 4h3v3h-3zm5 0h3v5h-3z
+           M97 54h5v2h-5zm9-4h3v6h-5v-2h2z" fill="#1A1614" fill-rule="evenodd"/>
+</svg>

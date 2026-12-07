@@ -42,7 +42,7 @@ usage() {
   echo "    dry             zero code clones (jscpd), always part of --quick"
   echo "    check-tree      static export gates on the working tree: denylist, secrets, patterns, images (always part of --quick)"
   echo "    check-internal  owner values in tracked private files (always part of --quick)"
-  echo "    cross-version   today's client tests against the previous release's daemon (cached per tag)"
+  echo "    cross-version   today's client against the previous daemon, and the App Store app against today's daemon (cached)"
   echo "    bats            layout, export and commit-gate tests"
   echo "    daemon          typecheck, lint, vitest with coverage floor, build"
   echo "    swift           FardeskKit tests with coverage floor"

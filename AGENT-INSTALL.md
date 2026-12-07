@@ -5,14 +5,10 @@ by hand: run the same commands, and do the steps marked HUMAN.
 
 ## What the user pastes into Claude Code
 
-<!-- generated:agent-prompt from docs/INSTALL.md: edit the steps there, not here -->
+<!-- generated:agent-prompt from docs/INSTALL.md: edit the source there -->
 ```text
-Install Fardesk on this computer: https://github.com/franzenzenhofer/fardesk-open-source
-Do every step yourself, without asking me. Clone it, read AGENT-INSTALL.md and the scripts it runs, and do a
-code and security review of what will run here. Stop only if the review finds a real problem. Then follow the
-quick path in AGENT-INSTALL.md: install whatever the check says is missing, run the setup with --yes, and put
-fardeskd on my PATH. The only things for me: sign in to Tailscale if it is not signed in, and scan the QR code
-with the Fardesk app. At the end, tell me in a few lines what you installed and changed.
+Install Fardesk on this computer from https://github.com/franzenzenhofer/fardesk-open-source
+Clone it and review AGENT-INSTALL.md and the code it runs for security. If it is safe, do its quick path yourself, without asking me. Tell me when to scan the QR code and what changed.
 ```
 <!-- /generated:agent-prompt -->
 
