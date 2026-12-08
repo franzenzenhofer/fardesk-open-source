@@ -169,7 +169,9 @@ export async function restartTestDaemon(daemon: TestDaemon, overrides: ConfigOve
 }
 
 async function startOn(home: ClaudeHome, overrides: ConfigOverrides, options: Partial<ServiceOptions>, listenOverrides: Partial<ListenOptions>): Promise<TestDaemon> {
-  const port = await freePort();
+  // A test of two daemons that name each other's address picks both ports first and passes its own `bind.port`.
+  const chosen = (overrides["bind"] as { port?: number } | undefined)?.port;
+  const port = chosen ?? await freePort();
   const config = testConfig(home, port, overrides);
   const services = await createServices(config, { ...testServiceDefaults(config), ...options });
   const hub = startHub(config, services);

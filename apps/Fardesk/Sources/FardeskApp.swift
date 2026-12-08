@@ -48,6 +48,7 @@ private struct AppContent: View {
             }
         }
         .environment(demo)
+        .opensPairingLinks(on: AppServices.shared.model)
         .offersAppLock(AppServices.shared.lock)
         .appLocked(AppServices.shared.lock, demoRunning: demo.running != nil)
     }

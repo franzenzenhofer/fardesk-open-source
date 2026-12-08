@@ -4,19 +4,24 @@ import { configSchema } from "./config.js";
 const base = { name: "m", token: "k".repeat(48) };
 
 describe("safe defaults", () => {
-  it("starts with prompts on, bypass off, coordinator present but limited, generic push, tailnet-only bind", () => {
+  it("starts with prompts on, bypass off, a powerful coordinator (every tool, may approve), generic push, tailnet-only bind", () => {
     const config = configSchema.parse(base);
     expect(config.owned).toMatchObject({ permissionMode: "default", allowBypass: false });
-    // No `enabled` of its own: where it runs is the placement rule's (coordinator/placement.ts), never wider tools.
+    // No `enabled` of its own: where it runs is the placement rule's (coordinator/placement.ts). Owner 2026-12-08: powerful by default.
     expect(config.coordinator.enabled).toBeUndefined();
-    expect(config.coordinator).toMatchObject({ permissionMode: "default", fullTools: false, mayApprove: false });
+    expect(config.coordinator).toMatchObject({ permissionMode: "default", fullTools: true, mayApprove: true });
     expect(config.push.content).toBe("generic");
   });
 
   it("keeps a partly written section working: every key has its own default", () => {
     const config = configSchema.parse({ ...base, owned: { allowBypass: true }, coordinator: { enabled: true } });
     expect(config.owned).toMatchObject({ permissionMode: "default", allowBypass: true, interruptTimeoutMs: 5000 });
-    expect(config.coordinator).toMatchObject({ enabled: true, permissionMode: "default", fullTools: false, mayApprove: false });
+    expect(config.coordinator).toMatchObject({ enabled: true, permissionMode: "default", fullTools: true, mayApprove: true });
+  });
+
+  it("lets the owner narrow the coordinator: false stays false", () => {
+    const config = configSchema.parse({ ...base, coordinator: { fullTools: false, mayApprove: false } });
+    expect(config.coordinator).toMatchObject({ fullTools: false, mayApprove: false });
   });
 
   it("accepts the settings that keep the old behaviour", () => {

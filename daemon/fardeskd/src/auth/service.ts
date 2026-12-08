@@ -90,10 +90,10 @@ type Retirement = {
   onRetired: AuthService["onRetired"];
 };
 
-async function wipePush({ apns, log }: AuthDeps, entry: DeviceEntry): Promise<void> {
+async function wipePush({ apns, log, config }: AuthDeps, entry: DeviceEntry): Promise<void> {
   if (apns === null || entry.apnsToken === null || entry.apnsEnvironment === null) return;
   try {
-    await apns.sendBackground(entry.apnsToken, entry.apnsEnvironment, { command: WIPE_COMMAND });
+    await apns.sendBackground(entry.apnsToken, entry.apnsEnvironment, { command: WIPE_COMMAND, machine: config.name });
   } catch (error) {
     log.warn("wipe_push_failed", { deviceId: entry.id, error: String(error) });
   }

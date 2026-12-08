@@ -96,17 +96,20 @@ public struct OfflineCache: Sendable {
 public struct LocalWipe: Sendable {
     public let tokens: TokenStore
     public let cache: OfflineCache
+    public let mirror: MachineListMirror?
 
-    public init(tokens: TokenStore, cache: OfflineCache) {
+    public init(tokens: TokenStore, cache: OfflineCache, mirror: MachineListMirror? = nil) {
         self.tokens = tokens
         self.cache = cache
+        self.mirror = mirror
     }
 
-    /// Both deletions are always attempted; the first failure is thrown afterwards.
+    /// Every deletion is always attempted; the first failure is thrown afterwards.
     public func wipe() throws {
         var firstFailure: (any Error)?
         do { try tokens.deleteAll() } catch { firstFailure = error }
         do { try cache.removeAll() } catch { firstFailure = firstFailure ?? error }
+        do { try mirror?.delete() } catch { firstFailure = firstFailure ?? error }
         if let firstFailure { throw firstFailure }
     }
 }

@@ -76,6 +76,11 @@ targets:
         UIBackgroundModes:
           - remote-notification
         NSSupportsLiveActivities: true
+        CFBundleURLTypes:
+          - CFBundleURLName: $(FARDESK_BUNDLE_PREFIX).fardesk.pairing
+            CFBundleTypeRole: Viewer
+            CFBundleURLSchemes:
+              - fardesk
         LSApplicationQueriesSchemes:
           - tailscale
         ITSAppUsesNonExemptEncryption: false

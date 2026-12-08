@@ -18,6 +18,7 @@ extension AppModel {
         pausedInBackground = false
         do {
             machines = try loadMachines()
+            if try settleReinstall() { return }
             if machines.hub != access.hub { rebuildAccess() }
             hubStatus = isHubMode ? .connecting : nil
             state.sync(endpoints: machines.endpoints)

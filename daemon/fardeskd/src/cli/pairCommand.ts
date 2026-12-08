@@ -14,6 +14,8 @@ import type { CommandContext } from "./types.js";
 import { MS_PER_MINUTE } from "../core/time.js";
 
 export const DEFAULT_PAIR_POLL_MS = 1000;
+/** Q.2: the line under the QR code. The PNG renderer (`qrcode`) draws no text and a new dependency is not worth one line, so `--show` prints it here. */
+export const SCAN_HINT = "Scan this in the Fardesk app";
 
 type Outcome = PairWindowStatus["state"] | "stopped";
 
@@ -89,6 +91,7 @@ async function presentCode(context: CommandContext, link: string): Promise<() =>
   }
   const screen = await showOnScreen(context, link);
   context.io.stdout(`the pairing code is open on this computer's screen; scan it with the Fardesk app (${PAIR_CODE_TTL_MS / MS_PER_MINUTE} minutes)`);
+  context.io.stdout(SCAN_HINT);
   return () => screen.close();
 }
 
@@ -104,11 +107,12 @@ export async function runPair(context: CommandContext): Promise<number> {
   if (context.show) requireScreen(context);
   else requireTerminal(context);
   const config = loadConfig(context.configPath);
-  const address = await resolveBindAddress(config, context.run, context.tailscaleCommands);
-  const issued = await callDaemon(context, { method: "POST", path: "/v1/auth/pair-code" }, pairCodeResultSchema);
+  const scope = context.thisMachineOnly ? "?scope=this-machine" : "";
+  const issued = await callDaemon(context, { method: "POST", path: `/v1/auth/pair-code${scope}` }, pairCodeResultSchema);
   if (issued.kind === "offline") throw new FardeskError("conflict", `${issued.reason}; the pairing window lives in the running daemon`);
   const windowId = windowIdOf(issued.value.code);
-  const link = pairingLink(buildPairingPayload(config, address, issued.value.code));
+  // The daemon names the link: a computer linked to a hub opened the window on the hub, and the link is the hub's.
+  const link = issued.value.link ?? pairingLink(buildPairingPayload(config, await resolveBindAddress(config, context.run, context.tailscaleCommands), issued.value.code));
   let cleanup: () => Promise<void> = () => Promise.resolve();
   try {
     cleanup = await presentCode(context, link);

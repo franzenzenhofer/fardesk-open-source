@@ -25,10 +25,9 @@ check_env_file() {
   check_machines
   check_choice FARDESK_PUSH_CONTENT "${FARDESK_PUSH_CONTENT:-generic}" generic full
   local flag
-  for flag in FARDESK_ALLOW_BYPASS FARDESK_COORDINATOR_FULL_TOOLS; do
-    check_choice "$flag" "${!flag:-false}" true false
-  done
-  # Empty: the one Coordinator, on with limited tools (the daemon's default).
+  check_choice FARDESK_ALLOW_BYPASS "${FARDESK_ALLOW_BYPASS:-false}" true false
+  check_choice FARDESK_COORDINATOR_FULL_TOOLS "${FARDESK_COORDINATOR_FULL_TOOLS:-true}" true false
+  # Empty: the one Coordinator, on with every tool (the daemon's default).
   check_choice FARDESK_COORDINATOR "${FARDESK_COORDINATOR:-default}" default true false
 }
 

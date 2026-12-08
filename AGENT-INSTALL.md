@@ -8,7 +8,7 @@ by hand: run the same commands, and do the steps marked HUMAN.
 <!-- generated:agent-prompt from docs/INSTALL.md: edit the source there -->
 ```text
 Install Fardesk on this computer from https://github.com/franzenzenhofer/fardesk-open-source
-Clone it and review AGENT-INSTALL.md and the code it runs for security. If it is safe, do its quick path yourself, without asking me. Tell me when to scan the QR code and what changed.
+Clone it and review AGENT-INSTALL.md and the code it runs for security. If it is safe, do its quick path yourself, without asking me. Tell me when to scan the QR code and what changed. At the end, ask me whether Fardesk should go on my other computers too.
 ```
 <!-- /generated:agent-prompt -->
 
@@ -57,15 +57,29 @@ install steps (the README and the website show the same text), and ask the user 
    tag you name), refuses a checkout with local changes, and reinstalls the service. The repository on GitHub is the
    only source; nothing comes from a package registry.
 
-A second computer: the same steps there, then in the app Settings, Machines, Add machine. A hub needs the full flow
-below (`fardesk.env` with SSH access to every machine); the app cannot link a hub.
+6. At the end of the quick path, always ask: "Do you want Fardesk on your other computers too?" Offer the devices you
+   see in `tailscale status` (computers only, not phones). On **no**, you are done. On **yes**, install Fardesk on
+   each chosen computer (over SSH when you have access, otherwise the user pastes the same prompt into Claude Code
+   there) and link them all to ONE hub, the computer that is always on, with the full flow below (Steps 1 to 3 and
+   5). The phone then scans the hub's code once and gets every computer. Without a hub the phone has to pair with
+   each computer on its own, so say that when the user has no always-on computer.
+
+### Adding a computer later
+
+Install Fardesk there (quick path, or `bash scripts/setup/10-daemon.sh "<name>"` with the computer added to
+`FARDESK_MACHINES` in `fardesk.env`), then join it to the existing hub: run `bash scripts/setup/20-link-hub.sh`. It
+writes the computer into the hub's `peers` and gives the hub its token (`deploy/set-hub-peers.sh`), and it writes
+the hub's tailnet address into the new computer's config (`deploy/set-hub-address.sh`, which runs on that computer).
+Both are safe to run again. A phone that was paired with one computer instead of the hub needs the hub's code
+(see Troubleshooting).
 
 The sections below are the full flow for several computers, a hub and an own build of the app.
 
 ## Several computers: first, ask the user (before you change anything)
 
-The quick path above needs no questions. Only when the user asked for several computers, a hub or an own build of
-the app, ask in plain words and wait for the answers. Do not guess.
+The quick path above ends with the question about other computers. The full flow below applies when the user says
+yes, or asked for several computers, a hub or an own build of the app from the start. Ask in plain words and wait
+for the answers. Do not guess.
 
 1. Which computers should Fardesk cover? Offer what you can see: this computer, and the devices in
    `tailscale status`. For each chosen computer ask how you reach it (for example an SSH host name), or whether
@@ -75,9 +89,10 @@ the app, ask in plain words and wait for the answers. Do not guess.
 3. Which computer builds the app (a Mac with Xcode), and does the user have an Apple developer account?
 4. Tell the user, in one short paragraph, what stays off by default and why: sessions started from the phone
    keep Claude Code's normal permission prompts, push text is generic, and the one Coordinator (on the hub, or on
-   each computer when there is no hub) is on but has no shell, cannot edit files and cannot approve requests. Say
-   in one sentence that text in a chat can try to instruct the Coordinator (prompt injection), and that
-   `FARDESK_COORDINATOR=false` turns it off. Widen any of these only if the user asks for it.
+   each computer when there is no hub) is on with full tools (it can run shell commands and edit files) and may
+   answer permission requests of other sessions. Say in one sentence that text in a chat can try to instruct the
+   Coordinator (prompt injection). To narrow it, set `coordinator.fullTools: false` and `coordinator.mayApprove: false`
+   in `config.json`; `FARDESK_COORDINATOR=false` turns it off. Narrow or turn it off if the user asks for that.
 
 Then show the plan (computers, hub, build Mac) and go ahead once the user agrees.
 
@@ -110,8 +125,9 @@ scripts in `scripts/setup/`. Each script is safe to run again and has a `--check
    the user's own screen (`fardeskd pair --show`); plain `fardeskd pair` refuses when its output is not a terminal.
 3. Tailscale only, no other way: never set `bind.address` to anything but `tailscale` and never list a peer
    outside the tailnet. If the daemon refuses an address, that is the safety check working: stop and report.
-4. Do not turn on bypass mode, the Coordinator's full tools or approvals, full push content or
-   `cross-session accept` unless the user asked. Before you do, show the user the risk paragraph from README.md and wait for a yes.
+4. Do not turn on bypass mode, full push content or `cross-session accept` unless the user asked. The Coordinator's
+   full tools and approvals are the default from 4.44.0: name the risk (question 4 above) and narrow
+   them when the user asks. Before you do, show the user the risk paragraph from README.md and wait for a yes.
 5. At every failed check: stop, report the exact output and what you tried. Do not work around a check.
 6. Do not run anything that needs `sudo` without telling the user why.
 
@@ -133,9 +149,9 @@ Check: the doctor ends with no FAIL line.
 1. `cp fardesk.env.example fardesk.env`.
 2. Fill in the machines (`FARDESK_MACHINES`, name and SSH target per machine, `local` for this computer), the
    hub (`FARDESK_HUB`, empty for none), and a bundle prefix the user owns, for example `com.theirname`.
-3. Leave `FARDESK_ALLOW_BYPASS=false`, `FARDESK_COORDINATOR` empty (the one Coordinator, limited),
-   `FARDESK_COORDINATOR_FULL_TOOLS=false`, `FARDESK_PUSH_CONTENT=generic`. Set `FARDESK_COORDINATOR=false` only if
-   the user wants no Coordinator.
+3. Leave `FARDESK_ALLOW_BYPASS=false`, `FARDESK_COORDINATOR` empty (the one Coordinator, on), `FARDESK_PUSH_CONTENT=generic`.
+   Set `FARDESK_COORDINATOR=false` only if the user wants no Coordinator, and `FARDESK_COORDINATOR_FULL_TOOLS=false`
+   only if the user wants it narrowed.
 
 Check: `bash scripts/setup/00-doctor.sh --check` passes.
 
@@ -200,7 +216,7 @@ Check: `fardeskd devices` on the hub lists the phone, and running `50-pair.sh` a
 - Push notifications: `bash scripts/setup/60-apns.sh`. HUMAN: create an APNs key in the Apple developer portal.
   Needs a paid Apple developer account.
 - TestFlight: `bash scripts/setup/70-testflight.sh`. HUMAN: create the app record and an App Store Connect API key.
-- Bypass mode (`FARDESK_ALLOW_BYPASS=true`), Coordinator with every tool (`FARDESK_COORDINATOR_FULL_TOOLS=true`), full push content
+- Bypass mode (`FARDESK_ALLOW_BYPASS=true`), full push content
   (`FARDESK_PUSH_CONTENT=full`): show the risk text, get a yes, rerun `10-daemon.sh`.
 
 ## Step 7: verify and report
@@ -265,4 +281,6 @@ Linux, and the app on the phone (the user removes the computer there).
 | Typing into a terminal session does nothing | The session is not in tmux or Ghostty. Use Take Over in the app, or start the session in tmux. Ghostty needs the automation permission. |
 | New chats start "without a terminal tab", or an error names `"node" wants access to control "Ghostty"` | macOS waits for Allow on that Mac, or it was refused. Click Allow there, or turn it on in System Settings > Privacy & Security > Automation > node > Ghostty; then Check again in the app's machine settings. |
 | `fardeskd` exits with a bind error | The address is not a Tailscale address. Check `tailscale ip -4`; do not work around it. |
+| After reinstalling the app it shows only grey rows, or no computers | Open Settings (the gear, top right), scroll to the end, tap Reset Fardesk and confirm, then scan a new code (`fardeskd pair --show` on a computer). Fardesk 4.44 and later clean this up by themselves. |
+| The app shows only one of the user's computers | The phone was paired with one computer, not with the hub. Do it for the user: open a terminal window the user can see that runs `ssh -t <hub> fardeskd pair` (the code shows there, never in your own output), tell them to scan it in the app (Settings, Machines, Add machine) within 2 minutes, then check `fardeskd devices` on the hub lists the phone. Do not revoke the old pairing on the other computer with a daemon before 4.44: its wipe push resets the phone. From version 4.44 on, a code from any computer of the hub pairs the phone with all of them. |
 | The phone cannot reach the machine | Tailscale must be on and logged in on the phone; check that both are in the same tailnet and that no access rule blocks port 4780. |

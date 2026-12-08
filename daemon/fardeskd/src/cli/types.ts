@@ -63,6 +63,8 @@ export type CommandContext = {
   yes: boolean;
   /** `uninstall --purge`: also remove the config folder with its tokens and keys. */
   purge: boolean;
+  /** `pair --this-machine-only`: on a computer linked to a hub, pair the phone with this computer alone instead of through the hub. */
+  thisMachineOnly: boolean;
   /** `audit --since`: an ISO time or a span like 30m, 2h, 7d. */
   since: string | null;
   /** `release-check --expect-version`: the version the repository asks for. */

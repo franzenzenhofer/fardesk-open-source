@@ -9,13 +9,14 @@ import type { Hub } from "../hub/hub.js";
 import { hubRouteHooks } from "../hub/devices.js";
 import { forgetOnPeers } from "../hub/forget.js";
 import { registerHubRoutes } from "../hub/routes.js";
+import { registerMemberPairRoutes } from "../hub/memberPair.js";
 import { registerUpdateAllRoute } from "../hub/updateRoute.js";
 import type { Logger } from "../core/log.js";
 import type { Services } from "../service/types.js";
 import { requireCaller } from "./auth.js";
 import { auditMiddleware } from "./auditMiddleware.js";
 import { MASTER_DEVICE_ID } from "../auth/deviceRegistry.js";
-import { ACTING_DEVICE_HEADER, clientIp, isPublicAuthPath } from "./context.js";
+import { ACTING_DEVICE_HEADER, clientIp, isMemberPairPath, isPublicAuthPath } from "./context.js";
 import type { App, AppEnv } from "./context.js";
 import { UploadBrokeOff } from "./boundedBody.js";
 import { errorBody, errorBodyOf } from "./errorBody.js";
@@ -25,12 +26,19 @@ import { registerRoutes } from "./routes.js";
 
 export type HubWiring = { hub: Hub; config: Config };
 
+function wireHub(app: App, services: Services, { hub, config }: HubWiring, logger: Logger): void {
+  services.auth.onRetired((retired) => { void forgetOnPeers(hub, retired, logger); });
+  registerHubRoutes(app, hub, config, logger);
+  registerMemberPairRoutes(app, services, config, logger);
+  registerUpdateAllRoute(app, services, config);
+}
+
 export function createApp(services: Services, log?: Logger, hub?: HubWiring | null): App {
   const logger = log ?? createLogger(stderrSink, () => new Date());
   const app = new Hono<AppEnv>();
   app.use("*", auditMiddleware(services.audit));
   app.use("*", async (c, next) => {
-    if (c.req.method === "POST" && isPublicAuthPath(c.req.path)) return next();
+    if ((c.req.method === "POST" && isPublicAuthPath(c.req.path)) || isMemberPairPath(c.req.path)) return next();
     const deviceId = await requireCaller(services.auth, c.req.header("authorization"), clientIp(c), asksTailscaleAfresh(c.req.method, c.req.path));
     c.set("deviceId", deviceId);
     const acting = c.req.header(ACTING_DEVICE_HEADER);
@@ -38,11 +46,7 @@ export function createApp(services: Services, log?: Logger, hub?: HubWiring | nu
     return next();
   });
   registerRoutes(app, services, hub === undefined || hub === null ? {} : hubRouteHooks(hub.hub), logger);
-  if (hub !== undefined && hub !== null) {
-    services.auth.onRetired((retired) => { void forgetOnPeers(hub.hub, retired, logger); });
-    registerHubRoutes(app, hub.hub, hub.config, logger);
-    registerUpdateAllRoute(app, services, hub.config);
-  }
+  if (hub !== undefined && hub !== null) wireHub(app, services, hub, logger);
   app.notFound((c) => c.json(errorBody("not_found", `no route ${c.req.method} ${c.req.path}`), 404));
   app.onError((error, c) => {
     // An upload the sender cut off is the link, not a bug: one line with how far it came and how long it took (#231).

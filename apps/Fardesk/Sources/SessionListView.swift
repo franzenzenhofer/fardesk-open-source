@@ -63,8 +63,11 @@ struct SessionListView: View {
                         MachineTableOfContents(machines: model.state.machines) { jump(to: $0, proxy) }
                     }
                 }
-                if hasNoSessions, model.state.machines.contains(where: { $0.connection == .connecting }) || model.state.machines.isEmpty {
-                    SkeletonRows(count: 4).listRowBackground(Color.clear).selectionDisabled()
+                if model.hasUnpairedPeers { Section { UnpairedPeersCard() } }
+                if hasNoSessions, model.state.machines.isEmpty, !model.isHubMode {
+                    NoComputerView()
+                } else if hasNoSessions, model.state.machines.contains(where: { $0.connection == .connecting }) || model.state.machines.isEmpty {
+                    WaitingRows()
                 } else if hasNoSessions {
                     ContentUnavailableView("No chats", systemImage: "terminal")
                         .listRowBackground(Color.clear)

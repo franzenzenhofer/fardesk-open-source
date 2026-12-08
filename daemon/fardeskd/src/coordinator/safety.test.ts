@@ -45,8 +45,8 @@ describe("coordinator permission mode", () => {
 });
 
 describe("coordinator tool set", () => {
-  it("limits the built-in tools to Read and Grep by default and pre-approves only those plus the fardesk tools", async () => {
-    const { extras } = await startWith({});
+  it("limits the built-in tools to Read and Grep with coordinator.fullTools false and pre-approves only those plus the fardesk tools", async () => {
+    const { extras } = await startWith({ fullTools: false });
     expect(extras?.tools).toEqual(["Read", "Grep"]);
     expect(extras?.allowedTools).toEqual(["Read", "Grep", "mcp__fardesk"]);
     const append = (extras?.systemPrompt as { append: string }).append;
@@ -81,7 +81,7 @@ describe("coordinator system prompt", () => {
 
 describe("answer_request without coordinator.mayApprove", () => {
   it("refuses allow, allow_always and the plan approvals, but lets deny and revise through to the broker", async () => {
-    const daemon = await startTestDaemon();
+    const daemon = await startTestDaemon({ coordinator: { mayApprove: false } });
     try {
       const closed = createCoordinatorBackend(daemon.config, daemon.services, () => null);
       await expect(closed.decidePermission(daemon.config.name, "s1", "r1", { decision: "revise", message: "shorter" })).rejects.toMatchObject({ code: "not_found" });
@@ -97,7 +97,7 @@ describe("answer_request without coordinator.mayApprove", () => {
   });
 
   it("refuses a dialog answer too, but not the option of a plain question (L17)", async () => {
-    const daemon = await startTestDaemon();
+    const daemon = await startTestDaemon({ coordinator: { mayApprove: false } });
     try {
       const closed = createCoordinatorBackend(daemon.config, daemon.services, () => null);
       await expect(closed.answerDialog(daemon.config.name, "s1", "r1", "Use extra usage")).rejects.toMatchObject({ code: "unsupported" });
@@ -111,7 +111,7 @@ describe("answer_request without coordinator.mayApprove", () => {
   });
 
   it("names the config key in the refusal", async () => {
-    const daemon = await startTestDaemon();
+    const daemon = await startTestDaemon({ coordinator: { mayApprove: false } });
     try {
       const backend = createCoordinatorBackend(daemon.config, daemon.services, () => null);
       await expect(backend.decidePermission(daemon.config.name, "s1", "r1", { decision: "allow" })).rejects.toThrow("coordinator.mayApprove");

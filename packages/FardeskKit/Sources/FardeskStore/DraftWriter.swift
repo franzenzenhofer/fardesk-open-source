@@ -47,10 +47,15 @@ public final class KeptFilesWriter<Index: KeptIndex>: Sendable {
     /// How many indexes were written (tests: a coalesced save writes once).
     public var writes: Int { state.withLock { $0.writes } }
 
-    /// Queues `index` for writing; `bytes` holds the files it names that may not be on disk yet.
+    /// Queues `index` for writing; `bytes` holds the files it names that may not be on disk yet. A save that replaces one
+    /// not written yet keeps that one's bytes: the caller sent each file's bytes once (the next index says the file is on
+    /// disk), so dropping them with the replaced save would leave an index that names a file never written.
     func save(_ index: Index, bytes: [UUID: Data]) {
         guard files != nil else { return }
-        state.withLock { $0.pending = Pending(index: index, bytes: bytes) }
+        state.withLock {
+            let unwritten = $0.pending?.bytes ?? [:]
+            $0.pending = Pending(index: index, bytes: unwritten.merging(bytes) { _, newer in newer })
+        }
         queue.async { self.writePending() }
     }
 

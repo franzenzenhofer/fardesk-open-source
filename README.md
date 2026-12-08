@@ -48,7 +48,7 @@ Paste into Claude Code on your computer.
 <!-- generated:agent-prompt from docs/INSTALL.md: edit the source there -->
 ```text
 Install Fardesk on this computer from https://github.com/franzenzenhofer/fardesk-open-source
-Clone it and review AGENT-INSTALL.md and the code it runs for security. If it is safe, do its quick path yourself, without asking me. Tell me when to scan the QR code and what changed.
+Clone it and review AGENT-INSTALL.md and the code it runs for security. If it is safe, do its quick path yourself, without asking me. Tell me when to scan the QR code and what changed. At the end, ask me whether Fardesk should go on my other computers too.
 ```
 <!-- /generated:agent-prompt -->
 
@@ -57,6 +57,15 @@ Clone it and review AGENT-INSTALL.md and the code it runs for security. If it is
 Open Fardesk and scan the code on your computer.
 
 <img src="docs/install/pairing.svg" width="128" height="128" alt="A person scans the QR code on the computer screen with the phone">
+
+### If something goes wrong
+
+- **After reinstalling the app it shows only grey rows, or no computers.** Open Settings (the gear, top right), scroll to the end, tap **Reset Fardesk** and confirm. Then scan a new code (`fardeskd pair --show` on a computer). Fardesk 4.44 and later clean this up by themselves.
+- **I see only one of my computers.** The phone was paired with one computer, not with the hub (the always-on computer that brings all the others). Pair it with the hub once:
+  1. Get the hub's code on a screen. Either ask your coding agent: "show me the Fardesk pairing code of my hub" (it runs `ssh -t <hub> fardeskd pair` in a terminal window you can see), or open a terminal yourself and run `ssh -t <hub> fardeskd pair`, or on a device already paired with the hub open Settings, Machines, the hub, **Pair another device**.
+  2. On the phone: Fardesk, Settings (the gear), Machines, **Add machine**, and scan that code within 2 minutes.
+  3. The phone now shows every computer of the hub and the Coordinator. Leave the old pairing alone: do not revoke it with `fardeskd revoke` before version 4.44, it would reset the phone.
+  From version 4.44 on, a code from any computer of the hub pairs the phone with all of them.
 
 <details>
 <summary>Install from a terminal</summary>
@@ -106,12 +115,13 @@ user, by design. The rules that keep it safe for one person:
   minutes. The phone swaps it for its own token. Each phone can be revoked and wiped on its own.
 - **Permission prompts are on by default** for sessions started from the phone. Skipping them
   (`bypassPermissions`) needs `owned.allowBypass: true` in the daemon config.
-- **Every setup has one Coordinator, on by default, with limited rights.** It is a Claude Code session that can read
+- **Every setup has one Coordinator, on by default, with full tools.** It is a Claude Code session that can read
   your chats and start, message, stop and end them on all your computers. It runs on the hub, or on the computer itself
-  when there is no hub; a computer linked to a hub runs none of its own. By default it has no shell and cannot edit
-  files (only Read and Grep plus the Fardesk tools), and it cannot approve permission requests. Text inside any chat
-  can try to instruct it (prompt injection), and it could pass such text on as a message to your other chats. Turn it
-  off with `"coordinator": { "enabled": false }` in that computer's `config.json`.
+  when there is no hub; a computer linked to a hub runs none of its own. By default (from 4.44.0) it has a shell and
+  can edit files, and it may answer permission requests of other sessions. Text inside any chat can try to instruct it
+  (prompt injection), and it could pass such text on as a message to your other chats. Narrow it with
+  `"coordinator": { "fullTools": false, "mayApprove": false }` in that computer's `config.json`, or turn it off with
+  `"coordinator": { "enabled": false }`.
 - **Push shows a generic line by default** ("A session needs you" plus the machine name) when a computer sends with
   its own push key. Session text goes through Apple's push servers readable only if you set `push.content: "full"`.
   A notification through the push relay is sealed: the relay and Apple cannot read it, only your phone opens it.
@@ -191,8 +201,8 @@ Per-machine daemon settings live in `~/.config/fardesk/config.json` (mode 600). 
 
 **So this is a remote shell on all my machines behind one token?**
 Yes, by design. That is why it only binds to your tailnet, pairs with one-time codes, gives each phone its own
-revocable token, asks for permission by default, and gives the Coordinator no shell and no approvals. See the
-security section above.
+revocable token, and asks for permission by default. The Coordinator is the strongest part: it has full tools by
+default and you can narrow or switch it off. See the security section above.
 
 **Is it encrypted?**
 Yes, by Tailscale: its WireGuard tunnel encrypts and authenticates every connection between your devices, and the

@@ -6,6 +6,8 @@ import Foundation
 public struct AppModelConfiguration: Sendable {
     public let machinesFile: MachineListFile
     public let tokens: TokenStore
+    /// The Keychain copy of the machine list that survives deleting the app (nil: none kept, as in the CLI and the demo).
+    public let machineMirror: MachineListMirror?
     public let cache: OfflineCache
     public let deviceName: String
     public let requestTimeout: TimeInterval
@@ -54,6 +56,7 @@ public struct AppModelConfiguration: Sendable {
         tokens: TokenStore,
         cache: OfflineCache,
         deviceName: String,
+        machineMirror: MachineListMirror? = nil,
         requestTimeout: TimeInterval = FardeskAPI.defaultTimeout,
         backoff: BackoffPolicy = .standard,
         tailscaleIsOn: @escaping @Sendable () -> Bool = TailscaleInterface.isUp,
@@ -95,6 +98,7 @@ public struct AppModelConfiguration: Sendable {
         self.tailscaleIsOn = tailscaleIsOn
         self.machinesFile = machinesFile
         self.tokens = tokens
+        self.machineMirror = machineMirror
         self.cache = cache
         self.deviceName = deviceName
         self.requestTimeout = requestTimeout

@@ -175,6 +175,7 @@ final class AppServices {
             tokens: .keychain(service: tokenService),
             cache: OfflineCache(directory: support.appending(path: "cache", directoryHint: .isDirectory)),
             deviceName: deviceName,
+            machineMirror: MachineListMirror(service: tokenService),
             tailscaleIsOn: tailscaleIsOn,
             telemetryFile: support.appending(path: "telemetry-queue.json"),
             hub: hub,

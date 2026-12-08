@@ -50,9 +50,9 @@ describe("where the Coordinator runs", () => {
 });
 
 describe("the defaults stay safe: present, not wider", () => {
-  it("leaves enabled out of a fresh config, so the placement decides, and keeps tools, approvals and the mode limited", () => {
+  it("leaves enabled out of a fresh config, so the placement decides; tools and approvals are on by default, the mode stays default", () => {
     expect(alone.coordinator.enabled).toBeUndefined();
-    expect(alone.coordinator).toMatchObject({ permissionMode: "default", fullTools: false, mayApprove: false });
+    expect(alone.coordinator).toMatchObject({ permissionMode: "default", fullTools: true, mayApprove: true });
   });
 
   it("names chats in the background only where the Coordinator was turned on on purpose", () => {

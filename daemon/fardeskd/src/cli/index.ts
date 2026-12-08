@@ -25,6 +25,7 @@ export const USAGE = [
   ...AGENT_ADAPTERS.flatMap((adapter) => adapter.cli?.usage ?? []),
   "  pair                   open a 2 minute pairing window: link + QR code, one device; stays open only while this command runs",
   "  pair --show            same, but the QR code opens as an image on this computer's screen and nothing is printed (for runs by an agent)",
+  "  pair --this-machine-only  on a computer linked to a hub: pair the phone with this computer alone (without it, the window opens on the hub and one scan gives every machine)",
   "  rotate-token           replace the master token; device tokens stay valid",
   "  audit [--since <time>] print the audit log (ISO time or 30m, 2h, 7d)",
   "  status                 show config, bind address, daemon and hook state",
@@ -72,6 +73,7 @@ type Parsed = {
   show: boolean;
   yes: boolean;
   purge: boolean;
+  thisMachineOnly: boolean;
   help: boolean;
 };
 
@@ -86,6 +88,7 @@ const OPTIONS = {
   show: { type: "boolean" },
   yes: { type: "boolean" },
   purge: { type: "boolean" },
+  "this-machine-only": { type: "boolean" },
   help: { type: "boolean" },
 } as const;
 
@@ -105,6 +108,7 @@ function parse(argv: string[]): Parsed {
     show: values.show === true,
     yes: values.yes === true,
     purge: values.purge === true,
+    thisMachineOnly: values["this-machine-only"] === true,
     help: values.help === true,
   };
 }
@@ -126,6 +130,7 @@ function contextOf(parsed: Parsed, io: CliIo, deps: CliDeps): CommandContext {
     show: parsed.show,
     yes: parsed.yes,
     purge: parsed.purge,
+    thisMachineOnly: parsed.thisMachineOnly,
     since: parsed.since ?? null,
     expectVersion: parsed.expectVersion ?? null,
     allowOlder: parsed.allowOlder,

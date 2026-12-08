@@ -28,7 +28,7 @@ public struct FardeskCommand: AsyncParsableCommand {
 
 public enum FardeskCLI {
     /// What `errors --report` tells the daemon about this tool.
-    public static let version = "4.43.4"
+    public static let version = "4.44.0"
     public static let build = "cli"
 
     /// Parses and runs one command line and returns the process exit status:

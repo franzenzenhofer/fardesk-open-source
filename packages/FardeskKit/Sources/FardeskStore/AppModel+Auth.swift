@@ -29,6 +29,7 @@ extension AppModel {
             raise("Fardesk: could not wipe everything on this device: \(ErrorText.detail(error))", area: "wipe the device", error: error)
         }
         state = AppState(endpoints: machines.endpoints, machineOrder: state.machineOrder)
+        unpairedPeers = []
         phase = .loggedOut
         loginError = reason
         forgetThisLogin()

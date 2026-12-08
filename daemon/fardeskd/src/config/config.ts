@@ -50,8 +50,8 @@ export const CONFIG_DEFAULTS = {
   sessions: { maxEnded: 200, maxFolders: 20, readsPerPoll: 20, tidyList: true, listEnded: 10, listEndedWithinHours: 28, listQuietAfterHours: 72, stallAfterMinutes: 10, stallToolAfterMinutes: 60, autoImages: true },
   coordinator: {
     permissionMode: "default" as PermissionMode,
-    fullTools: false,
-    mayApprove: false,
+    fullTools: true,
+    mayApprove: true,
     peerTokens: {} as Record<string, string>,
     model: null as string | null,
     nameChats: true,
@@ -63,6 +63,7 @@ export const CONFIG_DEFAULTS = {
   coldResume: { ask: true, afterMinutes: 60, minTokens: 50_000 },
   hub: { enabled: false, probeMs: 5000 },
   hubAddress: null as string | null,
+  hubUrl: null as string | null,
   folders: { scanRoots: DEFAULT_SCAN_ROOTS },
   update: { trustedKeys: [] as string[] },
 };
@@ -101,8 +102,10 @@ const sessionsSchema = z.strictObject({
  * enabled: absent, the Coordinator runs where the placement rule puts it (coordinator/placement.ts: on the hub, or on a
  * computer without a hub; never on a member); false turns it off on purpose; true also names chats.
  * permissionMode: "bypassPermissions" also needs
- * `owned.allowBypass`. fullTools: Bash, Edit, Write, WebFetch and the other built-in tools (else only Read and Grep plus
- * the fardesk tools). mayApprove: `answer_request` may allow permission requests of other sessions.
+ * `owned.allowBypass`. fullTools (default true, owner 2026-12-08: the Coordinator is on and powerful): Bash, Edit, Write,
+ * WebFetch and the other built-in tools; false = only Read and Grep plus the fardesk tools. mayApprove (default true):
+ * `answer_request` may allow permission requests of other sessions; false = only deny and revise. Both widen what text in
+ * a chat can talk the Coordinator into (prompt injection): narrow them in config.json on a computer that needs it.
  */
 const coordinatorSchema = z.strictObject({
   enabled: z.boolean().optional(),
@@ -251,6 +254,8 @@ export const configSchema = z.strictObject({
   hub: hubSchema.default(CONFIG_DEFAULTS.hub),
   /** On a member: the tailnet address of the hub. Its node may use this machine's master token (the hub calls the members with it). */
   hubAddress: z.string().refine(isTailnetAddress, "hubAddress must be a tailnet address (100.64.0.0/10)").nullable().default(CONFIG_DEFAULTS.hubAddress),
+  /** On a member: where the hub answers, when that is not `http://<hubAddress>:<this machine's port>` (the hub link step uses one port everywhere). */
+  hubUrl: z.url({ protocol: /^http$/ }).nullable().default(CONFIG_DEFAULTS.hubUrl),
   folders: foldersSchema.default(CONFIG_DEFAULTS.folders),
   update: updateSchema.default(CONFIG_DEFAULTS.update),
 }).superRefine((config, context) => {
@@ -295,6 +300,7 @@ function requireTailnetOnly(config: Config, path: string): Config {
   const problems = [
     bindAddressProblem(config.bind.address),
     ...config.peers.map((peer) => peerAddressProblem(peer.name, peer.url)),
+    ...(config.hubUrl === null ? [] : [peerAddressProblem("hub", config.hubUrl)]),
   ].filter((problem): problem is string => problem !== null);
   if (problems.length > 0) throw new FardeskError("invalid_request", `invalid config ${path}: ${problems.join("; ")}`);
   return config;

@@ -193,6 +193,7 @@ struct NoDeadEndTests {
             "MessageDetailsSheet.swift": "the Info screen of a message; the message itself carries Try again and Report",
             "AppLock/AppLockSettingsView.swift": "an alert about this device's lock, not a computer's failure",
             "FailureWaysView.swift": "the control itself",
+            "OpenedPairingLink.swift": "an alert with the pairing text of a link opened from outside; no computer failed",
         ]
         let reads = ["lastError", "notices[", "stepLogs[", "log.steps", "isFailed", "isFailure", "canRetry", "newChatFailure(", ".alert("]
         let surfaces = Set(FailureSurface.allCases.map(\.viewFile))

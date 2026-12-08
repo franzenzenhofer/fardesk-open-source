@@ -50,9 +50,24 @@ extension AppModel {
         return nil
     }
 
-    /// Self-wipe on the daemon's command: tokens, cache and in-memory state go.
-    public func wipe() {
-        wipeEverything(reason: nil)
+    /// Self-wipe on a daemon's command. A wipe removes only what belongs to the machine that sent it; the push of an
+    /// older daemon names no sender (`machine` is optional in the payload).
+    /// - Hub mode: only the hub's own wipe counts; a push of a member, or one that names nobody, is ignored.
+    /// - Direct mode: that machine's pairing goes and the others stay; the last one gone lands on the onboarding.
+    /// - An unnamed sender: wiped only when this app has exactly one machine, else ignored.
+    public func wipe(fromMachine sender: String? = nil) {
+        if isHubMode {
+            guard let sender, sender.caseInsensitiveCompare(hubDisplayName) == .orderedSame else {
+                return Breadcrumbs.mark("ignore wipe: not from the hub")
+            }
+            return wipeEverything(reason: nil)
+        }
+        let named = sender.flatMap { name in machines.endpoints.first { $0.name.caseInsensitiveCompare(name) == .orderedSame } }
+        guard let target = named ?? (sender == nil && machines.endpoints.count == 1 ? machines.endpoints.first : nil) else {
+            return Breadcrumbs.mark("ignore wipe: sender unknown")
+        }
+        if machines.endpoints.count == 1 { return wipeEverything(reason: nil) }
+        removeMachine(id: target.id)
     }
 
     /// Pairs by a `fardesk://pair?...` link: the one-time code in it is exchanged for this device's own
@@ -72,7 +87,8 @@ extension AppModel {
                 return await pairHub(payload, hub: hub)
             }
             step = .exchange
-            let token = try await PairingExchange.token(for: payload, deviceName: configuration.deviceName, access: access)
+            let login = try await PairingExchange.login(for: payload, deviceName: configuration.deviceName, access: access)
+            let token = login.token
             let existing = machines.endpoints.first { $0.url == payload.url }
             let endpoint = MachineEndpoint(payload: payload, id: existing?.id ?? UUID())
             step = .storeLogin
@@ -81,6 +97,7 @@ extension AppModel {
             machines.add(endpoint)
             cacheWriter.saveMachines(machines)
             state.sync(endpoints: machines.endpoints)
+            notePeers(login.peers)
             loginError = nil
             phase = .ready
             connectAll()

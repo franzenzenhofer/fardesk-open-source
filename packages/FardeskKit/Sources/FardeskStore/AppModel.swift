@@ -58,6 +58,8 @@ public final class AppModel {
     @ObservationIgnored var failureRetries = FailureRetries()
     @ObservationIgnored var sendingKeptReports = false
     public internal(set) var machines = MachineList()
+    /// Computers the machine just paired with knows and this app does not have (direct mode; AppModel+Reinstall.swift).
+    public internal(set) var unpairedPeers: [Peer] = []
     /// How the hub answers (nil without a hub): drives the line at the top of the Machines screen.
     public internal(set) var hubStatus: HubStatus?
     /// Messages on their way: shown in the feed the moment they are tapped.
@@ -216,7 +218,7 @@ public final class AppModel {
         let initialAccess = MachineAccess(tokens: configuration.tokens, timeout: configuration.requestTimeout, hub: configuration.hub, transport: configuration.hubTransport)
         access = initialAccess
         auth = AuthSession(access: initialAccess)
-        localWipe = LocalWipe(tokens: configuration.tokens, cache: configuration.cache)
+        localWipe = LocalWipe(tokens: configuration.tokens, cache: configuration.cache, mirror: configuration.machineMirror)
         bannerClock = ConnectivityBannerClock(timing: configuration.connectivityBannerTiming)
         let telemetry = configuration.telemetry
         let identity = configuration.telemetryIdentity
@@ -224,7 +226,8 @@ public final class AppModel {
             telemetry.enqueue(identity.report(error.localizedDescription, area: what))
         }
         cacheWriter = CacheWriter(
-            cache: configuration.cache, machinesFile: configuration.machinesFile, delay: configuration.cacheWriteDelay,
+            cache: configuration.cache, machinesFile: configuration.machinesFile,
+            mirror: configuration.machineMirror, delay: configuration.cacheWriteDelay,
             onFailure: report
         )
         drafts = DraftStore(files: configuration.drafts, onFailure: report)

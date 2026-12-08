@@ -29,6 +29,7 @@ public final class CacheWriter: Sendable {
 
     private let cache: OfflineCache
     private let machinesFile: MachineListFile
+    private let mirror: MachineListMirror?
     private let delay: TimeInterval
     private let onFailure: @Sendable (String, any Error) -> Void
     private let queue = DispatchQueue(label: "fardesk.cache-writer", qos: .utility)
@@ -37,11 +38,13 @@ public final class CacheWriter: Sendable {
     public init(
         cache: OfflineCache,
         machinesFile: MachineListFile,
+        mirror: MachineListMirror? = nil,
         delay: TimeInterval = CacheWriter.delay,
         onFailure: @escaping @Sendable (String, any Error) -> Void = { _, _ in }
     ) {
         self.cache = cache
         self.machinesFile = machinesFile
+        self.mirror = mirror
         self.delay = delay
         self.onFailure = onFailure
     }
@@ -126,7 +129,12 @@ public final class CacheWriter: Sendable {
         for (key, feed) in book.feeds {
             attempt("cache the activity") { try cache.saveFeed(feed, machineID: key.machineID, sessionID: key.sessionID) } record: { $0.feeds[key] = feed }
         }
-        if let list = book.machines { attempt("save the machine list") { try machinesFile.save(list) } record: { $0.machines = list } }
+        if let list = book.machines {
+            attempt("save the machine list") {
+                try machinesFile.save(list)
+                try mirror?.save(list)
+            } record: { $0.machines = list }
+        }
     }
 
     private func attempt(_ what: String, _ write: () throws -> Void, record: (inout Book) -> Void) {

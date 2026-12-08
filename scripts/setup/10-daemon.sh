@@ -36,19 +36,19 @@ require_choice() { # variable name, default, allowed...
 }
 require_choice FARDESK_ALLOW_BYPASS false true false
 require_choice FARDESK_COORDINATOR "" "" true false
-require_choice FARDESK_COORDINATOR_FULL_TOOLS false true false
+require_choice FARDESK_COORDINATOR_FULL_TOOLS true true false
 require_choice FARDESK_PUSH_CONTENT generic generic full
 fardesk_valid_port "$FARDESK_PORT" || die "FARDESK_PORT must be a port number (1 to 65535), got \"$FARDESK_PORT\""
 ALLOW_BYPASS="${FARDESK_ALLOW_BYPASS:-false}"
 PUSH_CONTENT="${FARDESK_PUSH_CONTENT:-generic}"
 # There is always one Coordinator: the daemon runs it on the hub, or on each machine when there is no hub. There an empty
-# FARDESK_COORDINATOR leaves coordinator.enabled out of config.json (null here: the daemon's default, on with limited
-# tools), false turns it off, true turns it on and lets it name chats. A member writes false, as before: its hub runs it.
+# FARDESK_COORDINATOR leaves coordinator.enabled out of config.json (null here: the daemon's default, on, with every
+# tool: FARDESK_COORDINATOR_FULL_TOOLS defaults to true, owner 2026-12-08), false turns it off, true turns it on and lets it name chats. A member writes false, as before: its hub runs it.
 COORDINATOR=false
 FULL_TOOLS=false
 if [[ "$IS_HUB" == "true" || -z "${FARDESK_HUB:-}" ]]; then
   COORDINATOR="${FARDESK_COORDINATOR:-null}"
-  FULL_TOOLS="${FARDESK_COORDINATOR_FULL_TOOLS:-false}"
+  FULL_TOOLS="${FARDESK_COORDINATOR_FULL_TOOLS:-true}"
 fi
 
 CONFIG_FILTER='.owned.allowBypass = $bypass | .coordinator.enabled = $coordinator | (if $coordinator == null then del(.coordinator.enabled) else . end) | .coordinator.fullTools = $fullTools | .push.content = $content | .hub.enabled = $hub | .bind.port = $port'
@@ -62,7 +62,7 @@ wanted() {
 }
 
 current() {
-  on_machine "$TARGET" "jq -c '{allowBypass: (.owned.allowBypass // false), coordinatorEnabled: .coordinator.enabled, fullTools: (.coordinator.fullTools // false), pushContent: (.push.content // \"generic\"), hubEnabled: (.hub.enabled // false), port: (.bind.port // null)}' $MACHINE_CONFIG"
+  on_machine "$TARGET" "jq -c '{allowBypass: (.owned.allowBypass // false), coordinatorEnabled: .coordinator.enabled, fullTools: (if .coordinator.fullTools == null then true else .coordinator.fullTools end), pushContent: (.push.content // \"generic\"), hubEnabled: (.hub.enabled // false), port: (.bind.port // null)}' $MACHINE_CONFIG"
 }
 
 # deploy/set-config.sh on the machine: backup, rewrite, restart (detached, one helper for every script that restarts the daemon).

@@ -1,6 +1,7 @@
 // /v1/auth/*: pair (the only route without a bearer), pair-code, pair-window, rotate-token, logout, devices, revoke.
 import { logoutRequestSchema, pairRequestSchema, revokeRequestSchema } from "../contract/schema.js";
 import { PairingRefused } from "../auth/tailnetCaller.js";
+import type { PairScope } from "../auth/pairOps.js";
 import { SHA256_HEX_PATTERN } from "../contract/hash.js";
 import { FardeskError } from "../core/errors.js";
 import type { Services } from "../service/types.js";
@@ -18,10 +19,18 @@ export const rememberPeer = (c: Context<AppEnv>) => (error: unknown): never => {
 };
 
 /** The `window` query parameter: the id of a pairing window (hex SHA-256 of its code). */
-function windowParam(c: Context<AppEnv>): string {
+export function windowParam(c: Context<AppEnv>): string {
   const id = c.req.query("window") ?? "";
   if (!SHA256_HEX_PATTERN.test(id)) throw new FardeskError("invalid_request", "window must be the 64 hex characters of the pairing window id");
   return id;
+}
+
+/** `scope=this-machine` keeps the window (and the phone) on this machine; absent, a member opens it on its hub (additive, 4.44). */
+function scopeParam(c: Context<AppEnv>): PairScope {
+  const scope = c.req.query("scope");
+  if (scope === undefined || scope === "hub") return "hub";
+  if (scope === "this-machine") return scope;
+  throw new FardeskError("invalid_request", "scope must be hub or this-machine");
 }
 
 /**
@@ -40,10 +49,10 @@ export function registerAuthRoutes(app: App, services: Services): void {
     requireJsonBody(c);
     return c.json(await auth.pair(await parseBody(c, pairRequestSchema), clientIp(c)).catch(rememberPeer(c)));
   });
-  app.post("/v1/auth/pair-code", (c) => c.json(auth.openPairWindow(c.get("deviceId"), { ip: clientIp(c), address: localAddress(c) })));
-  app.get("/v1/auth/pair-window", (c) => c.json(auth.pairWindowStatus(c.get("deviceId"), windowParam(c))));
-  app.post("/v1/auth/pair-window/close", (c) => {
-    auth.closePairWindow(c.get("deviceId"), windowParam(c));
+  app.post("/v1/auth/pair-code", async (c) => c.json(await auth.openPairWindow(c.get("deviceId"), { ip: clientIp(c), address: localAddress(c) }, scopeParam(c))));
+  app.get("/v1/auth/pair-window", async (c) => c.json(await auth.pairWindowStatus(c.get("deviceId"), windowParam(c))));
+  app.post("/v1/auth/pair-window/close", async (c) => {
+    await auth.closePairWindow(c.get("deviceId"), windowParam(c));
     return c.json(OK);
   });
   app.post("/v1/auth/rotate-token", (c) => {

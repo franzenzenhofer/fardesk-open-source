@@ -27,6 +27,7 @@ function contextOf(io: CapturedIo): CommandContext {
     show: false,
     yes: false,
     purge: false,
+    thisMachineOnly: false,
     since: null,
     expectVersion: null,
     allowOlder: false,

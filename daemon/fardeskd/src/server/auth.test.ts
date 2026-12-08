@@ -157,7 +157,7 @@ describe("wipe push", () => {
     const wipes = apnsServer.requests.filter((request) => request.headers["apns-push-type"] === "background");
     expect(wipes).toHaveLength(1);
     expect(wipes[0]?.path).toBe(`/3/device/${apnsToken}`);
-    expect(JSON.parse(wipes[0]?.body ?? "")).toEqual({ aps: { "content-available": 1 }, command: "wipe" });
+    expect(JSON.parse(wipes[0]?.body ?? "")).toEqual({ aps: { "content-available": 1 }, command: "wipe", machine: daemon.config.name });
     expect(readState("devices.json")).not.toContain(apnsToken);
     apns.close();
   });

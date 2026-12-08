@@ -27,7 +27,7 @@ async function ask(prompt: string): Promise<string> {
 async function startCoordinatorDaemon(): Promise<TestDaemon> {
   daemon = await startTestDaemon({
     claudeHomes: [CLAUDE_HOME],
-    coordinator: { enabled: true, peerTokens: {}, model: TEST_MODEL },
+    coordinator: { enabled: true, fullTools: false, mayApprove: false, peerTokens: {}, model: TEST_MODEL },
     intervals: { registryPollMs: 200, transcriptPollMs: 100, pingMs: 60_000 },
   });
   return daemon;

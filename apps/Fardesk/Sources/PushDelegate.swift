@@ -34,7 +34,7 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         guard let action = PushAction.parse(actionIdentifier: "", userInfo: info, text: nil, wipeAllowed: allowed), action == .wipe else {
             return .noData
         }
-        await MainActor.run { AppServices.shared.model.wipe() }
+        await MainActor.run { AppServices.shared.model.wipe(fromMachine: info["machine"]) }
         return .newData
     }
 

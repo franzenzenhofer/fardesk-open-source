@@ -15,6 +15,8 @@ public struct StoreSandbox: Sendable {
     public var cache: OfflineCache { OfflineCache(directory: root.appending(path: "cache", directoryHint: .isDirectory)) }
     public var tokenFileURL: URL { root.appending(path: "tokens.json") }
     public var keychainTokens: TokenStore { .keychain(service: keychainService) }
+    /// The Keychain copy of the machine list, in the same service as the tokens (emptied with them).
+    public var machineMirror: MachineListMirror { MachineListMirror(service: keychainService) }
     public var telemetryFile: URL { root.appending(path: "telemetry-queue.json") }
     public var fileTokens: TokenStore { .file(url: tokenFileURL) }
     /// The composer drafts of the model, next to its cache like in the app.
@@ -75,6 +77,7 @@ public struct StoreSandbox: Sendable {
             tokens: tokens ?? keychainTokens,
             cache: cache,
             deviceName: deviceName,
+            machineMirror: machineMirror,
             requestTimeout: 5,
             backoff: BackoffPolicy(initial: 0.05, maximum: 0.2, jitter: 0),
             tailscaleIsOn: tailscaleIsOn ?? { true },

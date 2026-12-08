@@ -11,6 +11,8 @@ import type { ShellAsk } from "./loginPath.js";
 const START = "__FARDESK_LOGIN_PATH_START__";
 const END = "__FARDESK_LOGIN_PATH_END__";
 const framed = (path: string): string => `\n${START}${path}${END}\n`;
+/** Room for a shell to start on a loaded machine, where the answer (not the speed) is what a test checks. */
+const SLOW_START_MS = 15_000;
 
 /** A stand-in shell: a script that ignores its arguments, or runs the script it is handed with /bin/sh. */
 function shell(body: string): string {
@@ -57,9 +59,11 @@ describe("asking a shell", () => {
     expect(Date.now() - started).toBeLessThan(5000);
   });
 
+  // What is checked here is the answer, not the speed (the test above checks the deadline): the deadline only has to be
+  // long enough for a shell to start on a loaded machine (a full gate run starved it past 2 s, 2026-12-08).
   it("answers nothing for a shell that cannot start, and whatever it printed for one that fails", async () => {
-    expect(await askShell(join(makeTempDir(), "no-shell"), [], 2000)).toBe("");
-    expect(parseLoginPath(await askShell(shell(`printf '${framed("/x/bin")}'; exit 3`), [], 2000))).toBe("/x/bin");
+    expect(await askShell(join(makeTempDir(), "no-shell"), [], SLOW_START_MS)).toBe("");
+    expect(parseLoginPath(await askShell(shell(`printf '${framed("/x/bin")}'; exit 3`), [], SLOW_START_MS))).toBe("/x/bin");
   });
 });
 

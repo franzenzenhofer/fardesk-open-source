@@ -10,6 +10,8 @@ import { newMasterToken } from "./masterToken.js";
 import type { MasterToken } from "./masterToken.js";
 import { PAIR_MAX_WRONG, createPairWindow } from "./pairCodes.js";
 import type { PairWindow, PairWindowStatus } from "./pairCodes.js";
+import { createHubPairing, createHubWindows, memberUsesHub } from "./hubPairing.js";
+import type { HubWindows } from "./hubPairing.js";
 import { createAttemptLimiter } from "./rateLimit.js";
 import type { AuthDeps } from "./service.js";
 import { PairingRefused, admitTailnetCaller } from "./tailnetCaller.js";
@@ -22,17 +24,25 @@ const LOCKED_STATUS = 429;
 const OK_STATUS = 200;
 const OPEN_ROUTE = "/v1/auth/pair-code";
 const MASTER_NAME = "master token";
+/** A window a member asked the hub for: its `pairedBy` is `member:<name>`, a machine like the master token, not a device that can be revoked. */
+export const MEMBER_OPENER_PREFIX = "member:";
 
 /** Where an open-window request came from: the caller's address (audit) and the local address it reached (what the link names). */
 export type PairOrigin = { ip: string; address: string };
 
+/**
+ * Where the window is opened. A member (hubAddress set, no hub of its own) opens it on its hub, so one scan gives the
+ * phone every machine (`hub`, the default); `this-machine` keeps the window, and the phone, on this machine alone.
+ */
+export type PairScope = "hub" | "this-machine";
+
 export type PairOps = {
   /** Master token or a paired device (feature "pair-other-device"). Writes a `pairing_opened` audit line naming the caller; `origin` is where the request came from and which local address it reached. */
-  openPairWindow: (callerId: string, origin: PairOrigin) => PairCodeResult;
+  openPairWindow: (callerId: string, origin: PairOrigin, scope?: PairScope) => Promise<PairCodeResult>;
   /** Master token (any window) or the device that opened the window. Where the window of this code (its window id) stands; asking keeps an open window open. */
-  pairWindowStatus: (callerId: string, windowId: string) => PairWindowStatus;
+  pairWindowStatus: (callerId: string, windowId: string) => Promise<PairWindowStatus>;
   /** Master token (any window) or the device that opened the window. Closes the window of this code at once (what `fardeskd pair` does when it ends). */
-  closePairWindow: (callerId: string, windowId: string) => void;
+  closePairWindow: (callerId: string, windowId: string) => Promise<void>;
   /**
    * Refuses (403, audited) a caller that Tailscale does not show as the same tailnet user as this computer, and a
    * caller on the Tailscale node of the device that opened the window; refuses (401) a window whose opening device is
@@ -70,7 +80,7 @@ export const OWN_NODE_MESSAGE = "A device cannot pair its own Tailscale device a
  * never listens on loopback), so it is not judged by the second rule. A window of the master token passes.
  */
 function judgeOpener({ registry, log }: AuthDeps, opener: string, admitted: Admitted): void {
-  if (opener === MASTER_DEVICE_ID) return;
+  if (opener === MASTER_DEVICE_ID || opener.startsWith(MEMBER_OPENER_PREFIX)) return;
   const entry = registry.entries().find((candidate) => candidate.id === opener && candidate.revokedAt === null);
   if (entry === undefined) throw new FardeskError("unauthorized", OPENER_GONE_MESSAGE);
   if (entry.stableId === LOOPBACK_NODE.stableId || !sameNode(admitted.node, entry)) return;
@@ -115,8 +125,8 @@ async function admitPairing(guards: PairGuards, deps: AuthDeps, request: PairReq
 }
 
 /** The master token reaches every window; a device only the window it opened itself. */
-function requireWindowAccess(window: PairWindow, callerId: string, windowId: string, what: string): void {
-  if (callerId === MASTER_DEVICE_ID || window.ownerOf(windowId) === callerId) return;
+function requireWindowAccess(owner: string | null, callerId: string, what: string): void {
+  if (callerId === MASTER_DEVICE_ID || owner === callerId) return;
   throw new FardeskError("unauthorized", `only the master token or the device that opened the pairing window can ${what}`);
 }
 
@@ -125,28 +135,40 @@ function openerName({ registry }: AuthDeps, callerId: string): string {
   return registry.list(null).find((device) => device.id === callerId)?.name ?? callerId;
 }
 
-function windowOps(window: PairWindow, deps: AuthDeps): Pick<PairOps, "openPairWindow" | "pairWindowStatus" | "closePairWindow"> {
+function windowOps(window: PairWindow, deps: AuthDeps, onHub: HubWindows | null): Pick<PairOps, "openPairWindow" | "pairWindowStatus" | "closePairWindow"> {
+  const auditOpened = (callerId: string, ip: string): void => {
+    deps.audit.record({ event: "pairing_opened", deviceId: callerId, deviceName: openerName(deps, callerId), method: "POST", route: OPEN_ROUTE, sessionId: null, result: OK_STATUS, ip });
+  };
   return {
-    openPairWindow(callerId, { ip, address }): PairCodeResult {
+    async openPairWindow(callerId, { ip, address }, scope = "hub"): Promise<PairCodeResult> {
+      if (onHub !== null && scope === "hub" && callerId === MASTER_DEVICE_ID) {
+        const opened = await onHub.open(callerId);
+        auditOpened(callerId, ip);
+        return opened;
+      }
       const opened = window.open(callerId);
-      deps.audit.record({ event: "pairing_opened", deviceId: callerId, deviceName: openerName(deps, callerId), method: "POST", route: OPEN_ROUTE, sessionId: null, result: OK_STATUS, ip });
+      auditOpened(callerId, ip);
       return { ...opened, link: pairingLink(buildPairingPayload(deps.config, address, opened.code)) };
     },
-    pairWindowStatus(callerId, windowId): PairWindowStatus {
-      requireWindowAccess(window, callerId, windowId, "read the pairing window");
-      return window.status(windowId);
+    async pairWindowStatus(callerId, windowId): Promise<PairWindowStatus> {
+      const hubOwner = onHub?.ownerOf(windowId) ?? null;
+      requireWindowAccess(hubOwner ?? window.ownerOf(windowId), callerId, "read the pairing window");
+      return hubOwner === null || onHub === null ? window.status(windowId) : onHub.status(windowId);
     },
-    closePairWindow(callerId, windowId): void {
-      requireWindowAccess(window, callerId, windowId, "close the pairing window");
-      window.close(windowId);
+    async closePairWindow(callerId, windowId): Promise<void> {
+      const hubOwner = onHub?.ownerOf(windowId) ?? null;
+      requireWindowAccess(hubOwner ?? window.ownerOf(windowId), callerId, "close the pairing window");
+      if (hubOwner === null || onHub === null) window.close(windowId);
+      else await onHub.close(windowId);
     },
   };
 }
 
 export function createPairOps({ deps, tailnet, master, issueLogin }: PairParts): PairOps {
   const guards = createGuards(deps, tailnet);
+  const onHub = memberUsesHub(deps.config) ? createHubWindows(createHubPairing(deps.config)) : null;
   return {
-    ...windowOps(guards.window, deps),
+    ...windowOps(guards.window, deps, onHub),
     async pair(request, ip): Promise<LoginResult> {
       const { admitted, opener } = await admitPairing(guards, deps, request, ip);
       const login = issueLogin(request.deviceName, ip, admitted.node, opener);

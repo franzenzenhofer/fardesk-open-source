@@ -80,7 +80,7 @@ extension AppModel {
 
     /// Sends every message queued for a machine (it came back online) and returns when they were tried.
     func flushOutbox(on machineID: UUID) async {
-        let tasks = outbox.queued(on: machineID).map { enqueueDelivery($0.id) }
+        let tasks = outbox.queued(on: machineID).map { enqueueDelivery($0.id, because: .signOfMachine) }
         for task in tasks { await task.value }
     }
 
@@ -113,15 +113,25 @@ extension AppModel {
 
     // MARK: Delivery
 
+    /// What started a delivery: the owner (send, Retry) or a sign that the machine is back (stream connected, a call
+    /// that worked, the resend timer). Only the second waits while the app is in the background.
+    enum DeliveryTrigger {
+        case owner
+        case signOfMachine
+    }
+
     /// Puts the delivery of a message behind the one sent before it in the same chat, so a text cannot overtake the
     /// picture message before it. Different chats do not wait for each other.
     @discardableResult
-    func enqueueDelivery(_ id: UUID) -> Task<Void, Never> {
+    func enqueueDelivery(_ id: UUID, because trigger: DeliveryTrigger = .owner) -> Task<Void, Never> {
         guard let ref = outbox.message(id)?.ref else { return Task {} }
         let previous = deliveryChains[ref]
         let task = Task { [weak self] in
             await previous?.value
-            await self?.deliver(id)
+            // `stop()` cannot recall a delivery a sign of the machine queued before it: it must not go out behind the
+            // user's back (before this check a stopped model sent the same message again, under its own id).
+            guard let self, trigger == .owner || !pausedInBackground else { return }
+            await deliver(id)
         }
         deliveryChains[ref] = task
         return task
@@ -195,7 +205,7 @@ extension AppModel {
     private func resend(_ ref: SessionRef) async {
         let waiting = outbox.pending(for: ref).filter { $0.isWaitingForMachine(except: Self.waitingForAnswer) }
         guard !waiting.isEmpty else { return resendAttempts[ref] = nil }
-        let tasks = waiting.map { enqueueDelivery($0.id) }
+        let tasks = waiting.map { enqueueDelivery($0.id, because: .signOfMachine) }
         for task in tasks { await task.value }
     }
 
