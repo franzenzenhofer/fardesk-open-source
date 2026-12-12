@@ -29,18 +29,18 @@ export ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_PATH
 BUILD_DIR="${FARDESK_BUILD_DIR:-${TMPDIR:-/tmp}/fardesk-build}"
 BUILD_DIR="${BUILD_DIR%/}"
 
+log() { printf '[testflight] %s\n' "$*"; }
+die() { fardesk_die '[testflight] ERROR: ' "$*"; }
+
 PLATFORM="${1:-ios}"
 case "$PLATFORM" in
   ios) ARCHIVE_DESTINATION='generic/platform=iOS'; ASC_PLATFORM=IOS; ALTOOL_PLATFORM=ios ;;
   macos) ARCHIVE_DESTINATION='generic/platform=macOS'; ASC_PLATFORM=MAC_OS; ALTOOL_PLATFORM=macos ;;
-  *) printf '[testflight] ERROR: platform must be ios or macos, got %s\n' "$PLATFORM" >&2; exit 1 ;;
+  *) die "platform must be ios or macos, got $PLATFORM" ;;
 esac
 PENDING_FILE="$BUILD_DIR/pending-build-$PLATFORM"
 RELEASE_VERSION="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION")"
 ASC_PAGE_LIMIT=50
-
-log() { printf '[testflight] %s\n' "$*"; }
-die() { printf '[testflight] ERROR: %s\n' "$*" >&2; exit 1; }
 
 # asc METHOD PATH [BODY_FILE]: prints the JSON response on stdout and nothing else. What asc.mjs says on stderr (the
 # retry notices) goes to this script's stderr, on success and on failure; on failure the error body is shown there too.

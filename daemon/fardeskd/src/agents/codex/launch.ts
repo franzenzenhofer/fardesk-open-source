@@ -3,6 +3,8 @@
 // are one process per turn, so the runner treats them the same; a chat whose app-server path broke goes on through exec.
 import type { NewSessionRequest } from "../../contract/schema.js";
 import type { Activity } from "../../contract/schema.js";
+import { FardeskError } from "../../core/errors.js";
+import { keepNewest } from "../../core/keepNewest.js";
 import type { Broker } from "../../permissions/broker.js";
 import type { AgentHost } from "../types.js";
 import { resumeArgs, startArgs } from "./args.js";
@@ -52,6 +54,21 @@ export function launchTurn(deps: LaunchDeps, place: TurnPlace, what: { start: Ne
   return startTurn(deps.host.spawn, { command: place.command, args, cwd: place.cwd, env, prompt });
 }
 
+/**
+ * Resolves once the turn's process runs; rejects with why it could not start. A process that cannot start has no pid
+ * (Node knows at once) and `exited` holds the error: the folder or the program that is not there keeps its own code.
+ */
+export async function launched(turn: CodexTurn): Promise<void> {
+  if (turn.pid !== undefined) return;
+  const { code } = await turn.exited;
+  if (code instanceof FardeskError) throw code;
+  throw new FardeskError("conflict", `Codex could not start the turn: ${code instanceof Error ? code.message : `it ended with code ${String(code)}`}`);
+}
+
+/** The line a chat shows for a turn that failed on its own (not stopped, not a broken app-server): the message was not answered. */
+export const turnFailedText = (problem: string): string =>
+  `Codex did not answer the last message (${problem}). It can be sent again.`;
+
 /** The feature `/v1/machine` names while chats Fardesk runs through the app-server can be answered from the phone. */
 export const CODEX_APPROVALS_FEATURE = "codex-approvals";
 
@@ -62,13 +79,22 @@ export const appServerOffText = (reason: string): string =>
 /** Lines Fardesk adds to a chat's feed (the path of a chat changed), kept while the daemon runs. */
 export type Notices = { add(sessionId: string, text: string): void; of(sessionId: string): readonly Activity[] };
 
+/** A chat keeps its newest lines only; a path change or a failed turn is told once per turn, so this is many turns. */
+export const MAX_NOTICE_CHATS = 500;
+export const MAX_NOTICES_PER_CHAT = 50;
+
+/** Nothing tells this daemon that a Codex chat is gone for good, so the chats are bounded: the one told longest ago goes first. */
 export function createNotices(now: () => Date = () => new Date()): Notices {
   const rows = new Map<string, Activity[]>();
   let counter = 0;
   return {
     add(sessionId, text): void {
       counter += 1;
-      rows.set(sessionId, [...(rows.get(sessionId) ?? []), { id: `codex-notice-${counter}`, ts: now().toISOString(), kind: "system", text }]);
+      const lines = [...(rows.get(sessionId) ?? []), { id: `codex-notice-${counter}`, ts: now().toISOString(), kind: "system" as const, text }];
+      // Set anew so the chat counts as the newest one.
+      rows.delete(sessionId);
+      rows.set(sessionId, lines.slice(-MAX_NOTICES_PER_CHAT));
+      keepNewest(rows, MAX_NOTICE_CHATS);
     },
     of: (sessionId) => rows.get(sessionId) ?? [],
   };

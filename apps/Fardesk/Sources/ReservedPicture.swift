@@ -19,7 +19,7 @@ struct ReservedPicture: View {
     var body: some View {
         ZStack {
             Rectangle()
-                .fill(.secondary.opacity(0.12))
+                .fill(Fill.chip)
                 .aspectRatio(size, contentMode: .fit)
             if let blur {
                 layer(blur)

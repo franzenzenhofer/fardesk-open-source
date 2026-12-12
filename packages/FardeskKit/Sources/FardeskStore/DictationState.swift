@@ -12,9 +12,19 @@ public struct DictationState: Equatable, Sendable {
     private var finalized = ""
     private var volatile = ""
 
+    /// Counts starts; every stop ends the current one. Opening the microphone takes a while (permission prompt, speech
+    /// asset download), and a stop in that time must end the session that opens late (#334).
+    private var attempt = 0
+
     public init() {}
 
     public var isListening: Bool { phase == .listening }
+
+    /// True while the start that returned `attempt` still listens: no stop or failure came since. A session that finishes
+    /// opening for a start that is not current any more is closed at once; its words and errors are not this state's.
+    public func isCurrent(_ attempt: Int) -> Bool {
+        isListening && attempt == self.attempt
+    }
 
     /// What the reply field shows: the text that was there when listening began, then what was heard.
     public var fieldText: String { Self.join(base, Self.join(finalized, volatile)) }
@@ -29,12 +39,16 @@ public struct DictationState: Equatable, Sendable {
         if case .failed(let message) = phase { message } else { nil }
     }
 
-    /// Starts listening; what the user already typed stays in front of the dictated words.
-    public mutating func start(appendingTo existing: String) {
+    /// Starts listening; what the user already typed stays in front of the dictated words. Returns the start's number for
+    /// `isCurrent`.
+    @discardableResult
+    public mutating func start(appendingTo existing: String) -> Int {
         base = existing
         finalized = ""
         volatile = ""
         phase = .listening
+        attempt += 1
+        return attempt
     }
 
     /// A transcription result: a final segment is kept, a volatile one is replaced by the next result.
@@ -53,6 +67,7 @@ public struct DictationState: Equatable, Sendable {
         base = fieldText
         finalized = ""
         volatile = ""
+        attempt += 1
         if isListening { phase = .idle }
     }
 
@@ -62,7 +77,8 @@ public struct DictationState: Equatable, Sendable {
         phase = .failed(message)
     }
 
-    private static func join(_ first: String, _ second: String) -> String {
+    /// The second text after the first, with one space between them when neither brings its own.
+    static func join(_ first: String, _ second: String) -> String {
         let a = first.trimmingCharacters(in: .whitespacesAndNewlines)
         let b = second.trimmingCharacters(in: .whitespacesAndNewlines)
         if a.isEmpty { return b }

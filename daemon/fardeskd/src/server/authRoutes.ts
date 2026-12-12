@@ -5,7 +5,8 @@ import type { PairScope } from "../auth/pairOps.js";
 import { SHA256_HEX_PATTERN } from "../contract/hash.js";
 import { FardeskError } from "../core/errors.js";
 import type { Services } from "../service/types.js";
-import { PAIR_PATH, clientIp, localAddress } from "./context.js";
+import { MASTER_ROUTE } from "../auth/masterRoutes.js";
+import { PAIR_CODE_PATH, PAIR_PATH, REVOKE_PATH, clientIp, localAddress } from "./context.js";
 import type { Context } from "hono";
 import type { App, AppEnv } from "./context.js";
 import { parseBody } from "./validate.js";
@@ -49,13 +50,13 @@ export function registerAuthRoutes(app: App, services: Services): void {
     requireJsonBody(c);
     return c.json(await auth.pair(await parseBody(c, pairRequestSchema), clientIp(c)).catch(rememberPeer(c)));
   });
-  app.post("/v1/auth/pair-code", async (c) => c.json(await auth.openPairWindow(c.get("deviceId"), { ip: clientIp(c), address: localAddress(c) }, scopeParam(c))));
+  app.post(PAIR_CODE_PATH, async (c) => c.json(await auth.openPairWindow(c.get("deviceId"), { ip: clientIp(c), address: localAddress(c) }, scopeParam(c))));
   app.get("/v1/auth/pair-window", async (c) => c.json(await auth.pairWindowStatus(c.get("deviceId"), windowParam(c))));
   app.post("/v1/auth/pair-window/close", async (c) => {
     await auth.closePairWindow(c.get("deviceId"), windowParam(c));
     return c.json(OK);
   });
-  app.post("/v1/auth/rotate-token", (c) => {
+  app.post(MASTER_ROUTE.rotateToken, (c) => {
     auth.rotateToken(c.get("deviceId"));
     return c.json(OK);
   });
@@ -64,5 +65,5 @@ export function registerAuthRoutes(app: App, services: Services): void {
     return c.json(OK);
   });
   app.get("/v1/auth/devices", (c) => c.json(auth.devices(c.get("deviceId"))));
-  app.post("/v1/auth/revoke", async (c) => c.json(await auth.revoke(await parseBody(c, revokeRequestSchema), { deviceId: c.get("deviceId"), ip: clientIp(c) })));
+  app.post(REVOKE_PATH, async (c) => c.json(await auth.revoke(await parseBody(c, revokeRequestSchema), { deviceId: c.get("deviceId"), ip: clientIp(c) })));
 }

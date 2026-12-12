@@ -1,5 +1,6 @@
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import { FardeskError } from "../../../core/errors.js";
+import { withTimeout } from "../foreign/timing.js";
 import { resumeMode } from "./mode.js";
 import { liveHolders } from "./lock.js";
 import type { Opener } from "./opener.js";
@@ -22,8 +23,24 @@ export type Attacher = {
   restoreEntry: (entry: OwnedEntry, homeOf: ReadonlyMap<string, string>) => Promise<void>;
 };
 
-const trackIn = (owned: OwnedSet): Attacher["track"] => async (session, { cwd, model, home }) => {
-  const id = await session.ready;
+/**
+ * Far above a normal start (seconds, also with MCP servers), but bounded: a claude that never answers its handshake
+ * (a hung MCP server, a login prompt) would hold the request and run on unowned, outside `owned.close()` (#314).
+ */
+export const START_TIMEOUT_MS = 60_000;
+
+/** The session's id once Claude Code answered; past the deadline the process is ended and the start fails. */
+async function readyWithin(session: RunningSession, timeoutMs: number): Promise<string> {
+  try {
+    return await withTimeout(session.ready, timeoutMs, () => new FardeskError("internal", `claude did not answer its start within ${String(timeoutMs)} ms`));
+  } catch (error) {
+    await session.close();
+    throw error;
+  }
+}
+
+const trackIn = (owned: OwnedSet, timeoutMs: number): Attacher["track"] => async (session, { cwd, model, home }) => {
+  const id = await readyWithin(session, timeoutMs);
   try {
     owned.add(id, { session, cwd, model, home });
   } catch (error) {
@@ -61,7 +78,7 @@ async function restoreOne(deps: OwnedRunnerDeps, attach: Attacher["attach"], ent
 }
 
 export function createAttacher(deps: OwnedRunnerDeps, owned: OwnedSet, open: Opener): Attacher {
-  const track = trackIn(owned);
+  const track = trackIn(owned, deps.startTimeoutMs ?? START_TIMEOUT_MS);
   const attachNow: Attacher["attach"] = async (target, modeSource = target.sessionId) => {
     const { sessionId, cwd, model, home } = target;
     if (liveHolders(home, sessionId).length > 0) throw new FardeskError("conflict", TERMINAL_CONFLICT);

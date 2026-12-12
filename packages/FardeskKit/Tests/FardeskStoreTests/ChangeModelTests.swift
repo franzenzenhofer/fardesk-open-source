@@ -41,7 +41,9 @@ struct ChangeModelTests {
             }
             // The demo pushes the changed row through its event stream, so the list follows a moment later.
             @MainActor func shownModel(becoming wanted: String?) async throws -> String? {
-                for _ in 0..<100 where shown() != wanted { try await Task.sleep(for: .milliseconds(50)) }
+                try await eventually("the list shows the model \(wanted ?? "default")", timeout: .seconds(5), every: .milliseconds(50)) {
+                    shown() == wanted
+                }
                 return shown()
             }
             let chat = try #require(model.state.machines.first { $0.id == ref.machineID }?.sessions.first { $0.id == ref.sessionID })
@@ -61,11 +63,12 @@ struct ChangeModelTests {
         var machine = MachineState(endpoint: Fixtures.endpoint("Studio"))
         let chat = try Fixtures.session("working", overriding: ["id": "live", "muted": false])
         machine.apply(.session(chat))
-        #expect(machine.muteNow(true, id: "live") == false, "answers the state it had")
+        let shown = machine.showNow(\.muted, true, id: "live")
+        let undo = try #require(shown, "answers how to undo it")
         #expect(machine.sessions.first { $0.id == "live" }?.muted == true, "shown before any answer")
-        machine.muteNow(false, id: "live")
+        undo(&machine)
         #expect(machine.sessions.first { $0.id == "live" }?.muted == false)
-        #expect(machine.muteNow(true, id: "nope") == nil)
+        #expect(machine.showNow(\.muted, true, id: "nope") == nil)
     }
 
     @Test func aMuteTheMachineAcceptsStaysAndOneItRefusesIsPutBack() async throws {

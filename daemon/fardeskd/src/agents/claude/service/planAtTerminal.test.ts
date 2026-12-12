@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { fixturePath } from "../../../../test/support/env.js";
-import { FardeskError } from "../../../core/errors.js";
+import { rejected } from "../../../../test/support/errors.js";
 import { planMark } from "../../../permissions/dialogScreen.js";
 import { answerPlanAtTerminal, oneLine, planAnswerOf, planChoicesOnScreen } from "./planAtTerminal.js";
 import type { KeyPad } from "./planAtTerminal.js";
@@ -49,13 +49,8 @@ function dialogPad(options: { ghostty?: boolean; deaf?: boolean; first?: string 
 }
 
 async function refusal(work: () => Promise<unknown>): Promise<string> {
-  try {
-    await work();
-  } catch (error) {
-    if (error instanceof FardeskError) return `${error.code}: ${error.message}`;
-    throw error;
-  }
-  return "no refusal";
+  const error = await rejected(work);
+  return `${error.code}: ${error.message}`;
 }
 
 describe("answering the plan dialog at the computer", () => {

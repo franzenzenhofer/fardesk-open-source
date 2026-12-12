@@ -44,14 +44,17 @@ export type HeldMessages = {
   hold(member: string, message: HeldMessage): "held" | "full";
   /** True while a message for this chat of `member` is kept (a newer one must go behind it). */
   waits(member: string, sessionId: string): boolean;
-  /** The member took it or refused it for good: it leaves the queue and its end is kept for its app. */
+  /** The member took it or refused it for good: it leaves the queue and its end is kept for its app. A failed write throws and changes nothing. */
   settle(member: string, message: HeldMessage, end: MessageEnd): void;
   /** Every kept message of `device` and the ends of the last day, oldest first. */
   outcomes(device: string): HubMessageOutcome[];
+  /** These devices were revoked or signed out (DHP-4): their kept messages and ends go, for every member. Returns how many messages went; a failed write throws and changes nothing. */
+  dropDevices(deviceIds: readonly string[]): number;
 };
 
 const same = (a: HeldMessage, b: HeldMessage): boolean => a.clientMessageId === b.clientMessageId && a.sessionId === b.sessionId;
 const bytesOf = (messages: readonly HeldMessage[]): number => messages.reduce((sum, entry) => sum + Buffer.byteLength(entry.body), 0);
+const countOf = (byMember: ReadonlyMap<string, readonly HeldMessage[]>): number => [...byMember.values()].reduce((sum, messages) => sum + messages.length, 0);
 
 function heldOutcome(member: string, message: HeldMessage): HubMessageOutcome {
   return { clientMessageId: message.clientMessageId, machine: member, sessionId: message.sessionId, state: "held", at: message.heldAt };
@@ -82,6 +85,21 @@ function outcomesOf(device: string, byMember: ReadonlyMap<string, readonly HeldM
   return [...held, ...ends.filter((end) => end.device === device).map(publicEnd)].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
+type WithoutDevices = { byMember: Map<string, HeldMessage[]>; ends: End[]; dropped: number; changed: boolean };
+
+/** The queue and the ends without anything of the `gone` devices; `dropped` counts the messages that went. */
+function withoutDevices(byMember: ReadonlyMap<string, HeldMessage[]>, ends: readonly End[], gone: ReadonlySet<string>): WithoutDevices {
+  const kept = new Map([...byMember].map(([member, messages]) => [member, messages.filter((entry) => !gone.has(entry.device))]));
+  const keptEnds = ends.filter((end) => !gone.has(end.device));
+  const dropped = countOf(byMember) - countOf(kept);
+  return { byMember: kept, ends: keptEnds, dropped, changed: dropped > 0 || keptEnds.length < ends.length };
+}
+
+/** The ends of the last day: older ones are no longer read. */
+const freshEnds = (all: readonly End[], now: () => number): End[] => all.filter((end) => now() - Date.parse(end.at) <= END_KEPT_MS);
+
+const withMember = (byMember: ReadonlyMap<string, HeldMessage[]>, member: string, messages: HeldMessage[]): Map<string, HeldMessage[]> => new Map(byMember).set(member, messages);
+
 type Limits = { now: () => number; maxCount: number; maxBytes: number };
 
 const limitsOf = (options: HeldMessagesOptions): Limits => ({ now: options.now ?? Date.now, maxCount: options.maxPerMember ?? MAX_HELD_PER_MEMBER, maxBytes: options.maxBytesPerMember ?? MAX_HELD_BYTES_PER_MEMBER });
@@ -89,29 +107,31 @@ const limitsOf = (options: HeldMessagesOptions): Limits => ({ now: options.now ?
 export function createHeldMessages(path: string, options: HeldMessagesOptions = {}): HeldMessages {
   const { now, maxCount, maxBytes } = limitsOf(options);
   const stored = readJsonState(path, fileSchema, "messages the hub keeps", { held: {}, ends: [] });
-  const byMember = new Map(Object.entries(stored.held));
+  let byMember = new Map(Object.entries(stored.held));
   let ends = stored.ends;
-  const fresh = (): End[] => ends.filter((end) => now() - Date.parse(end.at) <= END_KEPT_MS);
-  const save = (): void => {
-    ends = fresh().slice(-MAX_ENDS);
-    writeJsonState(path, { held: Object.fromEntries([...byMember].filter(([, messages]) => messages.length > 0)), ends });
+  // Memory changes only after the file took the change: a failed write throws and leaves both as they were.
+  const commit = (nextByMember: Map<string, HeldMessage[]>, nextEnds: readonly End[]): void => {
+    const keptEnds = freshEnds(nextEnds, now).slice(-MAX_ENDS);
+    writeJsonState(path, { held: Object.fromEntries([...nextByMember].filter(([, kept]) => kept.length > 0)), ends: keptEnds });
+    [byMember, ends] = [nextByMember, keptEnds];
   };
   return {
     list: (member) => [...(byMember.get(member) ?? [])],
     hold(member, message): "held" | "full" {
       const next = withMessage(byMember.get(member) ?? [], message);
       if (next.length > maxCount || bytesOf(next) > maxBytes) return "full";
-      byMember.set(member, next);
-      ends = withoutEndOf(ends, member, message);
-      save();
+      commit(withMember(byMember, member, next), withoutEndOf(ends, member, message));
       return "held";
     },
     waits: (member, sessionId) => (byMember.get(member) ?? []).some((entry) => entry.sessionId === sessionId),
     settle(member, message, end): void {
-      byMember.set(member, (byMember.get(member) ?? []).filter((entry) => !same(entry, message)));
-      ends = [...ends, endOf(member, message, end, now())];
-      save();
+      commit(withMember(byMember, member, (byMember.get(member) ?? []).filter((entry) => !same(entry, message))), [...ends, endOf(member, message, end, now())]);
     },
-    outcomes: (device) => outcomesOf(device, byMember, fresh()),
+    outcomes: (device) => outcomesOf(device, byMember, freshEnds(ends, now)),
+    dropDevices(deviceIds): number {
+      const next = withoutDevices(byMember, ends, new Set(deviceIds));
+      if (next.changed) commit(next.byMember, next.ends);
+      return next.dropped;
+    },
   };
 }

@@ -155,7 +155,9 @@ risks"), and a list of what is still open. The four high findings about unsigned
 - **Prompt injection.** Any text a session reads (a web page, a repository's README) can try to instruct Claude
   Code. With bypass mode on, a successful injection has the same reach as your token. The Coordinator is on by
   default: an injection that reaches it has its tools (read, start, message, stop and end chats on every linked
-  computer), and a shell or approvals only where you turned on `coordinator.fullTools` or `coordinator.mayApprove`.
+  computer). From 4.44.0 that also means a shell and file edits, and approvals of other sessions' permission
+  requests: `coordinator.fullTools` and `coordinator.mayApprove` are `true` by default. Set them to `false` in
+  `config.json` to take both away.
 - **Sessions inherit the daemon's environment.** A secret in the daemon's environment reaches every session it
   starts.
 - **Undocumented Claude Code files.** Fardesk reads Claude Code's local transcript and registry files. They can

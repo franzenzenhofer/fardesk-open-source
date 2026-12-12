@@ -7,7 +7,6 @@ import SwiftUI
 /// and for the "Problems pairing?" link on the pairing screen (a phone that never paired cannot reach Settings).
 struct PairingProblemsSection: View {
     let problems: [TelemetryReport]
-    @State private var copied = false
 
     var body: some View {
         Section {
@@ -17,12 +16,9 @@ struct PairingProblemsSection: View {
                 let text = PairingProblem.text(problems)
                 Text(text).font(.body).textSelection(.enabled).accessibilityIdentifier("settings-pairing-problems")
                 ShareLink("Share", item: text).foregroundStyle(.primary)
-                Button(copied ? "Copied" : "Copy", systemImage: "doc.on.doc") {
-                    Clipboard.copy(text)
-                    copied = true
-                }
-                .foregroundStyle(.primary)
-                .accessibilityIdentifier("settings-copy-pairing-problems")
+                CopyButton(title: "Copy") { text }
+                    .foregroundStyle(.primary)
+                    .accessibilityIdentifier("settings-copy-pairing-problems")
             }
         } header: {
             Text("Pairing problems")
@@ -35,13 +31,11 @@ struct PairingProblemsSection: View {
 /// The report as a sheet of its own, opened from the pairing screen before anything is paired.
 struct PairingProblemsSheet: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List { PairingProblemsSection(problems: model.pairingProblems) }
-                .settingsTitle("Problems pairing?")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+                .doneSheetBar("Problems pairing?")
         }
         .accessibilityIdentifier("pairing-problems-sheet")
     }

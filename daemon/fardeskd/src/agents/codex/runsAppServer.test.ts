@@ -1,6 +1,7 @@
 // Codex chats Fardesk runs through the app-server (`codex.appServer`): the recorded exchanges play the server, the fake
 // `codex exec` the old path. The row of such a chat says it can be answered and what it waits for; a path that breaks
 // says so in the chat and the chat goes on through `codex exec`.
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { spawnOwned } from "../../config/bind.js";
 import type { SpawnOwned } from "../../config/bind.js";
@@ -37,13 +38,14 @@ const listsThread = (codex: CodexTestHome, cwd: string): ((control: ReplayContro
   codex.addThread({ id: THREAD, rollout: [codexLine.meta(THREAD, cwd, new Date().toISOString())], cwd, updatedAtMs: Date.now() });
 };
 
-function rig(blocks: (codex: CodexTestHome, cwd: string) => { blocks: Block[]; after: Record<number, (control: ReplayControl) => void> }): Rig {
+/** `serverSpawn`: how the app-server process is started; absent: the replay plays it. */
+function rig(blocks: (codex: CodexTestHome, cwd: string) => { blocks: Block[]; after: Record<number, (control: ReplayControl) => void> }, serverSpawn?: SpawnOwned): Rig {
   const codex = createCodexHome();
   const cwd = makeTempDir("fd-codex-cwd-");
   const fake = createFakeCodex();
   const script = blocks(codex, cwd);
   const replay = createReplay(script.blocks, script.after);
-  const spawn: SpawnOwned = (job) => (job.args[0] === "app-server" ? replay.spawn(job) : spawnOwned(job));
+  const spawn: SpawnOwned = (job) => (job.args[0] === "app-server" ? (serverSpawn ?? replay.spawn)(job) : spawnOwned(job));
   const broker = createBroker({ timeoutMs: 60_000, bus: createBus(), now: () => new Date(), newId: () => `r${String(Date.now())}`, allowBypass: false });
   const homes = [{ path: codex.dir, name: "codex-test" }];
   const holder: { source: SessionSource | null } = { source: null };
@@ -115,6 +117,14 @@ describe("a Codex chat Fardesk runs through the app-server", () => {
     expect(fake.runs()[0]?.args[0]).toBe("exec");
     expect(runs.asks(id)).toBe(false);
     expect(source.activities(id).some((row) => row.kind === "system" && row.text.includes(OFF))).toBe(true);
+  });
+
+  it("refuses a start whose process cannot start with the folder error, and keeps the app-server path on for the other chats", async () => {
+    const { runs, fake } = rig(() => ({ blocks: [], after: {} }), spawnOwned);
+    const gone = join(makeTempDir("fd-codex-gone-"), "renamed");
+    await expect(runs.actions.start({ cwd: gone, prompt: "made-up prompt", worktree: false, model: null })).rejects.toMatchObject({ code: "invalid_request", message: expect.stringContaining(`The folder ${gone} does not exist`) as string });
+    expect(runs.serverOn()).toBe(true);
+    expect(fake.runs()).toEqual([]);
   });
 
   it("starts a chat in a worktree through codex exec, which has the worktree flag", async () => {

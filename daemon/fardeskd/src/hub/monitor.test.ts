@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { waitUntil } from "../../test/support/env.js";
+import { fakeMember, watchMember } from "../../test/support/fakeMember.js";
 import { NO_ANSWER_IN_TIME, SERVICE_NOT_RUNNING, SLOW_ANSWER } from "./failure.js";
 import { createLogger } from "../core/log.js";
 import { createPeerCache } from "./cache.js";
@@ -26,6 +28,24 @@ describe("nextStatus", () => {
   it("marks a refused connection offline at once, and never revives an offline peer on a timeout", () => {
     expect(nextStatus(online, refused, 0)).toMatchObject({ online: false, reason: "daemon-not-running" });
     expect(nextStatus({ ...online, online: false }, timeout, 1).online).toBe(false);
+  });
+});
+
+describe("the probe loop", () => {
+  it("goes on with the next round after one round threw, and says why in the log", async () => {
+    const target = await fakeMember({ status: 200 });
+    const lines: string[] = [];
+    const log = createLogger((line) => { lines.push(line); }, (): Date => new Date());
+    const failure = { thrown: false };
+    const monitor = watchMember("Member", target.url, log, () => {
+      if (failure.thrown) return;
+      failure.thrown = true;
+      throw new Error("a listener failed");
+    });
+    await waitUntil(() => failure.thrown);
+    const first = monitor.status().lastSeen;
+    await waitUntil(() => monitor.status().lastSeen !== first);
+    expect(lines.join("")).toContain("a listener failed");
   });
 });
 

@@ -18,7 +18,7 @@ private struct OpenedPairingLink: ViewModifier {
                     failure = outcome.failure
                 }
             }
-            .alert("Pairing failed", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            .alert("Pairing failed", isPresented: $failure.isPresent()) {
                 Button("OK") { failure = nil }
             } message: {
                 Text(failure ?? "")

@@ -69,7 +69,8 @@ public protocol FardeskService: Sendable {
     func notifications() async throws -> NotificationState
     func pauseNotifications(minutes: Int) async throws -> NotificationState
     func coordinatorState() async throws -> CoordinatorState
-    func askCoordinator(prompt: String) async throws -> ActionResult
+    /// `clientMessageId`: the outbox id of the prompt, the same on a resend (#325); nil for a prompt no outbox keeps.
+    func askCoordinator(prompt: String, clientMessageId: String?) async throws -> ActionResult
     /// Asks macOS (once) whether the daemon may drive Ghostty, and answers what it found.
     func probeGhostty() async throws -> GhosttyProbeResult
 }
@@ -92,5 +93,10 @@ extension FardeskService {
 
     public func decide(sessionID: String, requestID: String, decision: PermissionDecision) async throws {
         try await decide(sessionID: sessionID, requestID: requestID, decision: decision, message: nil)
+    }
+
+    /// A prompt that is asked once and never sent again (the CLI, Fix it, a picture request): no client message id.
+    public func askCoordinator(prompt: String) async throws -> ActionResult {
+        try await askCoordinator(prompt: prompt, clientMessageId: nil)
     }
 }

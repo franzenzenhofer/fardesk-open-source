@@ -209,7 +209,7 @@ function brokerOf(config: Config, bus: Bus, log: Logger): Broker {
 export async function createCore(config: Config, options: ServiceOptions, log: Logger, closers: Closer[]): Promise<Core> {
   // The marker lets `fardeskd uninstall --purge` tell this folder from any other that a stateDir could name.
   markStateDir(config.stateDir);
-  const bus = createBus();
+  const bus = createBus(log);
   const { muteStore, labelStore, machineLabelStore, hiddenStore, dismissals } = createPreferenceStores(config.stateDir);
   const broker = brokerOf(config, bus, log);
   closers.push(() => { broker.close(); });

@@ -13,13 +13,6 @@ private func user(_ id: String, at seconds: Double, text: String = "hi") throws 
     return try Fixtures.decode(Activity.self, "Activity", "user", overriding: ["id": id, "ts": ts, "text": text])
 }
 
-private final class Fired: @unchecked Sendable {
-    private let lock = NSLock()
-    private var count = 0
-    var value: Int { lock.withLock { count } }
-    func bump() { lock.withLock { count += 1 } }
-}
-
 struct SessionFeedBatchTests {
     @Test func anIdenticalRowChangesNothing() throws {
         var feed = SessionFeed()
@@ -66,12 +59,11 @@ struct ListIsolationTests {
         try await StoreSandbox.with { sandbox in
             let (model, endpoint) = try await sandbox.startedModelWithSessions()
             let ref = SessionRef(machineID: endpoint.id, sessionID: "sess_7f3a91")
-            let fired = Fired()
+            let fired = ChangeCounter()
             withObservationTracking {
                 _ = model.state
                 _ = model.needsYou
                 _ = model.onlineMachines
-                _ = model.pausedUntil
                 _ = model.connectivityBanner
             } onChange: { fired.bump() }
             let listBefore = model.state
@@ -87,14 +79,14 @@ struct ListIsolationTests {
             let (model, endpoint) = try await sandbox.startedModelWithSessions()
             let open = SessionRef(machineID: endpoint.id, sessionID: "sess_7f3a91")
             let other = SessionRef(machineID: endpoint.id, sessionID: "sess_2c84be")
-            let openFired = Fired()
-            let otherFired = Fired()
+            let openFired = ChangeCounter()
+            let otherFired = ChangeCounter()
             withObservationTracking { _ = model.feeds.box(for: open).feed } onChange: { openFired.bump() }
             withObservationTracking { _ = model.feeds.box(for: other).feed } onChange: { otherFired.bump() }
             let row = try user("a", at: 1)
             model.apply(.activity(sessionId: open.sessionID, activity: row), from: endpoint.id)
             #expect(openFired.value == 1 && otherFired.value == 0)
-            let again = Fired()
+            let again = ChangeCounter()
             withObservationTracking { _ = model.feeds.box(for: open).feed } onChange: { again.bump() }
             model.apply(.activity(sessionId: open.sessionID, activity: row), from: endpoint.id)
             #expect(again.value == 0, "an identical row wakes nobody")
@@ -105,7 +97,7 @@ struct ListIsolationTests {
         try await StoreSandbox.with { sandbox in
             let (model, endpoint) = try await sandbox.startedModelWithSessions()
             let known = try #require(model.state.machine(id: endpoint.id).sessions.first)
-            let fired = Fired()
+            let fired = ChangeCounter()
             withObservationTracking { _ = model.state } onChange: { fired.bump() }
             let before = model.state
             for second in 1...20 { model.apply(.session(try SessionTouch.later(known, by: Double(second))), from: endpoint.id) }
@@ -122,7 +114,7 @@ struct ListIsolationTests {
         try await StoreSandbox.with { sandbox in
             let (model, endpoint) = try await sandbox.startedModelWithSessions()
             model.markOffline(endpoint.id)
-            let fired = Fired()
+            let fired = ChangeCounter()
             withObservationTracking { _ = model.state } onChange: { fired.bump() }
             model.markOffline(endpoint.id)
             #expect(fired.value == 0)
@@ -137,7 +129,10 @@ struct ExtensionWriterFeedTests {
         try state.apply(try Fixtures.event("helloWithSessions"), from: endpoint.id)
         let pinned = SessionRef(machineID: endpoint.id, sessionID: "sess_7f3a91")
         let seen = LockedTitles()
-        let writer = ExtensionWriter(store: nil, delay: .milliseconds(50), onLiveActivity: { seen.add($0?.lastToolTitle) })
+        let writer = ExtensionWriter(store: nil, delay: .milliseconds(50), onLiveActivity: { command in
+            guard case .update(let ref, let content) = command, ref == pinned else { return }
+            seen.add(content.lastToolTitle)
+        })
         await writer.setPinned(pinned)
         await writer.submit(state)
         #expect(try await waitUntil { seen.values.count == 1 })

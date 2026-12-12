@@ -1,6 +1,7 @@
 // The one-shot model call against real claude (haiku), with the real naming prompt: it answers names the parser
 // takes, logs what it cost, and leaves no session behind in the Claude home.
 import { readdirSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CLAUDE_HOME, TEST_MODEL } from "../../../../test/support/owned.js";
@@ -8,7 +9,7 @@ import { createLogger } from "../../../core/log.js";
 import { NAMER_SYSTEM_PROMPT, namingPrompt, parseNames, withFamilyRule } from "../../../service/chatNames.js";
 import type { ChatFacts } from "../../../service/chatNames.js";
 import { encodeProjectDir } from "../sessions/automation.js";
-import { createModelAsk, helperDir } from "./modelAsk.js";
+import { HELPER_PREFIX, createModelAsk } from "./modelAsk.js";
 
 const TEST_TIMEOUT_MS = 120_000;
 const CHATS: ChatFacts[] = [
@@ -21,8 +22,11 @@ const [FIRST_SHARED, SECOND_SHARED, OFF_TITLE, FITTING_TITLE] = [0, 1, 2, 3];
 /** The same chats as one family (#242): the family rule is in the prompt, and a title that fits must still be kept. */
 const FAMILY_CHATS: ChatFacts[] = CHATS.map((chat) => ({ ...chat, family: "A", familyNames: [] }));
 
-/** True when Claude Code keeps a project folder (transcripts) for the helper working folder. */
-const hasHelperTranscripts = (): boolean => readdirSync(join(CLAUDE_HOME, "projects")).includes(encodeProjectDir(realpathSync(helperDir())));
+/** True when Claude Code keeps a project folder (transcripts) for a helper working folder (each call makes its own, #317). */
+const hasHelperTranscripts = (): boolean => {
+  const helpers = encodeProjectDir(join(realpathSync(tmpdir()), HELPER_PREFIX));
+  return readdirSync(join(CLAUDE_HOME, "projects")).some((name) => name.startsWith(helpers));
+};
 
 describe("the one-shot model call (real claude, haiku)", () => {
   it("names chats that share a title or have a title that is off, keeps a fitting title, logs the cost and writes no transcript", async () => {

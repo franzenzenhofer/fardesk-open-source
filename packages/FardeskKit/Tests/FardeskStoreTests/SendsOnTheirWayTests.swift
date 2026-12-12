@@ -1,3 +1,4 @@
+import FardeskClient
 import FardeskFixtures
 import FardeskModels
 import Foundation
@@ -22,6 +23,11 @@ struct SendsOnTheirWayTests {
         #expect(!outbox.hasSendsOnTheirWay)
     }
 
+    @Test func theBackgroundWaitIsASendsOwnTimeLessAMargin() {
+        #expect(AppModel.sendsOnTheirWayWait == .seconds(25))
+        #expect(AppModel.sendsOnTheirWayWait < .seconds(FardeskAPI.sendTimeout))
+    }
+
     @Test func theWaitEndsAtOnceWhenNothingIsOnItsWay() async throws {
         try await StoreSandbox.with { sandbox in
             let model = AppModel(configuration: sandbox.configuration())
@@ -32,11 +38,17 @@ struct SendsOnTheirWayTests {
         }
     }
 
+    /// A model with one message on its way; returns the message id.
+    private func modelSending(_ sandbox: StoreSandbox) -> (AppModel, UUID) {
+        let model = AppModel(configuration: sandbox.configuration())
+        let id = model.outbox.add(OutgoingMessage(text: "Run the tests again."), to: ref, kind: .reply, at: Date())
+        _ = model.outbox.startAttempt(id, at: Date())
+        return (model, id)
+    }
+
     @Test func theWaitEndsWhenTheAnswerCameAndNeverLastsLongerThanItsLimit() async throws {
         try await StoreSandbox.with { sandbox in
-            let model = AppModel(configuration: sandbox.configuration())
-            let id = model.outbox.add(OutgoingMessage(text: "Run the tests again."), to: ref, kind: .reply, at: Date())
-            _ = model.outbox.startAttempt(id, at: Date())
+            let (model, id) = modelSending(sandbox)
             let clock = ContinuousClock()
             var started = clock.now
             // No answer: the wait gives up at its limit.
@@ -52,6 +64,19 @@ struct SendsOnTheirWayTests {
             await model.sendsOnTheirWayEnd(within: .seconds(10), step: .milliseconds(50))
             #expect(clock.now - started < .seconds(3))
             #expect(!model.outbox.hasSendsOnTheirWay)
+        }
+    }
+
+    /// A cancelled wait (the system took the background time back) ends at once instead of spinning to its limit.
+    @Test func aCancelledWaitEndsAtOnce() async throws {
+        try await StoreSandbox.with { sandbox in
+            let (model, _) = modelSending(sandbox)
+            let clock = ContinuousClock()
+            let started = clock.now
+            let wait = Task { await model.sendsOnTheirWayEnd(within: .seconds(10), step: .milliseconds(50)) }
+            wait.cancel()
+            await wait.value
+            #expect(clock.now - started < .seconds(2), "ended after \(clock.now - started)")
         }
     }
 }

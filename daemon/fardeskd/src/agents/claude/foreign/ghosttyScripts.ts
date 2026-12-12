@@ -3,6 +3,7 @@
 // Written to <stateDir>/applescript/ at startup. Terminology: `sdef /Applications/Ghostty.app` (Ghostty 1.4.0).
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from "../../../config/fileModes.js";
 
 export const SCRIPT_DIR = "applescript";
 
@@ -173,11 +174,11 @@ function sameContent(path: string, content: string): boolean {
 /** Writes the scripts under `<stateDir>/applescript/` (only when missing or changed) and returns their paths. */
 export function installScripts(stateDir: string): Record<ScriptName, string> {
   const dir = join(stateDir, SCRIPT_DIR);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  mkdirSync(dir, { recursive: true, mode: PRIVATE_DIR_MODE });
   const paths = {} as Record<ScriptName, string>;
   for (const name of Object.keys(SCRIPTS) as ScriptName[]) {
     const path = join(dir, `ghostty-${name}.applescript`);
-    if (!sameContent(path, SCRIPTS[name])) writeFileSync(path, SCRIPTS[name], { mode: 0o600 });
+    if (!sameContent(path, SCRIPTS[name])) writeFileSync(path, SCRIPTS[name], { mode: PRIVATE_FILE_MODE });
     paths[name] = path;
   }
   return paths;

@@ -117,18 +117,25 @@ async function watchedOrKept(handler: Handler, c: Ctx, peer: PeerMonitor, target
   }
 }
 
+/**
+ * Away is only kept when the member really does not answer: the flag is as old as the last probe, so a member the probe
+ * counted away is asked once more first (#263), the same fresh look every owner action gets.
+ */
+async function answersNow(peer: PeerMonitor): Promise<boolean> {
+  return peer.status().online || (await peer.recheck()).online;
+}
+
 async function viaPeer(handler: Handler, c: Ctx, target: Target & { startedAt: number }): Promise<Response> {
   const { app, hub, config } = handler;
   assertForwardable(c.get("deviceId"), target.path);
   const peer = knownPeer(hub, target.name);
-  if (c.req.method === "POST" && target.path === DEVICES_PATH) {
-    const own = await local(app, c, target);
-    if (!own.ok) return own;
-  }
+  // The hub's own registration hands the device to every member through the fan-out, the addressed one too (kept for it
+  // while it is away): a second, direct forward would register it there twice (DHP-15).
+  if (c.req.method === "POST" && target.path === DEVICES_PATH) return local(app, c, target);
   // Feature "hub-message-queue": a message the app asked the hub to keep waits on the hub while the member is away, and
   // behind one that already waits for the same chat (the order holds).
   const kept = keepable(c, target.path, target.body, forwardHeaders(c));
-  if (kept !== null && (!peer.status().online || hub.held.waits(peer.name, kept.sessionId))) return keep(c, hub, peer, kept);
+  if (kept !== null && (hub.held.waits(peer.name, kept.sessionId) || !(await answersNow(peer)))) return keep(c, hub, peer, kept);
   // A read is answered from the last probe; an owner action asks a peer that probe counted away once more first.
   if (READS.has(c.req.method)) requireOnline(peer);
   else await requireReachable(peer);

@@ -95,6 +95,13 @@ describe("interrupt", () => {
     await waitUntil(() => assistantTextSince(id, before).includes("PONG"), 90_000);
   }, TEST_TIMEOUT_MS);
 
+  it("withdraws the open permission request when the turn is interrupted (DCB-14)", async () => {
+    const id = await startWith(LONG_TOOL);
+    await waitForPending(env(), "permission");
+    await env().runner.interrupt(id);
+    await waitUntil(() => env().broker.pendingKind(id) === null, 10_000);
+  }, TEST_TIMEOUT_MS);
+
   it("reports a conflict when the interrupt does not return in time", async () => {
     const impatient = env().makeRunner({ interruptTimeoutMs: 1 });
     const id = await impatient.start({ cwd: env().cwd, prompt: LONG_TOOL, worktree: false, model: TEST_MODEL });

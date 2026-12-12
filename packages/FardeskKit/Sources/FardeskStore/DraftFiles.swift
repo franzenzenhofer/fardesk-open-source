@@ -14,6 +14,9 @@ public protocol DraftFiles: Sendable {
     func storedIDs() -> Set<UUID>
     /// Deletes the index and every file.
     func removeAll() throws
+    /// Moves the index and every file into a folder of their own beside them, where nothing writes or cleans up (an index
+    /// that could not be read, #321). Gone only with `removeAll`.
+    func setAside() throws
 }
 
 /// The drafts in one folder of the app's own container (Application Support, next to the offline cache): `index.json`
@@ -22,6 +25,8 @@ public protocol DraftFiles: Sendable {
 /// never shared: a draft stays on this device.
 public struct DraftFolder: DraftFiles {
     public let directory: URL
+    /// The start of the name of a folder inside `directory` that holds an index that could not be read, with its files.
+    public static let setAsidePrefix = "unreadable-"
 
     public init(directory: URL) {
         self.directory = directory
@@ -61,5 +66,13 @@ public struct DraftFolder: DraftFiles {
     public func removeAll() throws {
         guard FileManager.default.fileExists(atPath: directory.path) else { return }
         try FileManager.default.removeItem(at: directory)
+    }
+
+    public func setAside() throws {
+        let manager = FileManager.default
+        let aside = directory.appending(path: "\(Self.setAsidePrefix)\(UUID().uuidString)", directoryHint: .isDirectory)
+        try manager.createDirectory(at: aside, withIntermediateDirectories: true)
+        if manager.fileExists(atPath: indexFile.path) { try manager.moveItem(at: indexFile, to: aside.appending(path: "index.json")) }
+        if manager.fileExists(atPath: filesFolder.path) { try manager.moveItem(at: filesFolder, to: aside.appending(path: "files")) }
     }
 }

@@ -105,7 +105,7 @@ private struct PairOtherDevicePhaseView: View {
 
     private func code(_ link: String) -> some View {
         VStack(spacing: 16) {
-            Text("On the new device, open Fardesk and scan this code. It works once, for 2 minutes.")
+            Text(PairOtherDevicePhase.scanHint)
                 .font(.body).multilineTextAlignment(.center)
             QRCodeImage(text: link)
                 .frame(maxWidth: 320, maxHeight: 320)

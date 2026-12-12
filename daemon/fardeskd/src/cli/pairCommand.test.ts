@@ -1,5 +1,6 @@
 // `fardeskd pair` against a real daemon: it holds the window open, reports who paired, and closes the window on exit.
 import { afterEach, describe, expect, it } from "vitest";
+import { sleep } from "../../test/support/env.js";
 import { PAIR_MAX_WRONG, WRONG_PAIR_CODE as WRONG, captureIo, runPairCli, startTestDaemon, waitUntil, writeConfigFile } from "../../test/support/pairCli.js";
 import type { CapturedIo, TestDaemon } from "../../test/support/pairCli.js";
 import { readAudit } from "../audit/store.js";
@@ -39,7 +40,7 @@ describe("fardeskd pair", () => {
     expect(io.out.join("\n")).not.toMatch(/[0-9a-f]{64}/);
     expect(io.out.some((line) => line.split("\n").length > 10)).toBe(true);
     expect(io.out.join("\n")).toContain("2 minutes");
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await sleep(200);
     expect(io.out.some((line) => line.startsWith("paired:"))).toBe(false);
     expect(await pairWith(pairingCode)).toBe(200);
     expect(await done).toBe(0);

@@ -108,16 +108,18 @@ struct DialogTests {
         let server = try LocalHTTPServer(handler: answer)
         try await server.start()
         defer { server.stop() }
-        let sandbox = try StoreSandbox()
-        let endpoint = MachineEndpoint(name: "Box", url: try #require(URL(string: "http://127.0.0.1:\(server.port)")))
-        var list = MachineList()
-        list.add(endpoint)
-        try sandbox.keychainTokens.save("t0k", endpoint.id)
-        try sandbox.machinesFile.save(list)
-        let model = AppModel(configuration: sandbox.configuration())
-        await model.start()
-        model.stop()
-        try await body(model, server, SessionRef(machineID: endpoint.id, sessionID: "s1"))
+        // The sandbox scope empties the Keychain service afterwards: the token below is a real Keychain item.
+        try await StoreSandbox.with { sandbox in
+            let endpoint = MachineEndpoint(name: "Box", url: try #require(URL(string: "http://127.0.0.1:\(server.port)")))
+            var list = MachineList()
+            list.add(endpoint)
+            try sandbox.keychainTokens.save("t0k", endpoint.id)
+            try sandbox.machinesFile.save(list)
+            let model = AppModel(configuration: sandbox.configuration())
+            await model.start()
+            model.stop()
+            try await body(model, server, SessionRef(machineID: endpoint.id, sessionID: "s1"))
+        }
     }
 
     @Test func theModelSendsTheChosenAnswerToTheDialogRoute() async throws {

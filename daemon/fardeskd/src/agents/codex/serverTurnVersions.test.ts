@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { REPLAY_CWD, blocksOf, hasRecording, pendingOf, recordedVersions, recording, turnRig } from "../../../test/support/appServerReplay.js";
 import type { Block, TurnRig, TurnRigOptions, Wire } from "../../../test/support/appServerReplay.js";
-import { waitUntil } from "../../../test/support/env.js";
+import { sleep, waitUntil } from "../../../test/support/env.js";
 import { COMMAND_APPROVAL } from "./approvals.js";
 import { APP_SERVER_VERSIONS, appServerVersionOf } from "./appServerVersions.js";
 
@@ -112,7 +112,7 @@ describe.each(VERSIONS)("the recordings of codex-cli %s", (version) => {
     const { turn, replay } = rig(blocks);
     await turn.thread();
     await waitUntil(() => replay.sent.some((message) => message.method === "turn/start"));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await sleep(20);
     await turn.stop(2000);
     expect(replay.sent.find((message) => message.method === "turn/interrupt")?.params).toEqual({ threadId: threadOf(blocks), turnId: turnOf(blocks) });
     expect(turn.broken()).toBeNull();

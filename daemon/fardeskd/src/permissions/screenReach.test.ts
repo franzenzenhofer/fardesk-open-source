@@ -1,14 +1,15 @@
-// A dialog taller than the terminal (#254). The screens were captured from Claude Code 2.1.334 (haiku) in a tmux pane of
+// A dialog taller than the terminal (#254). The original screens came from Claude Code 2.1.334 (haiku) in a tmux pane of
 // 100 x 30 (test/fixtures/screens/*-tall-*.txt): `*-history.txt` is `capture-pane -p -S -<n>` with the classic renderer,
 // whose last 30 lines are the screen; `*-fullscreen.txt` is the screen of the fullscreen renderer, which keeps nothing
 // above it.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { fixturePath } from "../../test/support/env.js";
-import { permissionDialogShown, planDialogOptions, planMark } from "./dialogScreen.js";
+import { TALL_BASH_COMMAND } from "../../test/support/tallBashCommand.js";
+import { CANCEL_FOOTER, permissionDialogShown, planDialogOptions, planMark } from "./dialogScreen.js";
 import type { PermissionMark } from "./dialogScreen.js";
 import { QUESTION_MARK_LENGTH, questionDialogShown } from "./questionScreen.js";
-import { linesAboveScreen, screenWithReach } from "./screenReach.js";
+import { linesAboveScreen, screenWithReach, tallCommandShown } from "./screenReach.js";
 
 const ROWS = 30;
 const CWD = "/Users/dev/projects/kettle";
@@ -78,6 +79,12 @@ describe("screenWithReach", () => {
     const later = [...lines.slice(0, -2), "   4. No, and tell Claude what to do differently", lines.at(-1) ?? ""];
     expect(screenWithReach(screenOf(lines), historyOf(later, 93))).toBeNull();
   });
+});
+
+it("recognises the cut Bash command with Claude Code 2.1.341's lowercase cancel footer", () => {
+  const screen = text(linesOf("permission-tall-bash-fullscreen-2.1.341"));
+  expect(tallCommandShown(screen.replace("esc to cancel", "Esc to cancel"), TALL_BASH_COMMAND)).toBe(true);
+  expect(tallCommandShown(screen, TALL_BASH_COMMAND)).toBe(true);
 });
 
 describe("a dialog taller than the terminal is recognised with the lines it reaches up into (#254)", () => {
@@ -161,7 +168,7 @@ describe("what does not pass, also with the lines above the screen (M-1)", () =>
 
   it("a made-up count above a dialog that fits changes nothing: its own top frame on the screen decides", () => {
     const lines = linesOf("question-answered-permission-open");
-    const footer = lines.findLastIndex((line) => line.includes("Esc to cancel"));
+    const footer = lines.findLastIndex((line) => CANCEL_FOOTER.test(line));
     const faked = [...lines.slice(0, footer), " ↑ 12 more lines", ...lines.slice(footer)];
     expect(linesAboveScreen(text(faked))).toBe(12);
     expect(permissionDialogShown(text(faked), { mark: "touch kettle-ready.txt", match: "line" })).toBe(true);

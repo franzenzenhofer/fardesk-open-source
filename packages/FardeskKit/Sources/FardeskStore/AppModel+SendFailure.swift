@@ -41,29 +41,17 @@ extension AppModel {
     /// event says which, in words (#230).
     func sendFailed(_ error: any Error, _ pending: PendingMessage, _ end: SendAttemptEnd) async {
         let id = pending.id
+        // The stream settled it while the call ran (held, "Don't send", its row): that is newer than this error (#326).
+        guard outbox.attemptRuns(id, attempt: end.attempt) else {
+            let failed = "send the message: failed (\(SendFailure(error).words)), attempt \(end.attempt)"
+            return recordEvent("action", "\(failed), already settled by the computer, kept as it is", machineID: pending.ref.machineID, since: end.started)
+        }
         // A session the coordinator just started may not be listed on its machine yet: its files wait and go again.
         let startedMoments = (outbox.message(id)?.coordinatorAsked == true && error.isNotFound) || (error.isConflict && startedRecently(pending.ref))
         let failure = SendFailure(error, sessionStarting: startedMoments)
         outbox.noteFailure(id, failure)
-        let answers = machineIsReachable(pending.ref.machineID)
         let toCoordinator = pending.ref == coordinatorRef
-        let outcome: SendAttemptReport.Outcome
-        switch failure.next(afterAttempt: end.attempt) {
-        case .tryAgain:
-            outbox.set(id, .queued(waitingFor: failure.waitReason(machine: machineName(pending.ref.machineID), machineAnswers: answers)))
-            outcome = answers ? .retryQueued : .waitsForComputer
-        case .giveUp where failure == .cancelled:
-            outbox.set(id, .failed(Self.cancelledUpload))
-            outcome = .cancelled
-        case .giveUp:
-            let reason = toCoordinator ? CoordinatorEnd.notSentLine(for: error) : ErrorText.detail(error)
-            let ref = outbox.message(id)?.ref ?? pending.ref
-            let context = failureContext(
-                error, machineID: ref.machineID, action: "send the message", surface: .message, chat: ref, reason: reason,
-                retry: { [weak self] in self?.retry(id) })
-            outbox.set(id, .failed(reason), failure: context)
-            outcome = .notSent
-        }
+        let outcome = applyFailure(failure, error, pending, attempt: end.attempt)
         let report = SendAttemptReport(failure: failure, attempt: end.attempt, outcome: outcome, wentToBackground: end.wentToBackground)
         recordEvent("action", report.text, machineID: pending.ref.machineID, since: end.started)
         guard outcome != .cancelled else { return }
@@ -71,5 +59,27 @@ extension AppModel {
         if outcome != .notSent { scheduleResend(for: outbox.message(id)?.ref ?? pending.ref) }
         // The Coordinator refused: learn whether it ended, so the screen says so and Retry goes through the Coordinator.
         if toCoordinator, outcome == .notSent { await refreshCoordinator() }
+    }
+
+    /// What the rule of `SendFailure` makes of the message after a failed attempt: another try, or "Not sent".
+    private func applyFailure(_ failure: SendFailure, _ error: any Error, _ pending: PendingMessage, attempt: Int) -> SendAttemptReport.Outcome {
+        let id = pending.id
+        let answers = machineIsReachable(pending.ref.machineID)
+        switch failure.next(afterAttempt: attempt) {
+        case .tryAgain:
+            outbox.set(id, .queued(waitingFor: failure.waitReason(machine: machineName(pending.ref.machineID), machineAnswers: answers)))
+            return answers ? .retryQueued : .waitsForComputer
+        case .giveUp where failure == .cancelled:
+            outbox.set(id, .failed(Self.cancelledUpload))
+            return .cancelled
+        case .giveUp:
+            let reason = pending.ref == coordinatorRef ? CoordinatorEnd.notSentLine(for: error) : ErrorText.detail(error)
+            let ref = outbox.message(id)?.ref ?? pending.ref
+            let context = failureContext(
+                error, machineID: ref.machineID, action: "send the message", surface: .message, chat: ref, reason: reason,
+                retry: { [weak self] in self?.retry(id) })
+            outbox.set(id, .failed(reason), failure: context)
+            return .notSent
+        }
     }
 }

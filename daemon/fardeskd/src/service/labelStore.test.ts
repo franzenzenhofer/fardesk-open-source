@@ -84,6 +84,26 @@ describe("label store", () => {
     expect(store.patch("a", { emoji: { main: "🐘", companion: "👖" }, by: "auto-on-request" }).emoji).toEqual({ main: "🐘", companion: "👖" });
   });
 
+  it("drops the photo when a pair is set: one picture choice, so the requested pair is what the app shows (#319)", () => {
+    const store = createLabelStore(newPath());
+    store.setImage("a", IMAGE_A, "user");
+    const pair = { main: "🐘", companion: "👖" };
+    expect(store.patch("a", { emoji: pair, by: "auto-on-request" })).toEqual({ ...NO_LABEL, emoji: pair });
+    store.setImage("b", IMAGE_A, "auto");
+    expect(store.patch("b", { emoji: pair, by: "auto" })).toEqual({ ...NO_LABEL, imageSource: "auto", emoji: pair });
+  });
+
+  it("checks the right to write a picture without changing the label (#318)", () => {
+    const path = newPath();
+    const store = createLabelStore(path);
+    store.setImage("a", IMAGE_A, "user");
+    expectConflict(() => { store.checkImageWrite("a", "auto"); });
+    store.checkImageWrite("a", "auto-on-request");
+    store.checkImageWrite("a", "user");
+    store.checkImageWrite("unlabelled", "auto");
+    expect(createLabelStore(path).get("a")).toEqual({ ...NO_LABEL, image: IMAGE_A });
+  });
+
   it("never lets an automatic write replace or clear an emoji pair the user set, also without an image", () => {
     const path = newPath();
     const store = createLabelStore(path);

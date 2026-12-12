@@ -74,6 +74,22 @@ final class CLIHarness: Sendable {
         }
     }
 
+    /// A REAL hub (`HubRig`), the hub set and paired once through the real `hub --set` and `pair` commands, and a
+    /// harness that works through it. A refused step fails here, not later as an unrelated failure.
+    static func withHubCLI(
+        isolation: isolated (any Actor)? = #isolation,
+        _ body: (CLIHarness, HubRig) async throws -> Void
+    ) async throws {
+        try await HubRig.with { rig in
+            let cli = try CLIHarness()
+            let set = await cli.run(["hub", "--set", rig.hub.url.absoluteString])
+            guard set.status == 0 else { throw HarnessError.hubSetFailed(set.errText) }
+            let login = await cli.run(["pair", try await PairingLinks.make(for: rig.hub, name: HubRig.hubName, hub: true)])
+            guard login.status == 0 else { throw HarnessError.pairFailed(login.errText) }
+            try await body(cli, rig)
+        }
+    }
+
     var machinesURL: URL { home.appending(path: ".config/fardesk/machines.json") }
     var tokensURL: URL { home.appending(path: ".config/fardesk/tokens.json") }
 
@@ -87,7 +103,8 @@ final class CLIHarness: Sendable {
             environment: [:],
             home: home,
             hostName: "test-host",
-            timeZone: TimeZone(identifier: "UTC") ?? .current,
+            // "UTC" always exists; a silent fall back to the machine's zone would make the printed times differ per machine.
+            timeZone: TimeZone(identifier: "UTC")!,
             requestTimeout: 5,
             tailscaleIsOn: tailscaleIsOn
         )
@@ -130,6 +147,7 @@ final class CLIHarness: Sendable {
 
 enum HarnessError: Error {
     case pairFailed(String)
+    case hubSetFailed(String)
 }
 
 /// The id prefix `fardesk sessions` prints for a session.

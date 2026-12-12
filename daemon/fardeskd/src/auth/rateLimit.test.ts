@@ -34,7 +34,11 @@ describe("per-IP window", () => {
     for (let index = 0; index < 2; index += 1) limiter.recordFailure("1.1.1.1");
     limiter.recordSuccess("1.1.1.1");
     limiter.recordFailure("1.1.1.1");
-    limiter.check("1.1.1.1");
+    // Without the reset these would be the third failure of three: the check would refuse.
+    expect(() => { limiter.check("1.1.1.1"); }).not.toThrow();
+    limiter.recordFailure("1.1.1.1");
+    limiter.recordFailure("1.1.1.1");
+    expectLimited(() => { limiter.check("1.1.1.1"); });
   });
 });
 

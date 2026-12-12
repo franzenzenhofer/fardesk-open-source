@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
-import { waitUntil } from "../../test/support/env.js";
+import { sleep, waitUntil } from "../../test/support/env.js";
 import type { SessionSummary } from "../contract/schema.js";
 
 const FIXTURE = "01b-minimal-session";
@@ -45,7 +45,7 @@ describe("naming chats that share a title", () => {
     const { daemon, prompts, ids } = await rig({ enabled: true, nameChatsEverySeconds: 2 });
     const [mine = "", other = ""] = ids;
     daemon.services.label(mine, { name: "My own name" });
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    await sleep(2500);
     expect(sessionOf(daemon, mine)?.label).toMatchObject({ name: "My own name" });
     expect(sessionOf(daemon, mine)?.label.nameSource).toBeUndefined();
     expect(sessionOf(daemon, other)?.label.name).toBeNull();
@@ -57,7 +57,7 @@ describe("naming chats that share a title", () => {
   // There only by default (no enabled: true in the config): no model call either.
   it.each([["off", { enabled: false }], ["there only by default", {}]])("does nothing while the coordinator is %s", async (_case, coordinator) => {
     const { daemon, prompts, ids } = await rig(coordinator);
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await sleep(1500);
     expect(prompts).toEqual([]);
     expect(ids.map((id) => sessionOf(daemon, id)?.label.name)).toEqual([null, null]);
   });

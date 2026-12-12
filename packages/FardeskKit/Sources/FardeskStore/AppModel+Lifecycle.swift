@@ -29,12 +29,8 @@ extension AppModel {
             coordinatorSeenAt = configuration.cache.loadCoordinatorSeen()
             failureReports = configuration.cache.loadFailureReports()
             await restoreCache()
-            // Before any stream connects: the messages an earlier run did not get to a computer go out with the first sign of it.
-            outbox.restore(await outboxKeeper.load(waitingFor: machineName))
-            phase = .ready
             recordEvent("app", "start (launch or foreground)")
-            connectAll()
-            startTelemetryLoop()
+            await becomeReady()
         } catch is MachineAddressError {
             // Machines saved by an older version (https, with a pin): start clean once and say why.
             wipeEverything(reason: Self.repairReason)
@@ -44,11 +40,21 @@ extension AppModel {
         }
     }
 
+    /// Every way to a ready app (a start, a first pairing, a hub's link) goes through here. The outbox an earlier run kept
+    /// is read first, once (#322: without it no later change of a message was written to disk), and before any stream
+    /// connects: the messages an earlier run did not get to a computer go out with the first sign of it.
+    func becomeReady() async {
+        await outboxKeeper.load(waitingFor: { [self] in machineName($0) }, restore: { [self] in outbox.restore($0) })
+        phase = .ready
+        connectAll()
+        startTelemetryLoop()
+    }
+
     static let repairReason =
         "Fardesk 4 works only over Tailscale and has no certificate of its own. Pair again: run `fardeskd pair` on your computer (on the hub, if you have one) and scan the code."
 
-    /// Back from the background: the sessions, feeds and machine list in memory stay as they are; only what `stop()`
-    /// closed (the streams, the hub poll, the telemetry loop) is opened again.
+    /// Back from the background: the sessions, feeds and machine list in memory stay as they are; what `stop()` closed
+    /// (the streams, the hub poll) is opened again, and the telemetry loop, which `stop()` leaves running, starts anew.
     private func resume() {
         pausedInBackground = false
         reopenAfterBackground()

@@ -73,12 +73,21 @@ function settle(handlers: RpcHandlers, waiting: Map<number | string, Waiting>, m
   else waiter.reject(new RpcError(message.error));
 }
 
+/** Hands a request or notification to its handler. It runs inside the process's stdout handler, where a throw would end the daemon: it becomes a protocol error. */
+function hand(handlers: RpcHandlers, message: Exclude<Message, { kind: "answer" }>): void {
+  try {
+    if (message.kind === "request") handlers.request({ id: message.id, method: message.method, params: message.params });
+    else handlers.notification(message.method, message.params);
+  } catch (error) {
+    handlers.protocolError(`Fardesk could not handle ${message.method} from the Codex app-server: ${(error instanceof Error ? error.message : String(error)).slice(0, SHOWN_CHARS)}`);
+  }
+}
+
 function dispatch(handlers: RpcHandlers, waiting: Map<number | string, Waiting>, line: string): void {
   const message = parse(line);
   if (message === null) handlers.protocolError(`the Codex app-server wrote a line that is not its protocol: ${line.slice(0, SHOWN_CHARS)}`);
   else if (message.kind === "answer") settle(handlers, waiting, message);
-  else if (message.kind === "request") handlers.request({ id: message.id, method: message.method, params: message.params });
-  else handlers.notification(message.method, message.params);
+  else hand(handlers, message);
 }
 
 /** `write` sends one line; `handlers` get what the server sends that is not an answer. */

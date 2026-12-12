@@ -43,7 +43,6 @@ struct PairingPayloadFormatTests {
     }
 }
 
-@Suite(.enabled(if: DaemonCapabilities.hasAuth, DaemonCapabilities.authSkipReason))
 struct PairingExchangeE2ETests {
     private func payload(for daemon: TestDaemon, code: String) throws -> PairingPayload {
         try PairingLink.parse(link(#"{"v":3,"name":"box","url":"\#(daemon.url.absoluteString)","code":"\#(code)","hub":false}"#))

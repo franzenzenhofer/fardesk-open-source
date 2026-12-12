@@ -30,7 +30,12 @@ extension AppModel {
     public func markCoordinatorSeen() {
         guard let updated = coordinatorSession?.updatedAt, updated != coordinatorSeenAt else { return }
         coordinatorSeenAt = updated
-        configuration.cache.saveCoordinatorSeen(updated)
+        do {
+            try configuration.cache.saveCoordinatorSeen(updated)
+        } catch {
+            // The badge is right until the next launch, which may show it once more.
+            report(error, area: "keep what the Coordinator showed")
+        }
     }
 
     /// Whether a machine has chats beyond its list: a stopped chat the list leaves out, or one known from the last

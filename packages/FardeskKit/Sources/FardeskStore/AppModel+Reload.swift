@@ -10,7 +10,7 @@ extension AppModel {
         outbox.dropSent(for: ref)
         stepLogs[ref] = nil
         do {
-            try configuration.cache.removeFeed(machineID: ref.machineID, sessionID: ref.sessionID)
+            try cacheWriter.removeFeed(machineID: ref.machineID, sessionID: ref.sessionID)
         } catch {
             raise("Fardesk: could not delete the cached chat: \(ErrorText.detail(error))", area: "reload the chat", error: error)
         }

@@ -55,6 +55,14 @@ describe("failing", () => {
     expect(refused.broker.activities(COMMAND_THREAD)).toEqual([]);
   });
 
+  it("breaks the path on a turn/completed it cannot read, and does not throw out of the line handler", async () => {
+    const odd = JSON.stringify({ method: "turn/completed", params: { turn: { error: { message: null } } } });
+    const { turn } = rig(recording("command").slice(0, 4), { after: { 3: (control) => { control.emit(odd); } } });
+    const exit = await turn.exited;
+    expect(turn.broken()).toContain("Fardesk could not read turn/completed");
+    expect(exit).toMatchObject({ code: 1 });
+  });
+
   it("breaks the path when the server does not answer at all", async () => {
     const { turn } = rig(recording("command").slice(0, 2), { answerWaitMs: 50 });
     await expect(turn.thread()).rejects.toThrow("did not answer thread/start");

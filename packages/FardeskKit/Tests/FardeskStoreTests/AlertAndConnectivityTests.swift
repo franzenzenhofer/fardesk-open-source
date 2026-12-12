@@ -68,7 +68,7 @@ struct ConnectivityBannerTests {
     @Test func noMachineAnswersAndNoTailscaleOffersToTurnItOn() {
         let banner = decide([.offline(lastSeen: nil), .offline(lastSeen: nil)], tailscale: false)
         #expect(banner == .notOnTailscale)
-        #expect(banner?.text == "Tailscale is off on this phone.")
+        #expect(banner?.text == "Tailscale is off on this \(PairingDevice.current.noun).")
     }
 
     @Test func noMachineAnswersWithTailscaleOnSaysSo() {

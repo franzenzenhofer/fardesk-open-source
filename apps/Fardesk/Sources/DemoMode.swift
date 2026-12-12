@@ -65,7 +65,7 @@ final class DemoMode {
     /// its buttons act on the pretend machines instead of being greyed. A shipped demo never acts.
     private static var isDemoActionsLaunch: Bool {
         #if DEBUG
-        UserDefaults.standard.bool(forKey: "FardeskDemoActions")
+        DebugFlags.demoActions
         #else
         false
         #endif

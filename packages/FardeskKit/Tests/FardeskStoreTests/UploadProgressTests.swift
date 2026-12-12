@@ -1,5 +1,6 @@
 import FardeskDemo
 import FardeskModels
+import FardeskTestDaemon
 import Foundation
 import Testing
 
@@ -38,14 +39,6 @@ struct UploadProgressTests {
             }
         }
         throw UploadTestError.timeout("no demo session")
-    }
-
-    private func eventually(_ what: String, _ condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(10)
-        while !condition() {
-            guard Date() < deadline else { throw UploadTestError.timeout(what) }
-            try await Task.sleep(for: .milliseconds(10))
-        }
     }
 
     private static let picture = OutgoingAttachment(source: .data(Data(repeating: 7, count: 40_000)), mediaType: "image/png", filename: "picture-1.png")

@@ -1,14 +1,14 @@
 // The coordinator's view of all machines: this daemon plus the linked peers.
-import { FardeskError } from "../core/errors.js";
+import { FardeskError, errorMessage } from "../core/errors.js";
 import type { Activity, PermissionDecision, SessionSummary } from "../contract/schema.js";
 import { updateAll } from "../update/updateAll.js";
 import { activityLine } from "./lines.js";
 import { createReportDesk } from "./reportDesk.js";
 import type { ReportWiring } from "./reportDesk.js";
 import { knownMachines, machinesOf, requireEndpoint, resolveMachine, resolveKnown } from "./local.js";
-import { assertNameFree, describeMachine } from "../service/machineNames.js";
+import { describeMachine } from "../service/machineNames.js";
 import type { KnownMachine } from "../service/machineNames.js";
-import { normalizeDisplayName } from "../service/machineLabelStore.js";
+import { checkedDisplayName } from "../service/machineRename.js";
 import type { BackendConfig, LocalServices, Machine } from "./local.js";
 import type { CoordinatorBackend, FailureReading, ListQuery, MachineEndpoint, MachineReport, PendingRequest, SearchRow, SessionListing, SessionRow, SessionSearch } from "./types.js";
 
@@ -77,6 +77,12 @@ async function requestsOf(machines: Machine[], machine: string, session: { id: s
   return page.items.map((activity) => openRequest(machine, session, activity)).filter((row): row is PendingRequest => row !== null);
 }
 
+/** One waiting session whose requests could not be read: said in the answer, so the requests of every other session still show. */
+function unreadable(row: SessionRow | undefined, reason: unknown): PendingRequest[] {
+  if (row === undefined) return [];
+  return [{ machine: row.machine, sessionId: row.id, title: row.title, requestId: "", kind: "unreadable", what: `the open requests of ${row.id} could not be read: ${errorMessage(reason)}`, options: [] }];
+}
+
 type Reads = Pick<CoordinatorBackend, "listSessions" | "searchSessions" | "pendingRequests">;
 type Actions = Omit<CoordinatorBackend, keyof Reads | "notifyPhone" | "updateMachines" | "renameMachine" | "readFailure" | "noteFailureIssue" | "bugReports">;
 type On = (machine: string) => Promise<MachineEndpoint>;
@@ -125,13 +131,13 @@ function reads(machines: Machine[]): Reads {
         return named(labels, await requestsOf(machines, resolveKnown(known, query.machine), { id: query.sessionId, title: query.sessionId }));
       }
       const waiting = await across(machines, only(known, query.machine), visibleRead, (machine, session) => (session.status === "waiting" ? sessionRow(machine, session) : null));
-      const found = await Promise.all(waiting.flatMap((entry) => entry.rows).map(async (row) => requestsOf(machines, row.machine, row)));
-      return named(labels, found.flat());
+      const rows = waiting.flatMap((entry) => entry.rows);
+      const found = await Promise.allSettled(rows.map(async (row) => requestsOf(machines, row.machine, row)));
+      return named(labels, found.flatMap((result, index) => (result.status === "fulfilled" ? result.value : unreadable(rows[index], result.reason))));
     },
   };
 }
 
-/** Gives a machine a display name; refused when another machine already has that name (configured or display, any case). */
 /**
  * A failure record from the machine that wrote it. The hub answers for its members: a failure of the forward itself (the
  * member offline, an upload cut off) is written on the hub, so a record the named member does not keep is looked for on
@@ -154,14 +160,13 @@ function failureReader(machines: Machine[], ownName: string, on: On): Pick<Coord
   };
 }
 
+/** Gives a machine a display name; refused when another machine already has that name (configured or display, any case). */
 function renamer(machines: Machine[]): Pick<CoordinatorBackend, "renameMachine"> {
   return {
     async renameMachine(machine, name): Promise<string> {
       const known = await knownMachines(machines);
       const target = resolveKnown(known, machine);
-      const next = normalizeDisplayName(name);
-      if (next !== null) assertNameFree(next, target, known);
-      await requireEndpoint(machines, target).renameMachine(next);
+      await requireEndpoint(machines, target).renameMachine(checkedDisplayName(name, target, known));
       return target;
     },
   };

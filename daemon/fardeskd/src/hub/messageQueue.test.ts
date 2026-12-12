@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { HUB_QUEUE_ASK, HUB_QUEUE_HEADER, hubMessageListSchema } from "../contract/hubMessages.js";
 import { machineSchema, messageResultSchema } from "../contract/schema.js";
+import { pairAs } from "../../test/support/auth.js";
 import { hubConfig } from "../../test/support/hubRig.js";
 import { restartTestDaemon, startTestDaemon, TEST_TOKEN } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
@@ -12,6 +13,8 @@ import { startInbox } from "../../test/support/inboxServer.js";
 import type { InboxServer } from "../../test/support/inboxServer.js";
 
 const MEMBER = "Peer A";
+// The hub's background probe runs once at the start and then not again during a test: its flag stays as it was.
+const NEVER_AGAIN_MS = 600_000;
 const open: { daemons: TestDaemon[]; inbox: InboxServer | null } = { daemons: [], inbox: null };
 
 afterEach(async () => {
@@ -22,8 +25,8 @@ afterEach(async () => {
 
 type Rig = { member: TestDaemon; hub: TestDaemon; hubOverrides: Record<string, unknown>; inbox: InboxServer; sessionId: string };
 
-/** A member with one busy chat whose inbox records what reaches Claude, and a hub that sees the member online. */
-async function rig(): Promise<Rig> {
+/** A member with one busy chat whose inbox records what reaches Claude. */
+async function memberWithChat(): Promise<Omit<Rig, "hub" | "hubOverrides">> {
   const inbox = await startInbox(false, null);
   open.inbox = inbox;
   const member = await startTestDaemon({ name: MEMBER });
@@ -31,6 +34,12 @@ async function rig(): Promise<Rig> {
   const { sessionId } = member.home.addTranscript({ fixture: "02-interrupt-denied-bash-error" });
   member.home.addRegistry({ fixture: "busy", sessionId, overrides: { messagingSocketPath: inbox.socketPath, status: "busy" } });
   await waitUntil(() => member.services.sessions().some((session) => session.id === sessionId));
+  return { member, inbox, sessionId };
+}
+
+/** The member's chat, and a hub that sees the member online. */
+async function rig(): Promise<Rig> {
+  const { member, inbox, sessionId } = await memberWithChat();
   const hubOverrides = await hubConfig(member.url);
   const hub = await startTestDaemon(hubOverrides);
   open.daemons.push(hub);
@@ -52,10 +61,10 @@ async function bringBack(member: TestDaemon): Promise<TestDaemon> {
   return back;
 }
 
-type Send = { sessionId: string; clientMessageId: string; ask: boolean; text?: string };
+type Send = { sessionId: string; clientMessageId: string; ask: boolean; text?: string; token?: string };
 
-async function sendTo(hub: TestDaemon, { sessionId, clientMessageId, ask, text = "go on" }: Send): Promise<{ status: number; json: unknown }> {
-  const headers: Record<string, string> = { authorization: `Bearer ${TEST_TOKEN}`, "content-type": "application/json", ...(ask ? { [HUB_QUEUE_HEADER]: HUB_QUEUE_ASK } : {}) };
+async function sendTo(hub: TestDaemon, { sessionId, clientMessageId, ask, text = "go on", token = TEST_TOKEN }: Send): Promise<{ status: number; json: unknown }> {
+  const headers: Record<string, string> = { authorization: `Bearer ${token}`, "content-type": "application/json", ...(ask ? { [HUB_QUEUE_HEADER]: HUB_QUEUE_ASK } : {}) };
   const response = await hub.fetch(`/m/${encodeURIComponent(MEMBER)}/v1/sessions/${sessionId}/message`, { method: "POST", headers, body: JSON.stringify({ text, clientMessageId }) });
   return { status: response.status, json: await response.json() };
 }
@@ -89,6 +98,19 @@ describe("hub message queue", () => {
     const repeat = await sendTo(hub, { sessionId: sessionId, clientMessageId: "m-1", ask: true });
     expect(repeat.status).toBe(200);
     expect(inbox.received).toEqual(["go on"]);
+  });
+
+  it("drops a message it keeps for a device that is revoked before the member is back, and hands the others over (DHP-4)", async () => {
+    const { member, hub, inbox, sessionId } = await rig();
+    const phone = await pairAs(hub, "Lost Phone");
+    await member.stop();
+    await waitForMember(hub, false);
+    expect((await sendTo(hub, { sessionId, clientMessageId: "lost-1", ask: true, text: "from the lost phone", token: phone.token })).status).toBe(202);
+    expect((await sendTo(hub, { sessionId, clientMessageId: "owner-1", ask: true, text: "from the owner" })).status).toBe(202);
+    expect((await hub.call("POST", "/v1/auth/revoke", { device: phone.deviceId })).status).toBe(200);
+    await bringBack(member);
+    await waitUntil(() => inbox.received.includes("from the owner"), 15_000);
+    expect(inbox.received).toEqual(["from the owner"]);
   });
 
   it("answers 503 as before when the app does not ask the hub to keep it", async () => {
@@ -136,5 +158,22 @@ describe("hub message queue", () => {
     await waitUntilAsync(async () => (await outcomes(hub)).some((entry) => entry.state === "delivered"), 15_000);
     expect((await sendTo(hub, { sessionId: sessionId, clientMessageId: "x-2", ask: true, text: "newer words" })).status).toBe(200);
     expect(inbox.received).toEqual(["older words", "newer words"]);
+  });
+
+  it("hands a message to a member that answers again at once, while the hub's flag still says away (#263)", async () => {
+    const { member, inbox, sessionId } = await memberWithChat();
+    await member.stop();
+    const hub = await startTestDaemon({ ...(await hubConfig(member.url)), hub: { enabled: true, probeMs: NEVER_AGAIN_MS } });
+    open.daemons.push(hub);
+    await waitUntilAsync(async () => {
+      const state = (await hub.call("GET", "/v1/hub")).json as { machines: { name: string; reason?: string }[] };
+      return state.machines.some((machine) => machine.name === MEMBER && machine.reason === "daemon-not-running");
+    });
+    const back = await bringBack(member);
+    await waitUntil(() => back.services.sessions().some((session) => session.id === sessionId));
+    const answer = await sendTo(hub, { sessionId, clientMessageId: "back-1", ask: true, text: "you are back" });
+    expect(answer.status).toBe(200);
+    expect(inbox.received).toEqual(["you are back"]);
+    expect(await outcomes(hub)).toEqual([]);
   });
 });

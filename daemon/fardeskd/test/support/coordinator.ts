@@ -1,11 +1,10 @@
 // Two real daemons for the coordinator tests: `peer` is a second fardeskd, `local` links to it.
 import { createServer } from "node:http";
 import type { Server } from "node:http";
-import { afterAll, beforeAll } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
 import { createCoordinatorBackend } from "../../src/coordinator/backend.js";
 import { coordinatorTools } from "../../src/coordinator/tools.js";
 import type { CoordinatorBackend } from "../../src/coordinator/types.js";
-import { FardeskError } from "../../src/core/errors.js";
 import { freePort, waitUntil } from "./env.js";
 import { startTestDaemon, TEST_TOKEN } from "./daemon.js";
 import type { TestDaemon } from "./daemon.js";
@@ -15,16 +14,6 @@ export const PEER_NAME = "peer-mac";
 export const UNLINKED_NAME = "unlinked-box";
 export const DOWN_NAME = "down-box";
 export const BROKEN_NAME = "broken-box";
-
-/** The FardeskError a call fails with; fails the test when it succeeds or fails otherwise. */
-export async function rejection(work: Promise<unknown>): Promise<FardeskError> {
-  const error: unknown = await work.then(
-    () => null,
-    (caught: unknown) => caught,
-  );
-  if (!(error instanceof FardeskError)) throw new Error("expected a FardeskError");
-  return error;
-}
 
 export type LinkedPair = {
   local: TestDaemon;
@@ -41,7 +30,7 @@ async function seedSession(daemon: TestDaemon, fixture: string): Promise<string>
 }
 
 // A real HTTP server that answers every peer route wrongly: a body that is no contract type, and HTTP 500 without JSON.
-export async function startBrokenPeer(): Promise<{ url: string; close(): Promise<void> }> {
+async function startBrokenPeer(): Promise<{ url: string; close(): Promise<void> }> {
   const port = await freePort();
   const server: Server = createServer((request, response) => {
     if (request.url === "/v1/sessions") {
@@ -65,7 +54,7 @@ export async function runTool(backend: CoordinatorBackend, name: string, args: R
   return { text: first?.type === "text" ? first.text : "", isError: result.isError === true };
 }
 
-export async function startLinkedPair(): Promise<LinkedPair> {
+async function startLinkedPair(): Promise<LinkedPair> {
   const peer = await startTestDaemon({ name: PEER_NAME });
   const broken = await startBrokenPeer();
   const downPort = await freePort();
@@ -94,19 +83,25 @@ export async function startLinkedPair(): Promise<LinkedPair> {
 
 export type PairSuite = { readonly pair: LinkedPair; readonly backend: CoordinatorBackend };
 
-/** Starts a linked pair before the suite and closes it after; backend = the local daemon's coordinator backend. */
-export function linkedPairSuite(): PairSuite {
+/**
+ * Starts a linked pair before the suite and closes it after; backend = the local daemon's coordinator backend.
+ * `perTest`: a fresh pair for every test, for a suite whose tests change the pair (names, labels) and must not lean on
+ * what an earlier test left behind: each test then passes alone and in any order.
+ */
+export function linkedPairSuite({ perTest = false }: { perTest?: boolean } = {}): PairSuite {
   let started: { pair: LinkedPair; backend: CoordinatorBackend } | null = null;
   const get = (): { pair: LinkedPair; backend: CoordinatorBackend } => {
-    if (started === null) throw new Error("the linked pair starts in beforeAll");
+    if (started === null) throw new Error("the linked pair starts before the suite or the test");
     return started;
   };
-  beforeAll(async () => {
+  (perTest ? beforeEach : beforeAll)(async () => {
     const pair = await startLinkedPair();
     started = { pair, backend: createCoordinatorBackend(pair.local.config, pair.local.services, () => pair.localSessionId) };
   });
-  afterAll(async () => {
-    await get().pair.close();
+  (perTest ? afterEach : afterAll)(async () => {
+    const current = started;
+    started = null;
+    await current?.pair.close();
   });
   return {
     get pair(): LinkedPair {

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { SELF_ADDRESS, createFakeTailscale } from "../../test/support/fakeTailscale.js";
 import type { FakeTailscale } from "../../test/support/fakeTailscale.js";
+import { rejected } from "../../test/support/errors.js";
 import { runCommand } from "../config/bind.js";
 import { createLogger } from "../core/log.js";
 import type { FardeskError } from "../core/errors.js";
@@ -24,9 +25,9 @@ const gateFor = (policy: TailnetPolicy = NO_POLICY, commands: string[] = [tailsc
   createTailnetGate({ identity: createNodeIdentity({ run: runCommand, commands, now: Date.now, log: () => undefined }), policy, log: createLogger(() => undefined, () => new Date()) });
 
 async function refusal(promise: Promise<unknown>): Promise<PairingRefused> {
-  const error: unknown = await promise.then(() => null, (caught: unknown) => caught);
-  expect(error).toBeInstanceOf(PairingRefused);
-  return error as PairingRefused;
+  const error = await rejected(promise);
+  if (!(error instanceof PairingRefused)) throw new Error(`expected PairingRefused, got ${error.name}: ${error.message}`);
+  return error;
 }
 
 describe("tailnet gate", () => {

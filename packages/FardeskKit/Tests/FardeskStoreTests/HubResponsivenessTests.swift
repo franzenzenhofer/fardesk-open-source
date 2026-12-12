@@ -14,10 +14,7 @@ struct HubResponsivenessTests {
         let model = AppModel(configuration: sandbox.configuration(hub: rig.hub.link))
         await model.start()
         if waitForPeer {
-            let ready = try await waitUntil {
-                await MainActor.run { (try? model.state.machine(id: HubIdentity.machineID(name: HubRig.peerName)))?.isOnline == true }
-            }
-            #expect(ready)
+            try await model.waitUntilOnline(HubIdentity.machineID(name: HubRig.peerName))
         }
         return model
     }

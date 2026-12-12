@@ -1,11 +1,14 @@
 // Pictures and audio sent from the phone: stored on this machine so Claude can Read them by path.
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { z } from "zod";
 import { attachmentResultSchema } from "../contract/schema.js";
 import type { AttachmentResult } from "../contract/schema.js";
 import { FardeskError } from "../core/errors.js";
+import { errorFields } from "../core/errorFields.js";
+import { createLogger, stderrSink } from "../core/log.js";
+import type { Logger } from "../core/log.js";
 import { readJsonState, writeJsonState } from "../core/jsonState.js";
 import { measurePicture, type MeasuredPicture } from "./measure.js";
 import { createLateMeasure, type LateMeasure } from "./lateMeasure.js";
@@ -104,7 +107,8 @@ function checkQuota(index: Index, sessionId: string, incoming: number, quota: nu
   }
 }
 
-export type AttachmentStoreOptions = { stateDir: string; now?: () => Date; sessionQuotaBytes?: number };
+/** `log`: where a file that could not go into the chat's folder says why; absent: standard error. */
+export type AttachmentStoreOptions = { stateDir: string; now?: () => Date; sessionQuotaBytes?: number; log?: Logger };
 
 function checkUpload(mediaType: string, bytes: Uint8Array): MediaInfo {
   const info = mediaInfo(mediaType);
@@ -135,23 +139,27 @@ function ensureGitignore(cwd: string): void {
   }
 }
 
-// In the session's own folder when it is writable, else in the daemon data dir.
-function place(stateDir: string, target: { sessionId: string; cwd: string }, fileName: string, bytes: Uint8Array): string {
+type Target = { sessionId: string; cwd: string };
+
+// In the session's own folder when it is writable, else in the daemon data dir. The upload still succeeds there; the
+// log says why (a folder that cannot be written, a refused symbolic link, a full disk), so a refusal is never silent.
+function place(options: { stateDir: string; log: Logger }, target: Target, fileName: string, bytes: Uint8Array): string {
   if (isDirectory(target.cwd)) {
     try {
       refuseSymlinkedParts(target.cwd);
       ensureGitignore(target.cwd);
       return writeUnique(join(target.cwd, CWD_DIR), fileName, bytes);
-    } catch {
-      // the working directory is not writable: fall through to the daemon data dir
+    } catch (error) {
+      options.log.warn("attachment_stored_in_state_folder", { session: target.sessionId, ...errorFields(error) });
     }
   }
-  return writeUnique(join(stateDir, FALLBACK_DIR, target.sessionId), fileName, bytes);
+  return writeUnique(join(options.stateDir, FALLBACK_DIR, target.sessionId), fileName, bytes);
 }
 
 export function createAttachmentStore(options: AttachmentStoreOptions): AttachmentStore {
   const indexPath = join(options.stateDir, INDEX_FILE);
   const now = options.now ?? ((): Date => new Date());
+  const log = options.log ?? createLogger(stderrSink, now);
   const index: Index = readJsonState(indexPath, indexSchema, "attachment index", { attachments: {} });
   const pictures = createPictureIndex(options.stateDir);
   const late = createLateMeasure(pictures, (stored) => readStored(index, stored.sessionId, stored.path).bytes);
@@ -160,11 +168,10 @@ export function createAttachmentStore(options: AttachmentStoreOptions): Attachme
       const info = checkUpload(mediaType, bytes);
       checkQuota(index, sessionId, bytes.byteLength, options.sessionQuotaBytes ?? MAX_SESSION_ATTACHMENT_BYTES);
       const fileName = `${stamp(now())}-${safeName(filename, info.extension)}`;
-      const path = place(options.stateDir, { sessionId, cwd }, fileName, bytes);
+      const path = place({ stateDir: options.stateDir, log }, { sessionId, cwd }, fileName, bytes);
       const result: AttachmentResult = { attachmentId: randomUUID(), path, mediaType: mediaType.split(";")[0]?.trim().toLowerCase() ?? mediaType, bytes: bytes.byteLength };
-      index.attachments[result.attachmentId] = { ...result, sessionId };
-      writeJsonState(indexPath, index);
-      if (info.kind === "image") pictures.set(result.attachmentId, measurePicture(result.mediaType, bytes));
+      keepInIndex({ index, indexPath }, { ...result, sessionId });
+      if (info.kind === "image") keepPictureFacts(pictures, result, bytes, log);
       return result;
     },
     resolve(sessionId, ids): StoredAttachment[] {
@@ -177,6 +184,28 @@ export function createAttachmentStore(options: AttachmentStoreOptions): Attachme
     readByPath: (sessionId, path) => readStored(index, sessionId, path),
     picture: (sessionId, path) => pictureOf(index, { index: pictures, late }, sessionId, path),
   };
+}
+
+// An index that cannot be written leaves no trace: the app gets an error and no id, so a kept file or entry would only
+// use up the session's quota and never be named again (DSV-5). The entry joins the index once the file holds it.
+function keepInIndex(state: { index: Index; indexPath: string }, stored: StoredAttachment): void {
+  try {
+    writeJsonState(state.indexPath, { attachments: { ...state.index.attachments, [stored.attachmentId]: stored } });
+  } catch (error) {
+    unlinkSync(stored.path);
+    throw error;
+  }
+  state.index.attachments[stored.attachmentId] = stored;
+}
+
+// The picture facts are a speed-up only: when they cannot be written the upload still stands, and the first page that
+// names the picture measures it again (lateMeasure).
+function keepPictureFacts(pictures: PictureIndex, stored: AttachmentResult, bytes: Uint8Array, log: Logger): void {
+  try {
+    pictures.set(stored.attachmentId, measurePicture(stored.mediaType, bytes));
+  } catch (error) {
+    log.warn("attachment_picture_facts_not_kept", { attachment: stored.attachmentId, ...errorFields(error) });
+  }
 }
 
 const findStored = (index: Index, sessionId: string, path: string): StoredAttachment | undefined =>

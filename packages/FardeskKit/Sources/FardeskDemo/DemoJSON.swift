@@ -18,9 +18,7 @@ public enum DemoError: Error, LocalizedError, Equatable {
 /// The wire models have no public initialisers (they only come from JSON), so the demo builds and changes them the
 /// way a machine would send them: as JSON, decoded with the one decoder the real client uses.
 enum DemoJSON {
-    private static let timestamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
-
-    static func iso(_ date: Date) -> String { timestamp.format(date) }
+    static func iso(_ date: Date) -> String { FardeskJSON.format(date) }
 
     /// JSON null for a missing value.
     static func orNull(_ value: Any?) -> Any { value ?? NSNull() }

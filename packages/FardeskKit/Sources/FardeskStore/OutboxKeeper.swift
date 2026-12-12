@@ -18,8 +18,12 @@ public final class OutboxKeeper {
     private var isLoaded = false
     private var waitsForLoad = false
     private var last: OutboxIndex?
+    /// The one read of the saved outbox, started by the first `load`.
+    private var loading: Task<Void, Never>?
     /// The latest messages handed over while the saved index was not read yet.
     private var latest: [PendingMessage] = []
+    /// Counts the wipes, so a read that began before one restores nothing (like `DraftStore`).
+    private var generation = 0
 
     public init(files: (any DraftFiles)?, limit: Int = OutboxKeeper.byteLimit, onFailure: @escaping @Sendable (String, any Error) -> Void = { _, _ in }) {
         writer = KeptFilesWriter(files: files, noun: "outbox", onFailure: onFailure)
@@ -36,12 +40,22 @@ public final class OutboxKeeper {
         writer.save(index, bytes: newFiles)
     }
 
-    /// The messages kept by an earlier run, once; call it when the app starts, before anything is sent. `waitingFor`
-    /// names what a waiting message waits for (its computer).
-    func load(waitingFor: (UUID) -> String) async -> [PendingMessage] {
-        guard !isLoaded else { return [] }
-        let stored = await writer.loadIndex() ?? OutboxIndex()
-        let bytes = await writer.read(Array(stored.fileIDs))
+    /// Hands the messages kept by an earlier run to `restore`, once. Every way to a ready app calls it before anything is
+    /// sent (a start, a first pairing, #322); a call while the first one reads waits for it and restores nothing again.
+    /// `waitingFor` names what a waiting message waits for (its computer).
+    func load(waitingFor: @escaping @MainActor (UUID) -> String, restore: @escaping @MainActor ([PendingMessage]) -> Void) async {
+        if let loading { return await loading.value }
+        let task = Task { restore(await self.read(waitingFor: waitingFor)) }
+        loading = task
+        await task.value
+    }
+
+    private func read(waitingFor: (UUID) -> String) async -> [PendingMessage] {
+        let wipes = generation
+        let read = await writer.loadIndex() ?? OutboxIndex()
+        let bytes = await writer.read(Array(read.fileIDs))
+        // A wipe while the read waited (logout, remote wipe): what was read belongs to the login before it.
+        let stored = wipes == generation ? read : OutboxIndex()
         isLoaded = true
         last = stored
         let restored = stored.records.map { Self.message($0, bytes: bytes, waitingFor: waitingFor($0.machineID)) }
@@ -54,6 +68,7 @@ public final class OutboxKeeper {
 
     /// Logout, remote wipe, factory reset: the kept outbox goes, folder and all, before this returns.
     func removeAll() {
+        generation += 1
         last = OutboxIndex()
         latest = []
         writer.wipe()

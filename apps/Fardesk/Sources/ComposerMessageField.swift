@@ -3,66 +3,61 @@ import SwiftUI
 
 /// The reply field: picture buttons, the text with a mic inside, a round send button, and while
 /// recording the voice state instead. `send` returns true when the message was accepted; only then
-/// is the composer cleared. With a `draftKey`, unsent text, pictures and files stay as that chat's draft, and the
-/// banner of that chat (a quote, an edit) shows above the field.
+/// is the composer cleared. With a `draftKey`, unsent text, pictures, files and recordings stay as that chat's draft, and
+/// the banner of that chat (a quote, an edit) shows above the field. Every decision (the one send rule, the ten-item
+/// budget, a refused send coming back) is `ComposerContents`'s; this view wires it up.
 struct MessageField: View {
     var placeholder = "Reply..."
     /// The chat whose draft this field keeps (nil: nothing is kept).
     var draftKey: DraftKey?
     let send: (ComposerMessage) async -> Bool
+    @Environment(AppModel.self) var model
     @Environment(ComposerFocus.self) private var focus: ComposerFocus?
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var isFocused: Bool
-    @State private var text = ""
-    /// The text of the last send and when: the keyboard may bring it back into the field shortly after (see `fieldOnChange`).
-    @State private var lastSent: String?
-    @State private var lastSentAt: Date?
-    @State private var images: [ComposerImage] = []
-    @State private var files: [ComposerFile] = []
-    @State private var attachmentError: String?
+    @State var field = ComposerFieldState()
+    /// The last send: the keyboard may bring its text back into the field shortly after (see `SentTextEcho`).
+    @State var echo = SentTextEcho()
+    /// The draft the field shows now, for work that ends later (a dictation, #416): the `draftKey` it captured may be old.
+    @State var showing = ShownDraft()
     #if os(iOS)
-    @Environment(VoiceReader.self) private var reader
-    @AppStorage(VoiceAttachSettings.key) private var attachesRecording = false
-    @State private var voice = VoiceComposerController()
-    @State private var pendingAudio: RecordedAudio?
+    @Environment(VoiceReader.self) var reader
+    @AppStorage(VoiceAttachSettings.key) var attachesRecording = false
+    @State var voice = VoiceComposerController()
     #endif
 
-    private var canSend: Bool { ComposerSendRule.canSend(text: text, imageCount: images.count, fileCount: files.count)
-    }
+    var isReady: Bool { field.restore.isReady(for: draftKey) }
+    var canSend: Bool { field.contents.canSend(ready: isReady) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let message = attachmentError {
+            if !isReady {
+                Text(DraftRestoreWords.loading).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("draft-loading")
+            }
+            if let message = field.notice {
                 Text(message).font(.footnote).foregroundStyle(StateColor.broken).accessibilityIdentifier("attachment-error")
             }
             #if os(iOS)
             if let message = voice.errorMessage { Text(message).font(.footnote).foregroundStyle(StateColor.broken) }
-            if pendingAudio != nil {
-                HStack {
-                    Label("Voice recording attached", systemImage: "waveform")
-                    Button("Remove recording", systemImage: "xmark.circle.fill", action: discardPendingAudio)
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.plain)
-                }
-                .font(.body)
-                .foregroundStyle(.secondary)
-            }
+            ComposerVoiceClips(clips: field.contents.voice.clips) { field.contents.voice.remove($0) }
             #endif
-            if !images.isEmpty {
-                ComposerImageStrip(images: images) { id in images.removeAll { $0.id == id } }
+            if !field.contents.attachments.pictures.isEmpty {
+                ComposerImageStrip(images: field.contents.attachments.pictures) { field.contents.attachments.remove($0) }
             }
-            if !files.isEmpty {
-                ComposerFileChips(files: files) { id in files.removeAll { $0.id == id } }
+            if !field.contents.attachments.files.isEmpty {
+                ComposerFileChips(files: field.contents.attachments.files) { field.contents.attachments.remove($0) }
             }
             if let draftKey { ComposerBannerSlot(key: draftKey) }
             #if os(iOS)
-            if voice.isRecording { recordingBody } else { fieldRow }
+            if voice.isActive { recordingBody } else { fieldRow }
             #else
             fieldRow
             #endif
         }
-        .keepsDraft(draftKey, text: $text, images: $images, files: $files, focused: $isFocused)
-        .composerDemoPictures($images, isFocused: isFocused)
+        .keepsDraft(draftKey, field: $field, focused: $isFocused)
+        .composerDemoPictures($field, isFocused: isFocused)
+        .onChange(of: draftKey, initial: true) { showing.key = draftKey }
+        .onDisappear { showing.key = nil }
         #if os(iOS)
         .onChange(of: reader.listenRequests) { startRecording() }
         .onChange(of: voice.endedByItself) { _, ended in if ended { finishRecording(.edit) } }
@@ -76,26 +71,24 @@ struct MessageField: View {
     private var fieldRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
             ComposerAddMenu(
-                remainingSlots: ComposerFileRules.remainingSlots(images: images.count, files: files.count),
-                onAddImages: { attachmentError = nil; images += $0 },
-                onAddFiles: { attachmentError = nil; files += $0 },
-                onError: { attachmentError = $0 }
+                remainingSlots: field.contents.attachments.remainingSlots,
+                onAddImages: { add(pictures: $0) },
+                onAddFiles: { add(files: $0) },
+                onError: { field.notice = $0 }
             )
             HStack(alignment: .center) {
                 // SwiftUI grows the field by itself; a typed change that adds or takes a line animates with the state
                 // preset (critically damped). A key that does not change the height changes no frame: nothing moves.
-                TextField(placeholder, text: $text.animation(Motion.state), axis: .vertical)
+                TextField(placeholder, text: $field.contents.text.animation(Motion.state), axis: .vertical)
                     .focused($isFocused)
                     .onChange(of: focus?.requests) { isFocused = true }
                     .accessibilityIdentifier("composer-field")
                     .textFieldStyle(.plain)
                     .lineLimit(1...ComposerFieldMetrics.maxLines(typeSize))
-                    .onSubmit { submit(audio: audioToSend) }
-                    .onChange(of: text) { old, now in
-                        let kept = ComposerKeyboardEcho.field(
-                            old: old, new: now, lastSent: lastSent, sentAt: lastSentAt, now: Date()
-                        )
-                        if kept != now { text = kept }
+                    .onSubmit { submit() }
+                    .onChange(of: field.contents.text) { old, now in
+                        let kept = echo.field(old: old, new: now, now: Date())
+                        if kept != now { field.contents.text = kept }
                     }
                 #if os(iOS)
                 DictationButton(action: startRecording).frame(maxHeight: ComposerFieldMetrics.lineSlot)
@@ -106,7 +99,7 @@ struct MessageField: View {
             .frame(minHeight: ComposerGrowth.minHeight)
             .background(.secondary.opacity(0.08), in: .rect(cornerRadius: 22))
             .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.secondary.opacity(0.25)))
-            Button { submit(audio: audioToSend) } label: {
+            Button { submit() } label: {
                 // While it cannot send, the dimmed button is near black in dark mode: an arrow in the background colour
                 // vanished on it (an empty black circle on the owner's phone, 2026-11-24). Grey keeps it readable.
                 Image(systemName: FeedSymbol.sendArrow).font(.body.bold())
@@ -122,115 +115,18 @@ struct MessageField: View {
         }
     }
 
-    private var audioToSend: RecordedAudio? {
-        #if os(iOS)
-        pendingAudio
-        #else
-        nil
-        #endif
+    /// The budget is decided here, when the pictures arrive, on what the field holds now (#417 R05).
+    private func add(pictures: [ComposerImage]) {
+        field.notice = ComposerFileRules.droppedMessage(count: field.contents.attachments.add(pictures: pictures), noun: "picture")
     }
 
-    private func submit(audio: RecordedAudio?) {
-        guard canSend else { return }
-        TapClock.start("send.pending")
-        TapClock.start("send.bubble")
-        let message = ComposerMessage(
-            text: text.trimmingCharacters(in: .whitespacesAndNewlines), audio: audio?.url, audioData: audio?.data,
-            images: images, files: files
-        )
-        let sent = clearField(audio: audio)
-        Task { await deliver(message, sent: sent) }
-    }
-
-    /// Cleared at once: a second tap on Send finds nothing to send, and the message is in the feed already.
-    private func clearField(audio: RecordedAudio?) -> SentContents {
-        let sent = SentContents(text: text, images: images, files: files, audio: audio)
-        lastSent = text
-        lastSentAt = Date()
-        text = ""
-        images = []
-        files = []
-        attachmentError = nil
-        #if os(iOS)
-        pendingAudio = nil
-        #endif
-        return sent
-    }
-
-    private func deliver(_ message: ComposerMessage, sent: SentContents) async {
-        // The keyboard may commit an open suggestion right after the clear and bring the sent text back.
-        await Task.yield()
-        text = ComposerSendRule.fieldAfterSend(current: text, sent: sent.text)
-        guard await send(message) else {
-            lastSent = nil
-            text = sent.text
-            images = sent.images
-            files = sent.files
-            #if os(iOS)
-            pendingAudio = sent.audio
-            #endif
-            return
-        }
-        // The recording is inside the message now (`audioData`): its temp file has done its job.
-        if let audio = sent.audio { try? FileManager.default.removeItem(at: audio.url) }
-        text = ComposerSendRule.fieldAfterSend(current: text, sent: sent.text)
+    private func add(files: [ComposerFile]) {
+        field.notice = ComposerFileRules.droppedMessage(count: field.contents.attachments.add(files: files), noun: "file")
     }
 }
 
-#if os(iOS)
-extension MessageField {
-    fileprivate var recordingBody: some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { context in
-            VoiceRecordingView(
-                elapsed: voice.startedAt.map { context.date.timeIntervalSince($0) } ?? 0,
-                level: voice.level,
-                committed: voice.committed,
-                volatile: voice.volatile,
-                onCancel: { finishRecording(.cancel) },
-                onEdit: { finishRecording(.edit) },
-                onSend: { finishRecording(.send) }
-            )
-        }
-    }
-
-    fileprivate func startRecording() {
-        guard !voice.isRecording, !AppServices.shared.voiceBlockedByLock else { return }
-        Haptics.voiceStarted()
-        reader.stop()
-        discardPendingAudio()
-        Task { await voice.start(appendingTo: text, recordAudio: attachesRecording) }
-    }
-
-    fileprivate func finishRecording(_ how: VoiceFinish) {
-        if voice.isRecording {
-            if how == .send { Haptics.voiceSent() } else if how == .cancel { Haptics.voiceCancelled() }
-        }
-        Task {
-            guard let ending = await voice.finish(how) else { return }
-            text = ending.text
-            let audio = attachesRecording ? ending.audio : nil
-            if audio == nil, let unused = ending.audio { try? FileManager.default.removeItem(at: unused) }
-            guard ending.outcome != .discard else { return }
-            await place(audio, outcome: ending.outcome)
-        }
-    }
-
-    /// The file is read here, when the recording ends, off the main actor: the tap on Send then waits for no disk.
-    /// A file that cannot be read is said so in the field and nothing is sent.
-    private func place(_ url: URL?, outcome: VoiceOutcome) async {
-        let recording: RecordedAudio?
-        do {
-            if let url { recording = try await RecordedAudio.read(url) } else { recording = nil }
-        } catch {
-            attachmentError = "The voice recording could not be read: \(ErrorText.detail(error))"
-            return
-        }
-        if outcome == .sendNow { submit(audio: recording) } else { pendingAudio = recording }
-    }
-
-    func discardPendingAudio() {
-        if let recording = pendingAudio { try? FileManager.default.removeItem(at: recording.url) }
-        pendingAudio = nil
-    }
+/// The draft a field shows now, as a reference: work that ends after the field moved on (or went away, nil) reads it.
+@MainActor
+final class ShownDraft {
+    var key: DraftKey?
 }
-#endif

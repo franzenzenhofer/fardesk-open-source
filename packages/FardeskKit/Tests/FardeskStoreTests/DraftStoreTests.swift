@@ -1,3 +1,4 @@
+import FardeskTestDaemon
 import Foundation
 import Testing
 @testable import FardeskStore
@@ -71,8 +72,7 @@ struct DraftStoreTests {
         for text in ["h", "he", "hel", "hello"] { store.keep(ComposerDraft(text: text), for: chat) }
         #expect(store.writer.writes == 0, "nothing is written on a key")
         // The pause is 20 ms here; a busy test machine may take longer to run the write, never to write twice.
-        let deadline = Date().addingTimeInterval(5)
-        while store.writer.writes == 0, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        try await eventually("the write after the pause", timeout: .seconds(5), every: .milliseconds(20)) { store.writer.writes > 0 }
         try await Task.sleep(for: .milliseconds(100))
         store.writer.flush()
         #expect(store.writer.writes == 1)
@@ -251,7 +251,7 @@ struct DraftStoreTests {
         #expect(said.all == ["keep the drafts", "clear the drafts"])
     }
 
-    @Test func aWipeDuringAReadBringsNothingBack() async {
+    @Test func aWipeDuringAReadBringsNothingBack() async throws {
         let folder = Self.folder()
         let first = await Self.store(folder)
         first.keep(ComposerDraft(text: "x", attachments: [Self.picture()]), for: chat)
@@ -259,7 +259,7 @@ struct DraftStoreTests {
         let gated = GatedDisk(folder: folder)
         let second = await Self.store(gated)
         let read = Task { await second.draft(chat) }
-        while !gated.readStarted() { await Task.yield() }
+        try await gated.waitForRead("the store reads the picture file")
         // The file is read now; its answer reaches the store only after the wipe below.
         gated.gate.signal()
         second.removeAll()
@@ -267,27 +267,47 @@ struct DraftStoreTests {
     }
 }
 
-/// A folder whose file reads wait until the test lets them go on.
-private struct GatedDisk: DraftFiles {
+/// A folder whose file reads (or, with `gatesIndexWrites`, whose index writes) wait until the test lets them go on (the
+/// drafts and the kept outbox use it).
+struct GatedDisk: DraftFiles {
     let folder: DraftFolder
+    var gatesIndexWrites = false
     let started = DispatchSemaphore(value: 0)
     let gate = DispatchSemaphore(value: 0)
     func readStarted() -> Bool { started.wait(timeout: .now()) == .success }
-    func readIndex() throws -> Data? { try folder.readIndex() }
-    func writeIndex(_ data: Data) throws { try folder.writeIndex(data) }
-    func read(_ id: UUID) -> Data? {
+    /// Returns once a gated read or write has started and waits at the gate.
+    @MainActor func waitForRead(_ what: String) async throws {
+        do {
+            try await eventually(what, timeout: .seconds(5)) { readStarted() }
+        } catch {
+            // A read that starts after the deadline must not block its thread for the rest of the run.
+            gate.signal()
+            throw error
+        }
+    }
+    private func wait(_ gated: Bool) {
+        guard gated else { return }
         started.signal()
         gate.wait()
+    }
+    func readIndex() throws -> Data? { try folder.readIndex() }
+    func writeIndex(_ data: Data) throws {
+        wait(gatesIndexWrites)
+        try folder.writeIndex(data)
+    }
+    func read(_ id: UUID) -> Data? {
+        wait(!gatesIndexWrites)
         return folder.read(id)
     }
     func write(_ data: Data, for id: UUID) throws { try folder.write(data, for: id) }
     func remove(_ id: UUID) throws { try folder.remove(id) }
     func storedIDs() -> Set<UUID> { folder.storedIDs() }
     func removeAll() throws { try folder.removeAll() }
+    func setAside() throws { try folder.setAside() }
 }
 
-/// What a store said went wrong, in order.
-private final class Said: @unchecked Sendable {
+/// What a store or a keeper said went wrong, in order.
+final class Said: @unchecked Sendable {
     private let lock = NSLock()
     private var said: [String] = []
     func append(_ what: String) { lock.withLock { said.append(what) } }
@@ -304,4 +324,5 @@ private struct FailingDisk: DraftFiles {
     func remove(_ id: UUID) throws { throw Refused() }
     func storedIDs() -> Set<UUID> { [] }
     func removeAll() throws { throw Refused() }
+    func setAside() throws { throw Refused() }
 }

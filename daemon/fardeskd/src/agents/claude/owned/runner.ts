@@ -29,6 +29,8 @@ export type OwnedRunnerDeps = {
   compactTimeoutMs: number;
   /** How long Claude Code may take to confirm a change of model. */
   modelTimeoutMs: number;
+  /** How long a new chat's Claude Code may take to answer its start handshake (absent: START_TIMEOUT_MS in attacher.ts). */
+  startTimeoutMs?: number;
   kill: KillTiming;
   broker: Broker;
   log: Logger;

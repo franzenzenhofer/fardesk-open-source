@@ -30,6 +30,17 @@ describe("forbidden streaks", () => {
     streaks.clear("a");
     expect(streaks.record("a", FORBIDDEN_STREAK_MIN_MS + 3)).toBe(false);
   });
+
+  it("forgets the streak of a registration that is no longer registered, and keeps the others", () => {
+    const streaks = createForbiddenStreaks();
+    for (let count = 1; count < FORBIDDEN_STREAK_LIMIT; count += 1) {
+      streaks.record("gone", count);
+      streaks.record("kept", count);
+    }
+    streaks.retain(["kept"]);
+    expect(streaks.record("gone", FORBIDDEN_STREAK_MIN_MS + 2)).toBe(false);
+    expect(streaks.record("kept", FORBIDDEN_STREAK_MIN_MS + 2)).toBe(true);
+  });
 });
 
 describe("relay refusals", () => {
@@ -47,6 +58,17 @@ describe("relay refusals", () => {
     expect(await deliver(relay, lines, "DONE")).toEqual([false]);
     expect(relay.devices.list()).toEqual([]);
     expect(lines.join("\n")).toContain("push_device_removed");
+  });
+
+  it("keeps a registration whose storage the relay could not read (503 with retry-after) and does not count it as a refusal (R11)", async () => {
+    const { relay, lines } = await rig();
+    const unavailable = { ...relayAnswer(503, "unavailable"), headers: { "retry-after": "60" } };
+    for (let count = 0; count < FORBIDDEN_STREAK_LIMIT + 1; count += 1) relay.server.script.push(unavailable);
+    for (let count = 0; count < FORBIDDEN_STREAK_LIMIT + 1; count += 1) expect(await deliver(relay, lines, "PERMISSION")).toEqual([false]);
+    expect(relay.server.requests).toHaveLength(FORBIDDEN_STREAK_LIMIT + 1);
+    expect(relay.devices.list().map((entry) => entry.relayId)).toEqual([RELAY_ID_A]);
+    expect(lines.join("\n")).toContain("push_failed");
+    expect(lines.join("\n")).not.toContain("push_device_removed");
   });
 
   it("retries a request push once after a short retry-after, and does not retry a done push or a long wait", async () => {

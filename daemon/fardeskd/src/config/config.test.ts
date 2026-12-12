@@ -2,11 +2,11 @@ import { mkdirSync, statSync, writeFileSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { FardeskError } from "../core/errors.js";
+import { thrown } from "../../test/support/errors.js";
 import { endedWindowHours } from "../service/visibleList.js";
 import { makeTempDir } from "../../test/support/env.js";
 import { PUBLIC_REPOSITORY } from "../bugReport/repository.js";
-import { CONFIG_DEFAULTS, defaultConfigPath, expandHome, loadConfig, updateConfigFile, writeInitialConfig } from "./config.js";
+import { CONFIG_DEFAULTS, MAX_PERMISSION_TIMEOUT_SECONDS, defaultConfigPath, expandHome, loadConfig, updateConfigFile, writeInitialConfig } from "./config.js";
 
 const TOKEN = "a".repeat(32);
 const MODE_MASK = 0o777;
@@ -16,16 +16,6 @@ function writeConfig(content: unknown): string {
   const path = join(makeTempDir(), "config.json");
   writeFileSync(path, typeof content === "string" ? content : JSON.stringify(content));
   return path;
-}
-
-function failure(action: () => unknown): FardeskError {
-  try {
-    action();
-  } catch (error) {
-    expect(error).toBeInstanceOf(FardeskError);
-    return error as FardeskError;
-  }
-  throw new Error("expected a throw");
 }
 
 describe("auth, peers and sessions keys", () => {
@@ -48,12 +38,30 @@ describe("auth, peers and sessions keys", () => {
     expect(defaults.map((root) => root.dir)).toEqual([join(home, "dev"), join(home, "code"), join(home, "src"), join(home, "projects"), home]);
     const custom = loadConfig(writeConfig({ name: "m", token: TOKEN, folders: { scanRoots: [{ dir: "~/work", depth: 2 }, { dir: "/srv/repos", depth: 1 }] } }));
     expect(custom.folders.scanRoots).toEqual([{ dir: join(home, "work"), depth: 2 }, { dir: "/srv/repos", depth: 1 }]);
-    expect(failure(() => loadConfig(writeConfig({ name: "m", token: TOKEN, folders: { scanRoots: [{ dir: "~/x", depth: 0 }] } }))).code).toBe("invalid_request");
+    expect(thrown(() => loadConfig(writeConfig({ name: "m", token: TOKEN, folders: { scanRoots: [{ dir: "~/x", depth: 0 }] } }))).code).toBe("invalid_request");
   });
 
   it("accept a partial auth object and reject an invalid peer", () => {
     expect(loadConfig(writeConfig({ name: "m", token: TOKEN, auth: { maxFailures: 9 } })).auth).toEqual({ maxFailures: 9, windowSeconds: 300 });
-    expect(failure(() => loadConfig(writeConfig({ name: "m", token: TOKEN, peers: [{ name: "p", url: "ftp://x" }] }))).code).toBe("invalid_request");
+    expect(thrown(() => loadConfig(writeConfig({ name: "m", token: TOKEN, peers: [{ name: "p", url: "ftp://x" }] }))).code).toBe("invalid_request");
+  });
+
+  it("load a block that names one field with the defaults for the rest (#306)", () => {
+    const config = loadConfig(writeConfig({ name: "m", token: TOKEN, intervals: { pingMs: 9000 }, activityPageLimit: { max: 300 }, detail: { maxDiffLines: 99 }, delivery: { timeoutMs: 9000 }, kill: { pollMs: 50 } }));
+    expect(config.intervals).toEqual({ ...CONFIG_DEFAULTS.intervals, pingMs: 9000 });
+    expect(config.activityPageLimit).toEqual({ default: CONFIG_DEFAULTS.activityPageLimit.default, max: 300 });
+    expect(config.detail).toEqual({ ...CONFIG_DEFAULTS.detail, maxDiffLines: 99 });
+    expect(config.delivery).toEqual({ ...CONFIG_DEFAULTS.delivery, timeoutMs: 9000 });
+    expect(config.kill).toEqual({ ...CONFIG_DEFAULTS.kill, pollMs: 50 });
+  });
+
+  it("refuse a permission timeout a timer cannot hold, and keep one up to the maximum (#306)", () => {
+    // Node fires a timer above 2^31-1 ms after 1 ms: every request would leave the phone at once.
+    expect(MAX_PERMISSION_TIMEOUT_SECONDS * 1000).toBeLessThan(2 ** 31 - 1);
+    expect(loadConfig(writeConfig({ name: "m", token: TOKEN, permissionTimeoutSeconds: MAX_PERMISSION_TIMEOUT_SECONDS })).permissionTimeoutSeconds).toBe(MAX_PERMISSION_TIMEOUT_SECONDS);
+    const refused = thrown(() => loadConfig(writeConfig({ name: "m", token: TOKEN, permissionTimeoutSeconds: 3_000_000 })));
+    expect(refused.code).toBe("invalid_request");
+    expect(refused.message).toContain(`permissionTimeoutSeconds: at most ${MAX_PERMISSION_TIMEOUT_SECONDS} seconds (24 days)`);
   });
 });
 
@@ -62,7 +70,7 @@ describe("coordinator key", () => {
     expect(loadConfig(writeConfig({ name: "m", token: TOKEN })).coordinator).toEqual({ ...CONFIG_DEFAULTS.coordinator, peerTokens: {}, model: null });
     const linked = loadConfig(writeConfig({ name: "m", token: TOKEN, coordinator: { peerTokens: { linux: "t" }, model: "haiku" } }));
     expect(linked.coordinator).toEqual({ ...CONFIG_DEFAULTS.coordinator, peerTokens: { linux: "t" }, model: "haiku" });
-    expect(failure(() => loadConfig(writeConfig({ name: "m", token: TOKEN, coordinator: { peerTokens: { linux: "" } } }))).code).toBe("invalid_request");
+    expect(thrown(() => loadConfig(writeConfig({ name: "m", token: TOKEN, coordinator: { peerTokens: { linux: "" } } }))).code).toBe("invalid_request");
   });
 
   it("files bug reports in the public repository unless another one or none is set, and refuses a malformed one (bug-reports)", () => {
@@ -71,8 +79,8 @@ describe("coordinator key", () => {
     expect(loadConfig(writeConfig({ name: "m", token: TOKEN })).coordinator.bugReports).toEqual({ repository: PUBLIC_REPOSITORY });
     expect(loadConfig(withReports({ repository: "example-owner/example-repo" })).coordinator.bugReports).toEqual({ repository: "example-owner/example-repo" });
     expect(loadConfig(withReports({ repository: null })).coordinator.bugReports).toEqual({ repository: null });
-    for (const repository of ["no-slash", "a/b/c", "https://example.com/a/b", ""]) expect(failure(() => loadConfig(withReports({ repository }))).code).toBe("invalid_request");
-    expect(failure(() => loadConfig(withReports({ repository: null, extra: 1 }))).code).toBe("invalid_request");
+    for (const repository of ["no-slash", "a/b/c", "https://example.com/a/b", ""]) expect(thrown(() => loadConfig(withReports({ repository }))).code).toBe("invalid_request");
+    expect(thrown(() => loadConfig(withReports({ repository: null, extra: 1 }))).code).toBe("invalid_request");
   });
 });
 
@@ -83,12 +91,12 @@ describe("updateConfigFile", () => {
     const written = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
     expect(written).toEqual({ name: "m", token: TOKEN, bind: { address: "tailscale", port: 99 }, auth: { maxFailures: 7 } });
     expect(statSync(path).mode & MODE_MASK).toBe(0o600);
-    expect(failure(() => { updateConfigFile(path, { colour: "red" }); }).message).toContain("refusing to write invalid config");
+    expect(thrown(() => { updateConfigFile(path, { colour: "red" }); }).message).toContain("refusing to write invalid config");
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(written);
   });
 
   it("rejects a non-object file", () => {
-    expect(failure(() => { updateConfigFile(writeConfig("[1]"), {}); }).message).toContain("must hold a JSON object");
+    expect(thrown(() => { updateConfigFile(writeConfig("[1]"), {}); }).message).toContain("must hold a JSON object");
   });
 });
 
@@ -164,10 +172,10 @@ describe("loadConfig", () => {
   });
 
   it("refuses two homes with one name, so the app can filter by name", () => {
-    const error = failure(() => loadConfig(writeConfig({ name: "mac", token: TOKEN, claudeHomes: ["/a/.claude", "/b/.claude"] })));
+    const error = thrown(() => loadConfig(writeConfig({ name: "mac", token: TOKEN, claudeHomes: ["/a/.claude", "/b/.claude"] })));
     expect(error.code).toBe("invalid_request");
     expect(error.message).toContain('two homes are named ".claude"');
-    expect(failure(() => loadConfig(writeConfig({ name: "mac", token: TOKEN, claudeHomes: [{ path: "/a", name: "x", extra: 1 }] }))).message).toContain("claudeHomes");
+    expect(thrown(() => loadConfig(writeConfig({ name: "mac", token: TOKEN, claudeHomes: [{ path: "/a", name: "x", extra: 1 }] }))).message).toContain("claudeHomes");
   });
 
   it("keeps a config with named homes valid when the daemon writes it back", () => {
@@ -178,7 +186,7 @@ describe("loadConfig", () => {
 
   it("reports a missing file", () => {
     const path = join(makeTempDir(), "nope.json");
-    const error = failure(() => loadConfig(path));
+    const error = thrown(() => loadConfig(path));
     expect(error.code).toBe("invalid_request");
     expect(error.message).toContain(path);
     expect(error.message).toContain("cannot read");
@@ -186,39 +194,39 @@ describe("loadConfig", () => {
 
   it("reports invalid JSON", () => {
     const path = writeConfig("{not json");
-    const error = failure(() => loadConfig(path));
+    const error = thrown(() => loadConfig(path));
     expect(error.code).toBe("invalid_request");
     expect(error.message).toContain("not valid JSON");
     expect(error.message).toContain(path);
   });
 
   it("names the unknown key", () => {
-    const error = failure(() => loadConfig(writeConfig({ name: "mac", token: TOKEN, colour: "red" })));
+    const error = thrown(() => loadConfig(writeConfig({ name: "mac", token: TOKEN, colour: "red" })));
     expect(error.code).toBe("invalid_request");
     expect(error.message).toContain("colour");
   });
 
   it("names the unknown key inside a nested object with its path", () => {
-    const error = failure(() => loadConfig(writeConfig({ name: "mac", token: TOKEN, bind: { address: "x", port: 1, extra: 1 } })));
+    const error = thrown(() => loadConfig(writeConfig({ name: "mac", token: TOKEN, bind: { address: "x", port: 1, extra: 1 } })));
     expect(error.message).toContain("extra");
     expect(error.message).toContain("bind");
   });
 
   it("rejects a short token with the issue path", () => {
-    const error = failure(() => loadConfig(writeConfig({ name: "mac", token: "short" })));
+    const error = thrown(() => loadConfig(writeConfig({ name: "mac", token: "short" })));
     expect(error.code).toBe("invalid_request");
     expect(error.message).toContain("token");
   });
 
   it("rejects a missing name and a wrong type", () => {
-    const error = failure(() => loadConfig(writeConfig({ token: TOKEN, bind: { address: "x", port: "80" } })));
+    const error = thrown(() => loadConfig(writeConfig({ token: TOKEN, bind: { address: "x", port: "80" } })));
     expect(error.message).toContain("name");
     expect(error.message).toContain("bind.port");
   });
 
   it("rejects a root that is not an object and an unknown notification", () => {
-    expect(failure(() => loadConfig(writeConfig("[]"))).code).toBe("invalid_request");
-    const error = failure(() => loadConfig(writeConfig({ name: "m", token: TOKEN, notifications: ["boom"] })));
+    expect(thrown(() => loadConfig(writeConfig("[]"))).code).toBe("invalid_request");
+    const error = thrown(() => loadConfig(writeConfig({ name: "m", token: TOKEN, notifications: ["boom"] })));
     expect(error.message).toContain("notifications.0");
   });
 });
@@ -250,7 +258,7 @@ describe("writeInitialConfig", () => {
     mkdirSync(join(root, "d"));
     const path = join(root, "d", "config.json");
     writeFileSync(path, "keep");
-    const error = failure(() => writeInitialConfig(path, "m"));
+    const error = thrown(() => writeInitialConfig(path, "m"));
     expect(error.code).toBe("conflict");
     expect(readFileSync(path, "utf8")).toBe("keep");
   });

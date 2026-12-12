@@ -220,6 +220,30 @@ describe("the cold question before a message (#237)", () => {
     expect(waitingInFile(after)).toEqual([]);
   });
 
+  it("keeps a message waiting after a restart when only an older row with the same words is there (CXG-7)", async () => {
+    // Typed at the computer half a second before the send began: inside the clock slack, but not this message.
+    const older = [userRow("yes", -500)];
+    const before = rig(undefined, older);
+    before.confirming.add("yes");
+    before.hold("yes", "c1");
+    answer(before, "resume");
+    await waitUntil(() => before.calls.includes(`message ${ID} yes`));
+    stop(before);
+    const after = rig(before.stateDir, older);
+    expect(pending(after)?.messages).toEqual([{ clientMessageId: "c1", state: "held" }]);
+    expect(waitingInFile(after)).toEqual(["yes"]);
+    expect(logged(after, "cold_resume_already_in_chat")).toBe(false);
+  });
+
+  it("still finds a message after a restart in a state file written before the mark existed", () => {
+    const stateDir = makeTempDir("fd-cold-state-");
+    const since = BROKER_NOW.getTime();
+    coldStateFile(stateDir).write([{ sessionId: ID, cold: { inactiveSince: Date.parse(LAST_TURN), contextTokens: 150_000 }, messages: [{ text: "older file", attachmentIds: [], clientMessageId: "c1", sending: { sessionId: ID, since } }], asked: true, problem: null }]);
+    const after = rig(stateDir, [userRow("older file", 300)]);
+    expect(pending(after)).toBeUndefined();
+    expect(waitingInFile(after)).toEqual([]);
+  });
+
   it("asks nothing after a restart when the message being sent was all that waited and it arrived", async () => {
     const before = rig();
     before.confirming.add("only one");
@@ -383,6 +407,19 @@ describe("where the held messages go after each answer (#246)", () => {
     await waitUntil(() => r.calls.includes(`message ${NEW_ID} only once`));
     expect(r.hold("only once", "c1")).toBe(true);
     expect(r.calls.filter((call) => call.endsWith("only once"))).toEqual([`message ${NEW_ID} only once`]);
+  });
+
+  it("forgets a chat once its question is answered and the chat ran again, not before (#305)", async () => {
+    const r = rig();
+    r.hold("kept back", "c1");
+    answer(r, "discard");
+    await waitUntil(() => logged(r, "cold_resume_discarded"));
+    // The answer still counts while the chat waits in the same idle stretch: it is not asked again.
+    expect(r.hold("again")).toBe(false);
+    expect(r.gate.remembered()).toBe(1);
+    r.summary = { ...COLD, status: "working" };
+    expect(r.hold("while it works")).toBe(false);
+    expect(r.gate.remembered()).toBe(0);
   });
 
   it("Don't send: nothing goes anywhere and nothing is released", async () => {

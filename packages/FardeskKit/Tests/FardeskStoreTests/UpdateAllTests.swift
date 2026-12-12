@@ -2,6 +2,7 @@ import CryptoKit
 import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
+import FardeskTestDaemon
 import Foundation
 import Testing
 
@@ -12,7 +13,20 @@ struct SemanticVersionTests {
         #expect(older < newer)
         #expect(try #require(SemanticVersion("4.2")) == #require(SemanticVersion("4.2.0")))
         #expect(try #require(SemanticVersion("5.0.0")) > #require(SemanticVersion("4.99.99")))
-        #expect(try #require(SemanticVersion("4.2.1-beta")) == #require(SemanticVersion("4.2.1")))
+        #expect(try #require(SemanticVersion("4.2.1+build.7")) == #require(SemanticVersion("4.2.1")))
+    }
+
+    /// The same order as the daemon's `compareVersions` (core/semver.test.ts): the app picks the machines **Update all**
+    /// brings up to date, the daemon decides what it installs, so for a pre-release they must agree (XCT-5).
+    @Test func putsAPreReleaseBeforeItsReleaseLikeTheDaemon() throws {
+        let order = ["4.3.0-1", "4.3.0-beta", "4.3.0-beta.1", "4.3.0-beta.2", "4.3.0-beta.10", "4.3.0-rc", "4.3.0", "4.3.1-rc.1"]
+        let versions = try order.map { try #require(SemanticVersion($0)) }
+        for (older, newer) in zip(versions, versions.dropFirst()) {
+            #expect(older < newer)
+            #expect(older != newer)
+        }
+        #expect(try #require(SemanticVersion("4.3.0-rc")) == #require(SemanticVersion("4.3.0-rc")))
+        #expect(Set(versions).count == order.count)
     }
 
     @Test func refusesTextThatIsNotAVersion() {
@@ -119,7 +133,11 @@ struct UpdateAllTests {
         }
     }
 
-    @Test func aMachineThatNeverChangesIsGivenUpWithAPlainMessage() async throws {
+    /// A sandbox with the newest machine plus one that answers an update but stays on 4.2.0, both running while `body` acts.
+    private func withStuckMachine(
+        giveUpAfter: TimeInterval,
+        _ body: ((model: AppModel, ids: [String: UUID]), UpdateServer) async throws -> Void
+    ) async throws {
         try await StoreSandbox.with { sandbox in
             let newest = try UpdateServer(version: "4.3.0", package: Data([1, 2, 3]))
             let stuck = try UpdateServer(version: "4.2.0", outcome: .becomesNewer("4.2.0"))
@@ -127,14 +145,36 @@ struct UpdateAllTests {
             defer { [newest, stuck].forEach { $0.stop() } }
             let rig = try await rig(
                 sandbox, [("Newest", newest, "4.3.0"), ("Stuck", stuck, "4.2.0")],
-                configuration: sandbox.configuration(updatePollInterval: 0.05, updateGiveUpAfter: 0.3)
+                configuration: sandbox.configuration(updatePollInterval: 0.05, updateGiveUpAfter: giveUpAfter)
             )
+            try await body(rig, stuck)
+        }
+    }
+
+    @Test func aMachineThatNeverChangesIsGivenUpWithAPlainMessage() async throws {
+        try await withStuckMachine(giveUpAfter: 0.3) { rig, _ in
             await rig.model.updateAll()
             guard case .failed(let message)? = rig.model.machineUpdates[try #require(rig.ids["Stuck"])] else {
                 Issue.record("a machine that stays on its version must show as failed")
                 return
             }
             #expect(message.hasPrefix("Not updated after"))
+        }
+    }
+
+    /// #339: a wipe stops Update all; a result that comes later belongs to the old login and must not show in the next one.
+    @Test func aWipeDuringUpdateAllLeavesNoUpdateResult() async throws {
+        try await withStuckMachine(giveUpAfter: 1) { rig, stuck in
+            let model = rig.model
+            let run = Task { await model.updateAll() }
+            let sent = try await waitUntil { !stuck.posted.isEmpty }
+            #expect(sent, "the update was sent and is being followed")
+
+            model.wipeEverything(reason: nil)
+            await run.value
+
+            #expect(model.machineUpdates.isEmpty, "left after the wipe: \(model.machineUpdates)")
+            #expect(!model.showsUpdateLine)
         }
     }
 }

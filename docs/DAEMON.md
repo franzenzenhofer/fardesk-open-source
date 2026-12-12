@@ -41,8 +41,10 @@ type Config = {            // zod: configSchema, strict
   permissionTimeoutSeconds: number   // default 43200 (12 hours, #240; was 900); install-hooks derives the hook timeouts from it: curl -m = value + 5, hook "timeout" = value + 10,
                                      // and the hook sends the value as header `x-fardesk-wait`. A request never waits longer than its hook: a hook
                                      // without the header (installed before #240) counts as 900 s, so it still hands off before its curl gives up.
-                                     // An owner value in the config file stays as it is.
-  activityPageLimit: { default: number; max: number }
+                                     // An owner value in the config file stays as it is. The most it may be is 2073600
+                                     // (24 days, MAX_PERMISSION_TIMEOUT_SECONDS): a larger value stops the config from loading.
+  activityPageLimit: { default: number; max: number }   // default { 50, 200 }: a larger limit is cut to `max`, and a page never
+                                     // carries more than 1000 activities (MAX_ACTIVITY_PAGE_LIMIT in src/feed/page.ts), whatever `max` says
   detail: { maxOutputLines: number }
   summaryMaxChars: number
   notifications: NotificationType[]
@@ -51,6 +53,8 @@ type Config = {            // zod: configSchema, strict
   coordinator: { enabled?: boolean; peerTokens: Record<string, string>; model: string | null }   // see Coordinator; enabled absent = the placement rule
   coldResume: { ask: boolean; afterMinutes: number; minTokens: number }   // default { true, 60, 50000 }; see "Fardesk's own cold question"
 }
+// A config block that names only some of its fields takes the defaults for the others (CONFIG_DEFAULTS), except `bind`
+// and `apns`, whose fields are all required.
 function loadConfig(path: string): Config            // throws on missing or invalid file
 function writeInitialConfig(path: string, name: string): Config   // generates the token
 function expandHome(p: string): string
@@ -376,23 +380,30 @@ POST /v1/machine/update/force  the same request, master token only: installs a p
 POST /v1/machine/name  {name: string | null}  -> Machine (feature `machine-display-name`: sets the display name, `Machine.displayName`; null or empty = back to the configured name; 409 `conflict` when another machine has that name or display name, case-insensitive; the configured name stays the identity everywhere it routes; through the hub as `/m/<machine>/v1/machine/name`, where the hub checks every machine)
 POST /v1/hub/update-all                       -> UpdateAllResult (only on a hub, else 404)
 GET  /v1/hub/messages                         -> HubMessageList (feature `hub-message-queue`, only on a hub, else 404: the messages of the calling device the hub keeps for an away computer, and the ends of the ones it kept in the last day; see "Hub")
-GET  /v1/sessions                             -> SessionSummary[]
+POST /v1/machine/ghostty/probe                -> GhosttyProbeResult {ghosttyAutomation: "ok" | "denied" | "unknown" | "pending"}  (lists the Ghostty terminals once, which is what makes macOS ask for consent, and answers the resulting status)
+POST /v1/machine/hooks/repair                 -> MachineHealth {homesWithoutHooks, unreadableSessions}  (installs the hooks in every Claude home that lacks them, the same change as `fardeskd install-hooks`, with its backup; a home that cannot be changed does not stop the others, and the error then names every such home)
+GET  /v1/sessions?scope=visible|all           -> SessionSummary[]  (`visible`, the default: the list the apps show, tidied as config `sessions.tidyList` says and without hidden chats; `all`: every session this daemon knows)
+GET  /v1/sessions/hidden                      -> HiddenSessionList {sessions: [{id, title, cwd, updatedAt}]}  (the chats removed from the list with `hide`; `title` is the chat's own name when it has one)
 GET  /v1/sessions/:id/activity?before=&limit= -> ActivityPage  (one row per request, #249: a permission or question row of a request, id "req-...", carries `toolUseId`, the tool call it was asked for, once known (at once in a chat the daemon runs, else when the call finishes, sent again on the stream); the transcript row of that call has that id, and an answered question's transcript row carries the choice in `answer`; a client drops the settled request row once that transcript row is there)
 GET  /v1/sessions/:id/activity/:aid/detail    -> ActivityDetail
 GET  /v1/folders/recent                       -> RecentFolders (the most used folders, then the usual places (the home folder and the code folders under it that exist), then the other used ones. Feature `folder-browse`: each folder has `group`, "place" for a usual place, "used" for the others, and on a real machine (config `sessions.tidyList`) the used folders are tidied first: a folder that is gone is left out, several folders inside one git repository are one row, its root (never the home folder), and one-offs (under a hidden folder of the home folder, under a temporary folder, or used once more than 14 days ago) come after the other used folders. A folder under a protected or cloud folder is never looked at and stays as it is.)
 GET  /v1/folders/search?q=&limit=            -> FolderSearch (limit 1-30, default 10. A name query: every word of `q` in the folder's name; used folders first, then the folders the scan finds (`folders.scanRoots`), each a name that starts with the first word before one that only contains it, a git repository before a plain folder, a shallow folder before a deep one. Feature `folder-browse`: a `q` that starts with "/" or "~" ("~" and "~/..." are this user's home folder) lists the folders inside its last complete part whose names start with the rest, any case, sorted by name: "~/dev/far" lists the folders in ~/dev that start with "far". One level, at most `limit`, at most 5,000 entries and 1 s of reading; never a protected, cloud or dependency folder (Desktop, Documents, Downloads, Library, Volumes, Dropbox and the like, node_modules), and a hidden folder only when the rest starts with a dot. A folder that is not there lists nothing. A daemon without the feature answers such a query as a name query, which finds nothing.)
 WS   /v1/stream                               -> StreamEvent (hello first, then session/activity/ping; a fresh hello after every hide or unhide; a WebSocket ping every `pingMs`, a socket that misses three pongs in a row is closed)
+POST /v1/sessions/:id/attachments  raw bytes + header X-Fardesk-Filename -> AttachmentResult {attachmentId, path, mediaType, bytes}  (Content-Type = the media type; stored in `.fardesk/attachments` of the chat's folder, or under the state folder when that folder cannot be written; limits under "Security defaults")
 GET  /v1/sessions/:id/attachment?path=<stored abs path> -> the stored bytes, content-type = stored media type (404 not_found unless that exact path was uploaded to this session)
 POST /v1/sessions/:id/message  MessageRequest          -> MessageResult  (queued: true when a busy terminal session has not read it yet; optional `clientMessageId` (1-100 chars): a repeat of an id the session accepted in the last hour (last 200 ids) is answered like the first time and not delivered again)
 POST /v1/sessions/:id/stop                             -> OkResult
-POST /v1/sessions/:id/kill                             -> OkResult
+POST /v1/sessions/:id/kill     KillRequest {closeTab}  -> KillResult {ok, closed}  (ends the chat. The body is optional: `closeTab: true` also closes the terminal pane or tab the chat runs in, no body means false. `closed` says what was closed: `pane`, `tab` or `none`)
 POST /v1/sessions/:id/resume                           -> ActionResult
 POST /v1/sessions/:id/takeover                         -> ActionResult
 POST /v1/sessions/:id/fork                             -> ActionResult
+POST /v1/sessions/:id/terminal                         -> ActionResult  (capability `open-terminal`: opens the chat in a new Ghostty tab on the computer, in its folder and Claude home. A chat Fardesk runs is ended first and runs here again when the tab does not open; one open per chat at a time; 409 `conflict` when the chat already runs in a terminal; 501 `unsupported` without macOS and Ghostty)
 POST /v1/sessions/:id/clear                            -> ActionResult  (sessionId = the NEW id; see "/clear" below)
 POST /v1/sessions/:id/compact                          -> ActionResult  (sessionId = the SAME id; see "Cold sessions" below)
 POST /v1/sessions/:id/model    SetModelRequest {model: string|null} -> ActionResult  (feature `change-model`, capability `model`: switches the model of the following turns of a chat Fardesk runs itself, via the Agent SDK; null = the default model; 400 `invalid_request` for a name outside `Machine.models`, 501 `unsupported` for a terminal chat ("take it over first"), 409 `conflict` for an ended chat; the chat row's `model` follows with its next assistant message)
 POST /v1/sessions/:id/mute     MuteRequest             -> OkResult
+POST /v1/sessions/:id/hide     (no body)               -> OkResult   (removes a stopped chat from the list; 409 `conflict` while it is not stopped; it comes back by itself when it runs again)
+POST /v1/sessions/:id/unhide   (no body)               -> OkResult   (puts a hidden chat back into the list; 404 `not_found` for an unknown chat)
 POST /v1/sessions/:id/attention/dismiss  DismissAttentionRequest {attentionId} -> OkResult  (feature `dismiss-attention`: dismisses that one wait at the computer for every device; 409 `conflict` when it is not the chat's current wait; see "Dismissing a wait at the computer")
 POST /v1/sessions/:id/name     (no body)               -> NameResult {ok, name}  (feature `generate-name`: one model call names the chat "project: current task" and stores it; 404 unknown chat, 501 no Claude login on the machine)
 POST /v1/sessions/:id/label    LabelRequest            -> OkResult   (name, colour, pin; summary `label` = {name, color, pinned, image}; `image` = first 16 hex chars of the sha256 of the chat image, or null; set only by the image routes)
@@ -402,21 +413,26 @@ GET  /v1/sessions/:id/image                            -> the stored bytes, cont
 POST /v1/sessions/:id/permission/:rid PermissionRequest -> OkResult
 POST /v1/sessions/:id/answer/:qid     AnswerRequest {option, answers?, notes?} -> OkResult  (feature `question-notes`: `option` and each answer may be any non-empty text, an own answer; `notes` = one string or null per question; the answer reaches Claude Code with `annotations`)
 POST /v1/sessions/:id/questions/:qid/chat  ChatRequest {message?} -> OkResult  (feature `question-notes`: "Chat about this": Claude gets a deny telling it to wait for the user's next message; the question activity ends `answered` with `answer: "Chat about this"`; 409 `conflict` once the question waits at the terminal)
+GET  /v1/sessions/:id/screen-dialog                    -> ScreenDialogResult  (feature `screen-dialogs`: a dialog no request describes, read from the chat's terminal; see `src/permissions/screenDialog.ts` in the module list above)
+POST /v1/sessions/:id/screen-dialog  {id, digit}       -> OkResult  (feature `screen-dialogs`: types that choice into the dialog; see the module list above)
 POST /v1/sessions/:id/dialog/:rid     DialogAnswerRequest {answer} -> OkResult  (a Claude Code dialog, see "Claude Code dialogs"; feature `claude-dialogs`)
 POST /v1/sessions/new          NewSessionRequest       -> ActionResult  (feature `start-empty`: `prompt` optional, `sessionId` optional (the app picks the id). Answers once the chat is listed: a chat started without a first message has no transcript yet, and is listed from its live process as `idle` with an empty feed, can be ended like any chat and leaves the list with its process (#224). A chat the daemon runs that is not listed within 20 s is ended again and the start answers 409 `conflict`, so no hidden process stays behind; a chat in a terminal window gets its folder marked trusted in that Claude home first, because Claude Code otherwise stops at its "Is this a project you trust?" question before it writes anything)
-POST /v1/coordinator           CoordinatorRequest      -> ActionResult  (starts the coordinator session, or sends the prompt to the running one)
+POST /v1/coordinator           CoordinatorRequest      -> ActionResult  (starts the coordinator session, or sends the prompt to the running one; optional `clientMessageId` (1-100 chars, #325): a repeat of an id is answered with the first result and the prompt is not run again)
 GET  /v1/coordinator                                   -> CoordinatorState {sessionId: string|null, status?}  (feature `coordinator-status`: `status` = that session's status, also `ended` once the list hides it; absent without a session. An app shows an ended Coordinator as stopped and asks it again with `POST /v1/coordinator`, which continues the conversation with its tools)
 GET  /v1/notifications                                 -> NotificationState {pausedUntil | null}
 POST /v1/notifications/pause   NotificationPauseRequest -> NotificationState  (minutes 0 = resume; persisted in <stateDir>/notification-pause.json)
+POST /v1/telemetry             TelemetryBatch {reports} -> TelemetryResult {accepted, duplicates}  (1 to 200 reports per call)
 GET  /v1/telemetry?since=&limit=&kind=error|event      -> TelemetryList  (kind absent = all; a report without kind counts as error; store rotates past 20 MB)
 POST /v1/devices               DeviceRequest           -> OkResult   (also attaches the APNs token to the calling device)
 POST /v1/push/relay            PushRelayRequest        -> OkResult   (feature `push-relay`; 409 unless `push.mode` is relay; the phone's relay registration and the key for this machine; the same relay id replaces)
 DELETE /v1/push/relay/:relayId                         -> OkResult   (forgets that registration and unregisters it at the relay)
+POST /v1/push/forget           {deviceIds, apnsTokens}  -> OkResult   (master token only: the hub's fan-out of a revoke; this machine forgets the push registrations of those devices; at most 500 of each)
 
 POST /v1/auth/pair             PairRequest             -> LoginResult   (NO bearer; the one-time code of a pairing link; the body must be sent as `application/json`, else 400 before the code is looked at, so a web page cannot spend a code; 401 wrong, used or expired; 429 rate limited)
-POST /v1/auth/pair-code                                -> PairCodeResult (master token or a paired device; opens the 2 minute pairing window; `link` is the fardesk://pair link, feature "pair-other-device")
+POST /v1/auth/pair-code?scope=hub|this-machine        -> PairCodeResult (master token or a paired device; opens the 2 minute pairing window; `link` is the fardesk://pair link, feature "pair-other-device". `scope` matters only on a member of a hub and only for the master token: `hub`, the default, opens the window on the hub, so the phone gets every machine; `this-machine` keeps the window and the phone on this machine. Any other value: 400)
 GET  /v1/auth/pair-window?window=<id>                  -> PairWindowStatus (master token, or the device that opened the window; asking keeps the window open)
 POST /v1/auth/pair-window/close?window=<id>            -> OkResult (master token, or the device that opened the window)
+POST /v1/auth/rotate-token                             -> OkResult (master token only: `fardeskd rotate-token`, replaces the master token; device tokens stay valid)
 POST /v1/auth/logout           LogoutRequest           -> OkResult      (revokes the calling device token; master token: 400)
 GET  /v1/auth/devices                                  -> AuthDeviceList (`current` marks the caller; `pairedBy` = `master` or the id of the device that opened its pairing window, absent when unknown)
 POST /v1/auth/revoke           RevokeRequest           -> RevokeResult  (id or name, null = all, plus the pairing chain, see "Pairing chain"; `chained` = how many of `revoked` went through the chain; silent wipe push + stream sockets closed)
@@ -471,7 +487,9 @@ Every setup has exactly one Coordinator, with nothing to switch on. Where it run
 runs it (`"here"`); a computer without a hub (`hubAddress` null) runs it itself (`"here"`); a member that has a hub
 never runs its own, also with `enabled: true` (`"hub"`). `GET /v1/machine` reports `coordinatorEnabled` true only
 where it is `"here"`; elsewhere `POST /v1/coordinator` answers 501 `unsupported` and says why (the key, or the hub).
-Being there widens nothing: `fullTools`, `mayApprove` and `permissionMode` keep their safe defaults, and the Coordinator
+It runs with the defaults of 4.44.0: `fullTools` and `mayApprove` are `true` (every built-in tool, and it may allow
+permission requests of other sessions), `permissionMode` is `"default"`. `coordinator.fullTools: false` limits it to Read
+and Grep plus the fardesk tools; `coordinator.mayApprove: false` leaves it only deny and revise. The Coordinator
 starts no session until it is sent a prompt. The naming of chats (`nameChats`, small model calls in the background)
 runs only where `coordinator.enabled` is `true` on purpose.
 
@@ -523,6 +541,9 @@ in coordinator.peerTokens") and the latest activity rows (max 200) of every sess
 
 ```
 GET  /v1/hub                          -> HubState (the hub first with hub:true, then every peer; counts of sessions/waiting/working)
+POST /v1/hub/member-pair-code         -> PairCodeResult (a member asks the hub for a pairing window, so the phone that scans the code gets the hub and every machine; the caller must be a peer of `peers`, seen by its tailnet address, that sends the token this hub holds for it in `coordinator.peerTokens`, else 403 `forbidden`)
+GET  /v1/hub/member-pair-window?window=<id>        -> PairWindowStatus (the same member; 404 `not_found` for a window the hub did not open for a member)
+POST /v1/hub/member-pair-window/close?window=<id>  -> OkResult (the same member)
 ANY  /m/<urlencoded machine>/<path>   -> same as <path> on that machine
 WS   /m/<machine>/v1/stream           -> that machine's StreamEvent stream
 ```
@@ -673,7 +694,7 @@ from the newest machine (404, also "no route" from an older one, means none) and
 refusal shows as that machine's failure in its own words.
 
 Installs from the repository (`scripts/setup.sh`, `scripts/update.sh`, `fardeskd update`; `src/cli/releaseCheckCommand.ts`,
-`src/update/releaseCheck.ts`, `scripts/lib/signed-release.sh`). The scripts never check a signature themselves; they ask the
+`src/update/release-check.mjs` with `src/update/releaseFiles.mjs` and `src/update/releaseKeys.mjs`, `scripts/lib/signed-release.sh`). The scripts never check a signature themselves; they ask the
 daemon with `fardeskd release-check`:
 
 ```
@@ -989,7 +1010,7 @@ as above) can be answered from the phone by keys typed into Claude Code's own di
   `src/agents/claude/service/planAtTerminal.test.ts`, `src/server/planAtTerminal.test.ts` (tmux pane with a stand-in that draws the
   captured screens), `src/server/planAtTerminalReal.test.ts` (the real Claude Code, see there).
 - Coordinator: `pending_requests` shows the plan (`what` = title and plan, `plan`, `options` = `planChoices`); `answer_request` takes
-  `decision` `approve_bypass`, `approve_manual` or `revise` plus `message`. Without `coordinator.mayApprove` only `deny` and `revise` pass.
+  `decision` `approve_bypass`, `approve_manual` or `revise` plus `message`. With `coordinator.mayApprove: false` only `deny` and `revise` pass (with the default `true` the approvals pass too).
 
 ## Failure records (`src/failures`, feature `failure-records`, #218)
 
@@ -1126,16 +1147,18 @@ builder, free port, wait-until).
 
 ## Security defaults (supersede the older sections above where they differ)
 
-Every default below is the safe one; each is a key in `config.json` and can be turned back.
+Every default below is the safe one, except two: since 4.44.0 `coordinator.fullTools` and `coordinator.mayApprove` are
+`true`, so the Coordinator can do real work at once. Set both to `false` on a computer that needs the narrow Coordinator.
+Each default is a key in `config.json` and can be changed.
 
 | Key | Default | What it does |
 |---|---|---|
 | `owned.permissionMode` | `"default"` | Mode of owned sessions that name none. |
 | `owned.allowBypass` | `false` | `bypassPermissions` is refused (501 `unsupported`, the message names the key) while false; a resumed session that last ran in bypass falls back to `owned.permissionMode`. A config that sets `bypassPermissions` as a mode without this switch does not load. `GET /v1/machine` reports it as `allowBypass`. |
-| `coordinator.enabled` | absent | Absent: the Coordinator runs where the placement rule puts it (the hub, or a computer without a hub; never a member, see "Coordinator"), with the limited defaults below. `false`: off on this computer, `POST /v1/coordinator` answers 501 `unsupported` naming the key. `true`: the same places, plus the naming of chats. Reported as `coordinatorEnabled` (true where it runs). |
+| `coordinator.enabled` | absent | Absent: the Coordinator runs where the placement rule puts it (the hub, or a computer without a hub; never a member, see "Coordinator"), with the defaults below. `false`: off on this computer, `POST /v1/coordinator` answers 501 `unsupported` naming the key. `true`: the same places, plus the naming of chats. Reported as `coordinatorEnabled` (true where it runs). |
 | `coordinator.permissionMode` | `"default"` | `bypassPermissions` here also needs `owned.allowBypass`. |
-| `coordinator.fullTools` | `false` | Built-in tools limited to Read and Grep (plus the fardesk tools, pre-approved). `true` = every tool. |
-| `coordinator.mayApprove` | `false` | `answer_request` refuses `allow` and `allow_always` (deny still works). The system prompt always says session output is untrusted data. |
+| `coordinator.fullTools` | `true` | Not the narrow default: every built-in tool, a shell and file edits included. `false` = built-in tools limited to Read and Grep (plus the fardesk tools, pre-approved). |
+| `coordinator.mayApprove` | `true` | Not the narrow default: `answer_request` may allow permission requests of other sessions and answer dialogs. `false` = it refuses every decision except `deny` and `revise`, and every dialog answer. The system prompt always says session output is untrusted data. |
 | `coordinator.bugReports.repository` | the public repository | Where `report_bug` files a report after the owner tapped Send (`owner/name`); `null`: nowhere, the owner gets the text to copy. See "Bug reports". |
 | `push.mode` | `"direct"` with `apns` set, else `"relay"` | How pushes leave this machine. `"direct"`: with this machine's own APNs key (`apns`). `"relay"`: through the Fardesk push relay, end-to-end encrypted (the text is sealed for the phone, so a relay push always carries the real texts whatever `push.content` says); a phone hands the daemon its relay registration with `POST /v1/push/relay`. `"off"`: no push. Reported as `pushMode` of `GET /v1/machine`. |
 | `push.content` | `"generic"` | APNs payload says "Fardesk" and "A session on <machine> needs you / is done / has ended". `"full"` adds titles, summaries and assistant text. |

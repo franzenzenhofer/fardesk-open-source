@@ -3,10 +3,11 @@
 // terminal has no such route and stays read only (SPIKES, pi sessions). Every process goes through the daemon's one place
 // for starting processes (`host.spawn`).
 import { existsSync } from "node:fs";
-import { setTimeout as sleep } from "node:timers/promises";
 import { FardeskError } from "../../core/errors.js";
 import type { ClosedTarget, NewSessionRequest } from "../../contract/schema.js";
 import type { MessageOutcome } from "../../feed/messageOutcome.js";
+import { homeByName, modelOverride, requireStartable } from "../adapterKit.js";
+import { pollUntil } from "../claude/foreign/timing.js";
 import type { AgentHost } from "../types.js";
 import { createChatSet } from "./chats.js";
 import type { ChatDeps, ChatSet } from "./chats.js";
@@ -18,48 +19,38 @@ const FILE_WAIT_MS = 10_000;
 const FILE_POLL_MS = 50;
 
 /** Where an ended chat's file is and which folder it ran in, for resuming it. */
-export type ChatLookup = (sessionId: string) => { file: string; cwd: string } | undefined;
-
-export type PiRpc = ChatRunner;
+export type PiChatLookup = (sessionId: string) => { file: string; cwd: string } | undefined;
 
 export type RpcDeps = ChatDeps & {
   host: Pick<AgentHost, "spawn" | "log" | "emit" | "sessions">;
   homes: readonly PiHome[];
-  lookup: ChatLookup;
+  lookup: PiChatLookup;
   fileWaitMs?: number;
 };
 
 /** The pi flags of a new chat: the home's session folder (so the chat is listed like every other) and the model, when one was named. */
 export function startArgs(request: NewSessionRequest, home: PiHome): string[] {
-  const model = request.model === null || request.model === "default" ? [] : ["--model", request.model];
-  return ["--mode", "rpc", "--session-dir", home.sessionsDir, ...model];
-}
-
-function homeFor(homes: readonly PiHome[], name: string | undefined): PiHome {
-  const home = name === undefined ? homes[0] : homes.find((candidate) => candidate.name === name);
-  if (home === undefined) throw new FardeskError("invalid_request", `unknown pi home "${name ?? ""}": this machine has ${homes.map((candidate) => `"${candidate.name}"`).join(", ")}`);
-  return home;
+  const model = modelOverride(request.model);
+  return ["--mode", "rpc", "--session-dir", home.sessionsDir, ...(model === null ? [] : ["--model", model])];
 }
 
 /** pi writes the chat file with the first message: a chat is only listed once it exists. */
 async function waitForFile(path: string | null, waitMs: number): Promise<void> {
-  const deadline = Date.now() + waitMs;
-  while (path !== null && !existsSync(path)) {
-    if (Date.now() > deadline) throw new FardeskError("conflict", "pi did not write the chat file for the first message");
-    await sleep(FILE_POLL_MS);
+  if (path === null) return;
+  if (await pollUntil(() => (existsSync(path) ? true : null), { timeoutMs: waitMs, pollMs: FILE_POLL_MS }) === null) {
+    throw new FardeskError("conflict", "pi did not write the chat file for the first message");
   }
 }
 
 async function start(deps: RpcDeps, chats: ChatSet, request: NewSessionRequest): Promise<string> {
-  if (request.terminal === true) throw new FardeskError("unsupported", "pi chats are started by Fardesk, not in a terminal window");
-  if ((request.prompt ?? "").trim() === "") throw new FardeskError("invalid_request", "a pi chat starts with its first message: write one");
-  const { chat, file } = await chats.open(startArgs(request, homeFor(deps.homes, request.home)), request.cwd);
+  requireStartable(request, "pi");
+  const { chat, file } = await chats.open(startArgs(request, homeByName(deps.homes, request.home, "pi")), request.cwd);
   try {
     await chat.client.request({ type: "prompt", message: request.prompt });
     await waitForFile(file, deps.fileWaitMs ?? FILE_WAIT_MS);
   } catch (error) {
     // a chat that never got its first message must not stay behind as a registered, unlisted process
-    if (chats.find(chat.id) === chat) await chats.end(chat.id);
+    if (chats.holds(chat)) await chats.end(chat.id);
     throw asStartError(error);
   }
   deps.host.sessions.refresh();
@@ -91,7 +82,7 @@ function singleFlightResume(deps: RpcDeps, chats: ChatSet): (sessionId: string) 
   };
 }
 
-export function createPiRpc(deps: RpcDeps): PiRpc {
+export function createPiRpc(deps: RpcDeps): ChatRunner {
   const chats = createChatSet(deps);
   const resumeOnce = singleFlightResume(deps, chats);
   return {
@@ -113,6 +104,6 @@ export function createPiRpc(deps: RpcDeps): PiRpc {
       },
       resume: resumeOnce,
     },
-    close: async (): Promise<void> => { await Promise.all(chats.all().map(async (chat) => chats.end(chat.id))); },
+    close: async (): Promise<void> => { await chats.close(); },
   };
 }

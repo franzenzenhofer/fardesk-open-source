@@ -62,7 +62,7 @@ struct UnpairedPeersCard: View {
         let names = model.missingPeerNames
         if !model.isHubMode, !names.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("\(names.count) more \(names.count == 1 ? "computer" : "computers"): \(names.joined(separator: ", ")). Scan your hub's code to get them all.")
+                Text("\(Plural.count(names.count, "more computer")): \(names.joined(separator: ", ")). Scan your hub's code to get them all.")
                     .font(.body)
                 Button("Dismiss") { model.dismissUnpairedPeers() }
                     .buttonStyle(.fardeskSecondary)

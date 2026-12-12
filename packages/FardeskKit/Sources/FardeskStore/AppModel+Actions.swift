@@ -95,7 +95,7 @@ extension AppModel {
             on: ref.machineID, action: "load older activity", notice: .failure(ref), again: { [weak self] in await self?.loadOlder(ref) },
             { try await $0.activity(sessionID: id, before: cursor, limit: nil) }
         ) else { return }
-        prepend(page, to: ref)
+        feeds.prepend(page: page, to: ref)
     }
 
     public func detail(activityID: String, in ref: SessionRef) async -> ActivityDetail? {
@@ -116,10 +116,6 @@ extension AppModel {
     /// What the machine last answered to `recentFolders`; nil before the first answer.
     public func cachedRecentFolders(on machineID: UUID) -> RecentFolders? {
         recentFolderAnswers[machineID]
-    }
-
-    private func prepend(_ page: ActivityPage, to ref: SessionRef) {
-        feeds.prepend(page: page, to: ref)
     }
 
     // MARK: Session actions (true = the machine accepted it)
@@ -165,6 +161,7 @@ extension AppModel {
         if let ring { uploads.end(ring) }
         // Cancel came while the last file finished: the text stays here.
         try Task.checkCancellation()
+        if let ring { outbox.textGoes(ring) }
         return try await api.message(
             sessionID: sessionID, text: message.textToSend, attachments: ids.isEmpty ? nil : ids, clientMessageId: clientMessageId
         )
@@ -267,12 +264,11 @@ extension AppModel {
     public func mute(_ muted: Bool, _ ref: SessionRef) async -> Bool {
         let id = ref.sessionID
         // The row shows the change at once; a refusal puts it back and says why.
-        let before = (try? state.act(on: ref.machineID) { $0.muteNow(muted, id: id) }) ?? nil
-        let done = await perform(on: ref.machineID, action: muted ? "mute the chat" : "unmute the chat", notice: .failureEverywhere(ref)) {
-            try await $0.mute(sessionID: id, muted: muted)
-        } != nil
-        if !done, let before { actOnRow(ref) { $0.muteNow(before, id: id) } }
-        return done
+        return await optimistically(ref, show: { $0.showNow(\.muted, muted, id: id) }) {
+            await perform(on: ref.machineID, action: muted ? "mute the chat" : "unmute the chat", notice: .failureEverywhere(ref)) {
+                try await $0.mute(sessionID: id, muted: muted)
+            } != nil
+        }
     }
 
     /// Rename, colour or pin a session (docs/design/SESSION-LABELS.md). The daemon pushes the new list right after.
@@ -280,11 +276,20 @@ extension AppModel {
     public func label(_ request: LabelRequest, _ ref: SessionRef, notice: CallNotice? = nil) async -> Bool {
         let id = ref.sessionID
         // The new name, colour or pin shows at once; a refusal undoes it and says why, in the chat and on the list.
-        let before = (try? state.act(on: ref.machineID) { $0.labelNow(request, id: id) }) ?? nil
-        let done = await perform(on: ref.machineID, action: Self.labelAction(request), notice: notice ?? .failureEverywhere(ref)) {
-            try await $0.label(sessionID: id, request)
-        } != nil
-        if !done, let before { actOnRow(ref) { $0.putBackLabel(before, id: id) } }
+        return await optimistically(ref, show: { $0.showLabelNow(request, id: id) }) {
+            await perform(on: ref.machineID, action: Self.labelAction(request), notice: notice ?? .failureEverywhere(ref)) {
+                try await $0.label(sessionID: id, request)
+            } != nil
+        }
+    }
+
+    /// A row change shown at once, before the machine confirmed it: `show` changes the row and returns its undo, `call`
+    /// asks the machine. A refusal runs the undo, which puts back only what this change set, and only while the row
+    /// still shows it (#341).
+    func optimistically(_ ref: SessionRef, show: (inout MachineState) -> MachineState.RowUndo?, call: () async -> Bool) async -> Bool {
+        let undo = try? state.act(on: ref.machineID, show)
+        let done = await call()
+        if !done, let undo { actOnRow(ref, undo) }
         return done
     }
 

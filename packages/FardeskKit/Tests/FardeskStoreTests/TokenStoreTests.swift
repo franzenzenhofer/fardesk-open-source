@@ -48,6 +48,18 @@ struct KeychainTokenStoreTests {
         }
     }
 
+    /// One delete removes only one item in the Mac's file keychain: a logout or wipe must still leave no token behind.
+    @Test func deleteAllRemovesEveryTokenAndTheMirrorInOneCall() async throws {
+        try await StoreSandbox.with { sandbox in
+            let tokens = sandbox.keychainTokens
+            for id in [UUID(), UUID(), UUID()] { try tokens.save("t", id) }
+            try sandbox.machineMirror.save(MachineList(endpoints: [MachineEndpoint(name: "Studio", url: URL(string: "http://100.64.0.1:7300")!)]))
+            try tokens.deleteAll()
+            #expect(try tokens.storedMachineIDs().isEmpty)
+            #expect(try sandbox.machineMirror.load() == nil)
+        }
+    }
+
     @Test func keychainErrorsAreDescribed() {
         #expect(TokenStoreError.keychain(status: -25300).errorDescription?.contains("-25300") == true)
         #expect(TokenStoreError.corruptTokenFile(path: "/x").errorDescription?.contains("/x") == true)

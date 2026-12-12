@@ -95,10 +95,29 @@ export function homesWithoutHooks(config: HomesConfig): string[] {
   return config.claudeHomes.filter(lacksHooks(config)).map((home) => home.name);
 }
 
-/** Installs the hooks in every home that lacks them (the same change as `fardeskd install-hooks`, with its backup) and answers the homes still without. */
+/** One error for every home the repair could not change: `invalid_request` when each was a settings file it cannot read. */
+function repairError(failures: { home: string; error: unknown }[]): FardeskError {
+  const allInvalid = failures.every(({ error }) => error instanceof FardeskError && error.code === "invalid_request");
+  const named = failures.map(({ home, error }) => `${home} (${error instanceof Error ? error.message : String(error)})`);
+  return new FardeskError(allInvalid ? "invalid_request" : "internal", `the hooks could not be installed in ${named.join("; ")}`);
+}
+
+/**
+ * Installs the hooks in every home that lacks them (the same change as `fardeskd install-hooks`, with its backup) and
+ * answers the homes still without. A home that cannot be changed does not stop the others (#316): every home is tried,
+ * then the failures are reported together.
+ */
 export function repairHooks(config: HomesConfig, now: Date): string[] {
   requirePrivateStateDir(config.stateDir);
   const entries = hookEntriesOf(config);
-  for (const home of config.claudeHomes.filter(lacksHooks(config))) installHooks(settingsPathOf(home.path), entries, now);
+  const failures: { home: string; error: unknown }[] = [];
+  for (const home of config.claudeHomes.filter(lacksHooks(config))) {
+    try {
+      installHooks(settingsPathOf(home.path), entries, now);
+    } catch (error) {
+      failures.push({ home: `${home.name} (${home.path})`, error });
+    }
+  }
+  if (failures.length > 0) throw repairError(failures);
   return homesWithoutHooks(config);
 }

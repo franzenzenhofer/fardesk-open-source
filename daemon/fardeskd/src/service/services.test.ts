@@ -7,6 +7,7 @@ import type { ApnsTestServer } from "../../test/support/apnsServer.js";
 import { startTestDaemon, testConfig, writeConfigFile } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { createClaudeHome } from "../../test/support/claudeHome.js";
+import { trackHomes } from "../../test/support/trackedHomes.js";
 import { freePort, makeTempDir, sleep, waitUntil } from "../../test/support/env.js";
 import { fireHook, hookFixtureText, seedHookSession } from "../../test/support/hookSession.js";
 import { createLogger } from "../core/log.js";
@@ -96,15 +97,24 @@ describe("hook events", () => {
 });
 
 describe("startup", () => {
+  // A failing test still disposes its home: the live children of a home must not outlive the test.
+  const homes = trackHomes();
+  afterEach(() => { homes.disposeAll(); });
+
   it("builds the APNs client from the config and closes it with the services", async () => {
-    const home = createClaudeHome();
     const keyPath = join(makeTempDir(), "AuthKey.p8");
     const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
     writeFileSync(keyPath, privateKey.export({ type: "pkcs8", format: "pem" }));
-    const config = testConfig(home, await freePort(), { apns: { keyPath, keyId: "KEY1234567", teamId: "TEAM123456", topic: "com.example.fardesk" } });
-    const services = await createServices(config, { createOwned: createRealOwned, configPath: writeConfigFile(config), log: createLogger(() => undefined, () => new Date()) });
-    await services.close();
-    home.dispose();
+    // The push mode follows the client: "direct" only with an APNs client of its own, "relay" without one.
+    const modeWith = async (apns: Record<string, string> | null): Promise<string | undefined> => {
+      const config = testConfig(homes.newHome(), await freePort(), { apns });
+      const services = await createServices(config, { createOwned: createRealOwned, configPath: writeConfigFile(config), log: createLogger(() => undefined, () => new Date()) });
+      const mode = services.machine().pushMode;
+      await services.close();
+      return mode;
+    };
+    expect(await modeWith({ keyPath, keyId: "KEY1234567", teamId: "TEAM123456", topic: "com.example.fardesk" })).toBe("direct");
+    expect(await modeWith(null)).toBe("relay");
   });
 
   it("marks its state folder as Fardesk's own, so that an uninstall may remove it (finding N-8)", async () => {

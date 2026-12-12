@@ -7,7 +7,9 @@
 //     that is not a repository but directly holds repositories (a folder of projects). A repository whose root is the
 //     home folder (a dotfiles repository) does not count as the project of the folders below it.
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { isInsideOrEqual } from "../core/paths.js";
+import { MS_PER_MINUTE } from "../core/time.js";
 
 const GIT = ".git";
 /** `gitdir: <path>` in the `.git` file of a linked worktree or a submodule. */
@@ -67,7 +69,7 @@ function holdsRepositories(folder: string): boolean {
 
 /** The filesystem root, the home folder and every folder above the home folder. */
 function isAboveOrHome(folder: string, home: string): boolean {
-  return folder === dirname(folder) || folder === home || home.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
+  return folder === dirname(folder) || isInsideOrEqual(home, folder);
 }
 
 /** The project folder of a chat in `cwd` (see the rules on top); null when the chat belongs to no family. */
@@ -81,7 +83,7 @@ export function familyRoot(cwd: string, home: string): string | null {
 }
 
 /** Folders looked at stay known this long: a folder that becomes a repository is seen within this time. */
-const KNOWN_FOR_MS = 600_000;
+const KNOWN_FOR_MS = 10 * MS_PER_MINUTE;
 const KNOWN_LIMIT = 2000;
 
 /** `familyRoot` with every folder looked at once per `KNOWN_FOR_MS`: the store asks on every refresh. */

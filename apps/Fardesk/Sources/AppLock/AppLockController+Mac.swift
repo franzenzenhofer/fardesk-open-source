@@ -25,9 +25,10 @@ extension AppLockController {
 
     #if os(macOS)
     private func observe(_ center: NotificationCenter, _ name: Notification.Name, _ phase: LockPhase) {
-        center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.macPhaseChanged(to: phase) }
         }
+        systemObservers.keep(token, of: center)
     }
 
     /// A wake or an unhide while another app is in front is not a return to Fardesk.
@@ -36,4 +37,17 @@ extension AppLockController {
         phaseChanged(to: phase)
     }
     #endif
+}
+
+/// The system observers of one controller: they are removed when it goes, so no observer outlives its controller.
+final class SystemObservers {
+    private var tokens: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
+
+    func keep(_ token: any NSObjectProtocol, of center: NotificationCenter) {
+        tokens.append((center, token))
+    }
+
+    deinit {
+        for (center, token) in tokens { center.removeObserver(token) }
+    }
 }

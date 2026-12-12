@@ -4,10 +4,9 @@
 // to be called `fardesk`) is never removed only because the config points there (security review 2026-12-01, N-8).
 import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from "./fileModes.js";
 
 export const STATE_MARKER_FILE = ".fardesk-state";
-const PRIVATE_DIR_MODE = 0o700;
-const PRIVATE_FILE_MODE = 0o600;
 const MARKER_TEXT = "This folder is the state folder of the Fardesk daemon (fardeskd): paired devices, push keys, logs, audit.\n`fardeskd uninstall --purge` removes it.\n";
 
 /** Creates the state folder (private) when it is missing and writes the marker into it unless one is there. */

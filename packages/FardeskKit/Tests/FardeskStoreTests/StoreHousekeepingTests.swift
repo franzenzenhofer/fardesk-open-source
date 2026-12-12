@@ -6,10 +6,10 @@ import Testing
 
 private final class LiveActivityLog: @unchecked Sendable {
     private let lock = NSLock()
-    private var contents: [Bool] = []
-    func note(_ content: LiveActivityContent?) { lock.withLock { contents.append(content == nil) } }
-    /// True when the newest call ended the activity (content nil).
-    var lastEnded: Bool? { lock.withLock { contents.last } }
+    private var commands: [LiveActivityCommand] = []
+    func note(_ command: LiveActivityCommand) { lock.withLock { commands.append(command) } }
+    /// True when the newest command ended every activity (logout).
+    var lastEndedAll: Bool? { lock.withLock { commands.last.map { $0 == .endAll } } }
 }
 
 /// L25 (temp file, cache removal, dedupe map) and H4 (the widget and Live Activity when nobody is logged in).
@@ -21,6 +21,23 @@ struct StoreHousekeepingTests {
         #expect(throws: AtomicFileError.self) { try AtomicFile.write(Data("x".utf8), to: target) }
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: sandbox.root.path).filter { $0.hasSuffix(".tmp") }
         #expect(leftovers.isEmpty, "the half-written sibling is removed when the rename fails")
+    }
+
+    /// A write cut off by a kill leaves its temporary sibling (#330): the next write into that folder removes an old one
+    /// and leaves a fresh one, which may belong to a write that runs right now.
+    @Test func anOldTemporaryFileLeftByAKilledWriteIsGoneAfterTheNextWrite() throws {
+        let folder = try StoreSandbox().root.appending(path: "files", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let old = folder.appending(path: ".picture.\(UUID().uuidString).tmp")
+        let fresh = folder.appending(path: ".picture.\(UUID().uuidString).tmp")
+        try Data("half".utf8).write(to: old)
+        try Data("half".utf8).write(to: fresh)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3_600)], ofItemAtPath: old.path)
+
+        try AtomicFile.write(Data("x".utf8), to: folder.appending(path: "index.json"))
+
+        #expect(!FileManager.default.fileExists(atPath: old.path), "the leftover of a killed write is gone")
+        #expect(FileManager.default.fileExists(atPath: fresh.path), "a fresh one may be a write in progress")
     }
 
     @Test func removingAMachineFromTheCacheKeepsTheOthers() throws {
@@ -63,6 +80,6 @@ struct StoreHousekeepingTests {
         await writer.submitLoggedOut()
 
         #expect(store.read()?.count == 0 && store.read()?.titles.isEmpty == true)
-        #expect(log.lastEnded == true)
+        #expect(log.lastEndedAll == true)
     }
 }

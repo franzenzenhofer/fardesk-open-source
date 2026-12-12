@@ -11,21 +11,21 @@ import SwiftUI
 /// "send.bubble" (tap on Send to the own bubble on screen) also run a signpost interval for Instruments.
 @MainActor
 enum TapClock {
-    private static var stamps: [String: Date] = [:]
+    private static var stamps = TapStamps()
 
     static func start(_ key: String) {
-        stamps[key] = Date()
+        stamps.start(key, at: Date())
         Breadcrumbs.mark("tap \(key)")
         if let interval = signpost(key) { ChatSignposts.begin(interval) }
     }
 
     /// When `key` was tapped, while its measurement is open.
-    static func started(_ key: String) -> Date? { stamps[key] }
+    static func started(_ key: String) -> Date? { stamps.started(key) }
 
     /// Starts `key` at the moment the kernel started this process, so "launch to first session row" counts the
     /// whole cold start, not only the part after SwiftUI is up.
     static func startAtProcessLaunch(_ key: String) {
-        stamps[key] = processStart
+        stamps.start(key, at: processStart)
     }
 
     private static let processStart: Date = {
@@ -43,10 +43,10 @@ enum TapClock {
     }
 
     /// Reports the time since `start(key)` once as "<key>: <what>". A stamp older than `maxAge` belonged to a tap whose
-    /// screen never got that far (it was left first): it is dropped, not reported.
-    static func finish(_ key: String, as what: String, model: AppModel, maxAge: TimeInterval = .infinity) {
+    /// screen never got that far (it was left first): it is dropped, not reported (`TapStamps`).
+    static func finish(_ key: String, as what: String, model: AppModel, maxAge: TimeInterval = TapStamps.maxAge) {
         if let interval = signpost(key) { ChatSignposts.end(interval) }
-        guard let started = stamps.removeValue(forKey: key), Date().timeIntervalSince(started) <= maxAge else { return }
+        guard let started = stamps.take(key, now: Date(), maxAge: maxAge) else { return }
         model.recordEvent("ui", "\(key): \(what)", since: started)
         record(key, Date().timeIntervalSince(started) * 1000)
     }

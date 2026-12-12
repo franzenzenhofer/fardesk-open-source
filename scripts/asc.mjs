@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Minimal App Store Connect API caller.
 // Usage: ASC_KEY_ID=... ASC_ISSUER_ID=... ASC_KEY_PATH=... node scripts/asc.mjs METHOD /v1/path [body.json]
-// A call that could not connect (timeout, DNS failure, reset) is tried again, three tries in all with a growing
-// pause; an HTTP answer from Apple, also an error answer, is final. ASC_API_BASE points the tests at a local server.
+// A GET that could not connect (timeout, DNS failure, reset) is tried again, three tries in all with a growing
+// pause. An HTTP answer from Apple, also an error answer, is final. ASC_API_BASE points the tests at a local server.
 // Other tools import call() from here for the token and the retries; the command line runs only when this is the program.
 import { createPrivateKey, sign } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
@@ -13,6 +13,7 @@ const ASC_HOST = process.env.ASC_API_BASE ?? "https://api.appstoreconnect.apple.
 const TOKEN_LIFETIME_SECONDS = 600;
 const MAX_TRIES = 3;
 const RETRY_PAUSE_MS = Number(process.env.ASC_RETRY_PAUSE_MS ?? 2000);
+const REQUEST_TIMEOUT_MS = Number(process.env.ASC_REQUEST_TIMEOUT_MS ?? 30000);
 
 function requireEnv(name) {
   const value = process.env[name];
@@ -39,19 +40,22 @@ function makeToken() {
   return `${signingInput}.${signature.toString("base64url")}`;
 }
 
-/** The answer of one call; a connection that failed is tried again, an answer from the server never is. */
+/** Only GET can be replayed after a connection fails. A write might already have reached the server. */
 export async function call(method, path, body) {
+  const maxTries = method.toUpperCase() === "GET" ? MAX_TRIES : 1;
+  const headers = { Authorization: `Bearer ${makeToken()}`, "Content-Type": "application/json" };
   for (let attempt = 1; ; attempt++) {
     try {
       return await fetch(`${ASC_HOST}${path}`, {
         method,
-        headers: { Authorization: `Bearer ${makeToken()}`, "Content-Type": "application/json" },
+        headers,
         body,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (error) {
-      if (attempt === MAX_TRIES) throw error;
+      if (attempt === maxTries) throw error;
       const reason = error.cause?.code ?? error.cause?.message ?? error.message;
-      process.stderr.write(`asc: ${method} ${path.split("?")[0]} could not connect (${reason}), try ${attempt + 1} of ${MAX_TRIES}\n`);
+      process.stderr.write(`asc: ${method} ${path.split("?")[0]} could not connect (${reason}), try ${attempt + 1} of ${maxTries}\n`);
       await pause(RETRY_PAUSE_MS * attempt);
     }
   }

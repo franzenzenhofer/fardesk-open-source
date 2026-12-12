@@ -115,6 +115,7 @@ export const newSessionRequestFixtures: FixtureCases<"NewSessionRequest"> = {
 
 export const coordinatorRequestFixtures: FixtureCases<"CoordinatorRequest"> = {
   prompt: { prompt: "Which sessions are waiting for me on any machine?" },
+  withClientMessageId: { prompt: "Which sessions are waiting for me on any machine?", clientMessageId: "5b0c8e1a-7d2f-4a63-9e14-3c8f6a2d9b70" },
 };
 
 export const deviceRequestFixtures: FixtureCases<"DeviceRequest"> = {

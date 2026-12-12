@@ -141,8 +141,24 @@ public struct SessionFeed: Equatable, Sendable {
             return true
         }
         var changed = dropClosedRequests(listedIn: page)
+        if dropVanishedRows(listedIn: page) { changed = true }
         for item in page.items where upsert(item) { changed = true }
         return changed
+    }
+
+    /// The newest page holds every row of the machine from its oldest row on. A cached row newer than that and not
+    /// listed is gone there: a lookup that was still running when it arrived joined the run before it once its result
+    /// came, and no event names the id that left (DCA-4). Open requests come after the rows whatever their time, so
+    /// they do not set the bound; `dropClosedRequests` handles them.
+    private mutating func dropVanishedRows(listedIn page: ActivityPage) -> Bool {
+        let settled = page.items.filter(\.isShown)
+        guard let oldest = settled.map(\.timestamp).min() else { return false }
+        let listed = Set(page.items.map(\.id))
+        let vanished = Set(activities.filter { $0.isShown && $0.timestamp > oldest && !listed.contains($0.id) }.map(\.id))
+        guard !vanished.isEmpty else { return false }
+        activities.removeAll { vanished.contains($0.id) }
+        rebuildDerived()
+        return true
     }
 
     /// A page that was read before newer rows reached the feed over the stream: what the feed holds is the newer word and

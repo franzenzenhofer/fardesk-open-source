@@ -1,3 +1,4 @@
+import CryptoKit
 import FardeskModels
 import Foundation
 import Synchronization
@@ -20,9 +21,26 @@ public final class CacheWriter: Sendable {
         var machines: MachineList?
     }
 
+    /// One file the writer writes.
+    private enum Target: Hashable {
+        case snapshot(UUID)
+        case feed(FeedKey)
+        case machines
+
+        func belongs(to machineID: UUID) -> Bool {
+            switch self {
+            case .snapshot(let id): id == machineID
+            case .feed(let key): key.machineID == machineID
+            case .machines: false
+            }
+        }
+    }
+
     private struct State {
         var pending = Book()
-        var written = Book()
+        /// A digest of the bytes last written to each file: enough to skip an unchanged write without keeping a second
+        /// copy of every feed in memory. Only the writer queue reads and changes it.
+        var written: [Target: SHA256.Digest] = [:]
         var scheduled = false
         var writes = 0
     }
@@ -31,6 +49,7 @@ public final class CacheWriter: Sendable {
     private let machinesFile: MachineListFile
     private let mirror: MachineListMirror?
     private let delay: TimeInterval
+    private let feedLimit: Int
     private let onFailure: @Sendable (String, any Error) -> Void
     private let queue = DispatchQueue(label: "fardesk.cache-writer", qos: .utility)
     private let state = Mutex(State())
@@ -40,12 +59,14 @@ public final class CacheWriter: Sendable {
         machinesFile: MachineListFile,
         mirror: MachineListMirror? = nil,
         delay: TimeInterval = CacheWriter.delay,
+        feedLimit: Int = OfflineCache.feedByteLimit,
         onFailure: @escaping @Sendable (String, any Error) -> Void = { _, _ in }
     ) {
         self.cache = cache
         self.machinesFile = machinesFile
         self.mirror = mirror
         self.delay = delay
+        self.feedLimit = feedLimit
         self.onFailure = onFailure
     }
 
@@ -53,21 +74,37 @@ public final class CacheWriter: Sendable {
     public var writes: Int { state.withLock { $0.writes } }
 
     public func save(_ snapshot: MachineSnapshot) {
-        enqueue { book, written in
-            book.snapshots[snapshot.machineID] = written.snapshots[snapshot.machineID] == snapshot ? nil : snapshot
-        }
+        enqueue { $0.snapshots[snapshot.machineID] = snapshot }
     }
 
     public func saveFeed(_ feed: FeedSnapshot, machineID: UUID, sessionID: String) {
         let key = FeedKey(machineID: machineID, sessionID: sessionID)
-        enqueue { book, written in
-            book.feeds[key] = written.feeds[key] == feed ? nil : feed
-        }
+        enqueue { $0.feeds[key] = feed }
     }
 
     public func saveMachines(_ list: MachineList) {
-        enqueue { book, written in
-            book.machines = written.machines == list ? nil : list
+        enqueue { $0.machines = list }
+    }
+
+    /// Writes the machine list (the file and its Keychain copy) now and returns when it is on disk, or throws. For the
+    /// rare steps whose list a start right after must find: a pairing, a forgotten machine (#398). A list queued before
+    /// is older and is dropped; the digest says what is on disk, so the writer does not write an older list over it.
+    public func saveMachinesNow(_ list: MachineList) throws {
+        try queue.sync {
+            let data = try OfflineCache.encoded(list)
+            do {
+                try writeMachines(list)
+            } catch {
+                // The file may hold this list while its Keychain copy failed: the next queued list is written whatever
+                // the digest of the last good write says.
+                state.withLock { $0.written[.machines] = nil }
+                throw error
+            }
+            state.withLock { state in
+                state.pending.machines = nil
+                state.written[.machines] = SHA256.hash(data: data)
+                state.writes += 1
+            }
         }
     }
 
@@ -95,21 +132,30 @@ public final class CacheWriter: Sendable {
     public func forget(machineID: UUID) throws {
         try queue.sync {
             state.withLock { state in
-                Self.drop(machineID, from: &state.pending)
-                Self.drop(machineID, from: &state.written)
+                state.pending.snapshots[machineID] = nil
+                state.pending.feeds = state.pending.feeds.filter { $0.key.machineID != machineID }
+                state.written = state.written.filter { !$0.key.belongs(to: machineID) }
             }
             try cache.removeMachine(machineID)
         }
     }
 
-    private static func drop(_ machineID: UUID, from book: inout Book) {
-        book.snapshots[machineID] = nil
-        book.feeds = book.feeds.filter { $0.key.machineID != machineID }
+    /// Reload chat: drops a pending write of the session's rows and deletes its file on the writer queue. The writer
+    /// then knows the file is gone, so the same rows saved again are written again.
+    public func removeFeed(machineID: UUID, sessionID: String) throws {
+        let key = FeedKey(machineID: machineID, sessionID: sessionID)
+        try queue.sync {
+            state.withLock { state in
+                state.pending.feeds[key] = nil
+                state.written[.feed(key)] = nil
+            }
+            try cache.removeFeed(machineID: machineID, sessionID: sessionID)
+        }
     }
 
-    private func enqueue(_ change: (inout Book, Book) -> Void) {
+    private func enqueue(_ change: (inout Book) -> Void) {
         let schedule = state.withLock { state -> Bool in
-            change(&state.pending, state.written)
+            change(&state.pending)
             guard !state.scheduled else { return false }
             state.scheduled = true
             return true
@@ -125,23 +171,50 @@ public final class CacheWriter: Sendable {
             state.pending = Book()
             return taken
         }
-        for snapshot in book.snapshots.values { attempt("cache the chats") { try cache.save(snapshot) } record: { $0.snapshots[snapshot.machineID] = snapshot } }
-        for (key, feed) in book.feeds {
-            attempt("cache the activity") { try cache.saveFeed(feed, machineID: key.machineID, sessionID: key.sessionID) } record: { $0.feeds[key] = feed }
+        for snapshot in book.snapshots.values {
+            attempt("cache the chats", .snapshot(snapshot.machineID), snapshot) { try cache.write($0, snapshotOf: snapshot.machineID) }
         }
+        for (key, feed) in book.feeds {
+            attempt("cache the activity", .feed(key), feed) { try cache.write($0, feedOf: key.machineID, sessionID: key.sessionID) }
+        }
+        if !book.feeds.isEmpty { trimFeeds() }
         if let list = book.machines {
-            attempt("save the machine list") {
-                try machinesFile.save(list)
-                try mirror?.save(list)
-            } record: { $0.machines = list }
+            attempt("save the machine list", .machines, list) { _ in try writeMachines(list) }
         }
     }
 
-    private func attempt(_ what: String, _ write: () throws -> Void, record: (inout Book) -> Void) {
+    /// Keeps the cached chats within `feedLimit`. A removed file is no longer what was written last: the same rows saved
+    /// again are written again.
+    private func trimFeeds() {
         do {
-            try write()
+            let removed = try cache.trimFeeds(limit: feedLimit)
+            guard !removed.isEmpty else { return }
             state.withLock { state in
-                record(&state.written)
+                state.written = state.written.filter { target, _ in
+                    guard case .feed(let key) = target else { return true }
+                    return !removed.contains(cache.feedFile(machineID: key.machineID, sessionID: key.sessionID).path)
+                }
+            }
+        } catch {
+            onFailure("trim the cached chats", error)
+        }
+    }
+
+    private func writeMachines(_ list: MachineList) throws {
+        try machinesFile.save(list)
+        try mirror?.save(list)
+    }
+
+    /// Compares on the writer queue, right before the write, with what the last write left on disk: a value that
+    /// arrived while another was being written is compared with that one, so the newest value always ends on disk.
+    private func attempt(_ what: String, _ target: Target, _ value: some Encodable, write: (Data) throws -> Void) {
+        do {
+            let data = try OfflineCache.encoded(value)
+            let digest = SHA256.hash(data: data)
+            guard state.withLock({ $0.written[target] }) != digest else { return }
+            try write(data)
+            state.withLock { state in
+                state.written[target] = digest
                 state.writes += 1
             }
         } catch {

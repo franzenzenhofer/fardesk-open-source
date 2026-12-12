@@ -14,7 +14,7 @@
 // dialog's options, where the request's own text never stands; a made-up count only widens the read, and the last top
 // frame above the question still decides.
 
-import { CHAT_LINE, FIRST_OPTION, QUESTION, TOP_FRAME } from "./dialogScreen.js";
+import { CANCEL_FOOTER, CHAT_LINE, FIRST_OPTION, QUESTION, TOP_FRAME } from "./dialogScreen.js";
 
 const MORE_LINES = /^\s{0,2}↑ (\d+) more lines?\s*$/u;
 /** A dialog that reaches further up is not read (a terminal's history rarely holds that much): it is answered at the computer. */
@@ -43,7 +43,6 @@ const BASH_QUESTION = "Do you want to proceed?";
 const COMMAND_ROW = /^\s?│ ?/u;
 /** The dashed rule that ends the command in the dialog. */
 const DASHED = /^\s*╌{8,}\s*$/u;
-const FOOTER = "Esc to cancel";
 
 const compact = (text: string): string => text.replace(/\s+/gu, "");
 const outsideDialog = (line: string): boolean => CHAT_LINE.test(line) || TOP_FRAME.test(line);
@@ -68,7 +67,7 @@ const outsideDialog = (line: string): boolean => CHAT_LINE.test(line) || TOP_FRA
 export function tallCommandShown(screen: string, command: string): boolean {
   const lines = linesOf(screen);
   const footer = lines.findLastIndex((line) => line.trim() !== "");
-  if (linesAboveScreen(screen) === 0 || !(lines[footer]?.includes(FOOTER) ?? false)) return false;
+  if (linesAboveScreen(screen) === 0 || !CANCEL_FOOTER.test(lines[footer] ?? "")) return false;
   const question = lines.findLastIndex((line) => line.includes(QUESTION));
   const firstOption = lines.findIndex((line, index) => index > question && FIRST_OPTION.test(line));
   if (question < 0 || lines[question]?.trim() !== BASH_QUESTION || firstOption < 0) return false;

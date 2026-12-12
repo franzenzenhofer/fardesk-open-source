@@ -2,8 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { ERROR_TAIL_CHARS } from "../../config/bind.js";
 import { FardeskError } from "../../core/errors.js";
-import { asStartError, endedWhileStarting, firstLine, startFailure } from "./ended.js";
-import { PiEnded } from "./rpcClient.js";
+import { PiEnded, asStartError, endedWhileStarting, firstLine, startFailure } from "./ended.js";
 
 describe("the words for a pi that ended while starting", () => {
   it("carries the first line pi wrote, or how it ended when it wrote nothing", () => {

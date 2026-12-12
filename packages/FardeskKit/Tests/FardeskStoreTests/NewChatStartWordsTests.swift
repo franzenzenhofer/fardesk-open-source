@@ -1,6 +1,7 @@
 import FardeskDemo
 import FardeskModels
 @testable import FardeskStore
+import FardeskTestDaemon
 import Foundation
 import Testing
 
@@ -22,14 +23,6 @@ struct NewChatStartWordsTests {
         await model.start()
         let studio = try #require(model.state.machines.first { $0.endpoint.name == "Studio" })
         return (model, studio.id)
-    }
-
-    private func waitFor(_ what: String, _ condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(10)
-        while !condition() {
-            guard Date() < deadline else { throw WaitError.timeout(what) }
-            try await Task.sleep(for: .milliseconds(10))
-        }
     }
 
     private func create(_ agent: String, _ model: AppModel, on machine: UUID) -> SessionRef {
@@ -58,7 +51,7 @@ struct NewChatStartWordsTests {
         defer { model.endDemo() }
         let ref = create("pi", model, on: studio)
         _ = await model.submit(OutgoingMessage(text: "Add a footer"), to: ref)
-        try await waitFor("the start runs") { model.newChats[ref] == .creating }
+        try await eventually("the start runs") { model.newChats[ref] == .creating }
         let footer = try #require(first(model, ref)?.deliveryFooter)
         #expect(footer.caption == .words("Starting on Studio..."), "words, not only a ring")
         #expect(footer.turns, "the ring turns: the start is under way")
@@ -71,8 +64,8 @@ struct NewChatStartWordsTests {
         let ref = create("claude", model, on: studio)
         #expect(listRow(model, ref)?.preview == "Starting on Studio", "listed while it starts")
         _ = await model.submit(OutgoingMessage(text: "Add a footer"), to: ref)
-        try await waitFor("the message waits for the start") { first(model, ref)?.deliveryFooter.caption == .words("Starting on Studio...") }
-        try await waitFor("the message goes once the chat is there") { first(model, ref).map { $0.state == .sent || $0.state == .delivered } ?? true }
+        try await eventually("the message waits for the start") { first(model, ref)?.deliveryFooter.caption == .words("Starting on Studio...") }
+        try await eventually("the message goes once the chat is there") { first(model, ref).map { $0.state == .sent || $0.state == .delivered } ?? true }
     }
 
     // MARK: (b) the start fails
@@ -82,7 +75,7 @@ struct NewChatStartWordsTests {
         defer { model.endDemo() }
         let ref = create("pi", model, on: studio)
         _ = await model.submit(OutgoingMessage(text: "Add a footer"), to: ref)
-        try await waitFor("the failed start") { model.newChatFailure(ref) != nil }
+        try await eventually("the failed start") { model.newChatFailure(ref) != nil }
         let row = try #require(listRow(model, ref), "the chat that could not start is in the list")
         #expect(row.preview == "Could not start · Add a footer")
         #expect(row.badge == .needsYou)
@@ -101,12 +94,12 @@ struct NewChatStartWordsTests {
         defer { model.endDemo() }
         let ref = create("pi", model, on: studio)
         _ = await model.submit(OutgoingMessage(text: "Add a footer"), to: ref)
-        try await waitFor("the message waits for the Studio") { first(model, ref)?.state == .queued(waitingFor: "Studio") }
+        try await eventually("the message waits for the Studio") { first(model, ref)?.state == .queued(waitingFor: "Studio") }
         #expect(model.newChatFailure(ref) == nil, "no failure: the computer did not answer, nothing was refused")
         #expect(first(model, ref)?.deliveryFooter.caption == .words("Waiting for Studio"))
         #expect(listRow(model, ref)?.preview == "Waiting for Studio · Add a footer")
         await model.flushOutbox(on: studio)
-        try await waitFor("the chat started with the message") { model.startedSessions[ref] != nil }
+        try await eventually("the chat started with the message") { model.startedSessions[ref] != nil }
         let real = try #require(model.startedSessions[ref])
         #expect(model.newChats[real] == .created)
     }
@@ -115,12 +108,29 @@ struct NewChatStartWordsTests {
         let (model, studio) = try await studio { $0.offlineStarts = 1 }
         defer { model.endDemo() }
         let ref = create("claude", model, on: studio)
-        try await waitFor("the start came back unanswered") { model.newChats[ref] != .creating }
+        try await eventually("the start came back unanswered") { model.newChats[ref] != .creating }
         #expect(model.newChatFailure(ref) == nil, "no failure card for a computer that did not answer")
         #expect(model.newChats[ref] == .waitingForFirstMessage)
         _ = await model.submit(OutgoingMessage(text: "Add a footer"), to: ref)
-        try await waitFor("the chat started with the message") { model.startedSessions[ref] != nil || model.newChats[ref] == .created }
+        try await eventually("the chat started with the message") { model.startedSessions[ref] != nil || model.newChats[ref] == .created }
+    }
+
+    // MARK: (d) a message discarded while the chat starts (#323)
+
+    @Test func aMessageDiscardedWhileItsChatStartsIsNeverSent() async throws {
+        let (model, studio) = try await studio { $0.startSeconds = 1 }
+        defer { model.endDemo() }
+        let ref = create("claude", model, on: studio)
+        #expect(model.newChats[ref] == .creating)
+        _ = await model.submit(OutgoingMessage(text: "Not this one"), to: ref)
+        let id = try #require(first(model, ref)?.id)
+        try await eventually("the send waits for the start") { first(model, ref)?.state == .queued(waitingFor: PendingMessage.startingChat(on: "Studio")) }
+        model.discard(id)
+        try await eventually("the chat exists") { model.newChats[ref] == .created }
+        await model.deliveryChains[ref]?.value
+        let page = try await model.service(forMachine: studio).activity(sessionID: ref.sessionID, before: nil, limit: nil)
+        let sent = page.items.contains { if case .user(let user) = $0 { user.text == "Not this one" } else { false } }
+        #expect(!sent, "the owner discarded it before the chat existed: it never reaches the computer")
+        #expect(first(model, ref) == nil)
     }
 }
-
-private enum WaitError: Error { case timeout(String) }

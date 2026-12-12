@@ -21,6 +21,7 @@ import { createHubPin } from "./hubPin.js";
 import type { CallerNodes } from "./nodeBinding.js";
 import { createNodeIdentity, WHOIS_CACHE_MS } from "./nodeIdentity.js";
 import { createTailnetGate } from "./tailnetCaller.js";
+import { HTTP_OK } from "./httpStatus.js";
 
 type LogoutRequest = z.infer<typeof logoutRequestSchema>;
 type RevokeResult = z.infer<typeof revokeResultSchema>;
@@ -80,15 +81,38 @@ export type RetiredDevice = { id: string; apnsToken: string | null };
 export type RevokeCaller = { deviceId: string; ip: string };
 
 const REVOKE_ROUTE = "/v1/auth/revoke";
-const REVOKE_OK = 200;
 
 type Retirement = {
   closeSockets: (entries: { id: string }[]) => void;
-  unregisterPush: (entries: DeviceEntry[]) => void;
+  /** Closes the sockets and removes the push registrations of devices that were just signed out (no wipe push). */
+  retire: (entries: DeviceEntry[]) => void;
   retireWithWipe: (entries: DeviceEntry[]) => Promise<void>;
   onRevoked: AuthService["onRevoked"];
   onRetired: AuthService["onRetired"];
 };
+
+/**
+ * The cleanup steps after a revoke or logout. The device is already revoked when they run, so one failing step must not
+ * leave the others undone: every step runs, each failure is logged, and `finish` reports them as one error at the end.
+ */
+type CleanupSteps = { run: (step: string, deviceId: string | null, action: () => void) => void; finish: () => void };
+
+function cleanupSteps(log: Logger): CleanupSteps {
+  let failed = 0;
+  return {
+    run(step, deviceId, action): void {
+      try {
+        action();
+      } catch (error) {
+        failed += 1;
+        log.error("retire_step_failed", { step, deviceId, error: String(error) });
+      }
+    },
+    finish(): void {
+      if (failed > 0) throw new FardeskError("internal", `the device was signed out, but ${failed} cleanup step(s) failed: see the daemon log`);
+    },
+  };
+}
 
 async function wipePush({ apns, log, config }: AuthDeps, entry: DeviceEntry): Promise<void> {
   if (apns === null || entry.apnsToken === null || entry.apnsEnvironment === null) return;
@@ -99,7 +123,9 @@ async function wipePush({ apns, log, config }: AuthDeps, entry: DeviceEntry): Pr
   }
 }
 
-function createListeners<T>(): { add: (listener: (value: T) => void) => () => void; emit: (value: T) => void } {
+type Listeners<T> = { add: (listener: (value: T) => void) => () => void; emit: (value: T) => void };
+
+function createListeners<T>(): Listeners<T> {
   const listeners = new Set<(value: T) => void>();
   return {
     add(listener): () => void {
@@ -108,36 +134,58 @@ function createListeners<T>(): { add: (listener: (value: T) => void) => () => vo
         listeners.delete(listener);
       };
     },
+    /** Every listener hears it, also after one threw; the failures come back as one error at the end. */
     emit(value): void {
-      for (const listener of listeners) listener(value);
+      const errors: unknown[] = [];
+      for (const listener of listeners) {
+        try {
+          listener(value);
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+      if (errors.length > 0) throw new AggregateError(errors, `${errors.length} listener(s) failed: ${errors.map(String).join("; ")}`);
     },
   };
 }
 
+type Unregister = (entries: DeviceEntry[], steps: CleanupSteps) => void;
+
+function unregisterPushOf({ pushDevices, relay, log }: AuthDeps, retiredListeners: Listeners<RetiredDevice[]>): Unregister {
+  return (entries, steps) => {
+    for (const { id, apnsToken } of entries) {
+      if (apnsToken !== null) steps.run("push_token", id, () => { pushDevices.remove(apnsToken); });
+      steps.run("push_registrations", id, () => { pushDevices.removeFor([id]); });
+      // The relay answers later; its failure is logged here, the revoke itself is done.
+      void relay.forgetDevice(id).catch((error: unknown) => { log.error("retire_step_failed", { step: "relay", deviceId: id, error: String(error) }); });
+    }
+    steps.run("retired_listeners", null, () => { retiredListeners.emit(entries.map((entry): RetiredDevice => ({ id: entry.id, apnsToken: entry.apnsToken }))); });
+  };
+}
+
 function createRetirement(deps: AuthDeps): Retirement {
-  const { pushDevices, relay, log } = deps;
   const revoked = createListeners<string[]>();
   const retiredListeners = createListeners<RetiredDevice[]>();
+  const unregisterPush = unregisterPushOf(deps, retiredListeners);
   const closeSockets = (entries: { id: string }[]): void => {
     revoked.emit(entries.map((entry) => entry.id));
   };
-  const unregisterPush = (entries: DeviceEntry[]): void => {
-    for (const entry of entries) {
-      if (entry.apnsToken !== null) pushDevices.remove(entry.apnsToken);
-      pushDevices.removeFor([entry.id]);
-      void relay.forgetDevice(entry.id);
-    }
-    retiredListeners.emit(entries.map((entry): RetiredDevice => ({ id: entry.id, apnsToken: entry.apnsToken })));
-  };
   return {
     closeSockets,
-    unregisterPush,
+    retire(entries): void {
+      const steps = cleanupSteps(deps.log);
+      steps.run("close_sockets", null, () => { closeSockets(entries); });
+      unregisterPush(entries, steps);
+      steps.finish();
+    },
     onRetired: retiredListeners.add,
     async retireWithWipe(entries): Promise<void> {
-      closeSockets(entries);
+      const steps = cleanupSteps(deps.log);
+      steps.run("close_sockets", null, () => { closeSockets(entries); });
       await Promise.all(entries.map(async (entry) => wipePush(deps, entry)));
-      unregisterPush(entries);
-      log.info("devices_revoked", { count: entries.length });
+      unregisterPush(entries, steps);
+      deps.log.info("devices_revoked", { count: entries.length });
+      steps.finish();
     },
     onRevoked: revoked.add,
   };
@@ -157,21 +205,23 @@ function createSessionOps({ deps, retirement, master, nodes }: Parts): Pick<Auth
   const { registry } = deps;
   return {
     async authenticate(token, ip, fresh): Promise<Caller> {
+      // Both checks are made again after the Tailscale lookup: a rotation or revoke that finished while it ran counts.
       if (master.matches(token)) {
         await nodes.requireMasterSource(ip, fresh);
-        return { state: "ok", deviceId: MASTER_DEVICE_ID };
+        return master.matches(token) ? { state: "ok", deviceId: MASTER_DEVICE_ID } : { state: "unknown" };
       }
+      const known = registry.find(token);
+      if (known.state !== "ok") return known;
+      const node = await nodes.nodeOf(ip, fresh);
       const result = registry.find(token);
       if (result.state !== "ok") return result;
-      if (!sameNode(await nodes.nodeOf(ip, fresh), result.device)) throw new FardeskError("device_moved", DEVICE_MOVED_MESSAGE);
+      if (!sameNode(node, result.device)) throw new FardeskError("device_moved", DEVICE_MOVED_MESSAGE);
       registry.seen(result.device.id, ip);
       return { state: "ok", deviceId: result.device.id };
     },
     logout(deviceId): void {
       if (deviceId === MASTER_DEVICE_ID) throw new FardeskError("invalid_request", "the pairing token cannot log out");
-      const revoked = registry.logout(deviceId);
-      retirement.closeSockets(revoked);
-      retirement.unregisterPush(revoked);
+      retirement.retire(registry.logout(deviceId));
     },
     devices: (currentId): AuthDeviceList => ({ devices: registry.list(currentId) }),
     attachPush: (deviceId, request): void => {
@@ -186,7 +236,7 @@ function createRevocationOps({ deps, retirement }: Parts): Pick<AuthService, "re
     async revoke(request, caller): Promise<RevokeResult> {
       const { revoked, chained } = registry.revoke(request.device, caller.deviceId);
       const ids = (entries: DeviceEntry[]): string[] => entries.map((entry) => entry.id);
-      deps.audit.record({ event: "devices_revoked", deviceId: caller.deviceId, method: "POST", route: REVOKE_ROUTE, sessionId: null, result: REVOKE_OK, ip: caller.ip, revokedIds: ids(revoked), chainedIds: ids(chained) });
+      deps.audit.record({ event: "devices_revoked", deviceId: caller.deviceId, method: "POST", route: REVOKE_ROUTE, sessionId: null, result: HTTP_OK, ip: caller.ip, revokedIds: ids(revoked), chainedIds: ids(chained) });
       if (chained.length > 0) deps.log.info("pairing_chain_revoked", { count: chained.length, deviceIds: ids(chained).join(",") });
       await retirement.retireWithWipe(revoked);
       return { revoked: revoked.length, chained: chained.length };
@@ -201,7 +251,7 @@ export function createAuthService(deps: AuthDeps): AuthService {
   const now = deps.now;
   const identity = createNodeIdentity({ run: deps.run, commands: deps.tailscaleCommands, now, cacheMs: deps.whoisCacheMs, log: (line) => { deps.log.info(line); } });
   const tailnet = createTailnetGate({ identity, policy: deps.config.pairing, log: deps.log });
-  const nodes = createCallerNodes(identity, { address: deps.config.hubAddress, pin: createHubPin(deps.config.stateDir, now), log: deps.log });
+  const nodes = createCallerNodes(identity, { address: deps.config.hubAddress, pin: createHubPin(deps.config.stateDir, now, deps.log), log: deps.log });
   const parts = { deps, retirement: createRetirement(deps), master, nodes };
   const pairing = createPairOps({ deps, tailnet, master, issueLogin: issueLoginFor(deps) });
   const rotateToken = (callerId: string): void => {

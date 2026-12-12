@@ -21,6 +21,16 @@ describe("diffSections", () => {
     expect(diffSections([edit({ filePath: `${CWD}/a.ts`, structuredPatch: [] })], CWD, 10)).toEqual({ sections: [], truncated: false });
   });
 
+  it("leaves out the no-newline marker without counting it as a line", () => {
+    const lines = [" a", "-b", "\\ No newline at end of file", "+c", "\\ No newline at end of file"];
+    const patch = { filePath: `${CWD}/a.ts`, structuredPatch: [{ oldStart: 4, newStart: 4, lines }] };
+    expect(diffSections([edit(patch)], CWD, 10).sections[0]?.lines).toEqual([
+      { number: 4, sign: " ", text: "a" },
+      { number: 5, sign: "-", text: "b" },
+      { number: 5, sign: "+", text: "c" },
+    ]);
+  });
+
   it("does not report truncation when the lines fit exactly", () => {
     const patch = { filePath: `${CWD}/a.ts`, structuredPatch: [{ oldStart: 1, newStart: 1, lines: ["+a", "+b"] }] };
     expect(diffSections([edit(patch)], CWD, 2).truncated).toBe(false);

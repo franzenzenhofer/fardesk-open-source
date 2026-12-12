@@ -29,9 +29,6 @@ public final class AppModel {
     @ObservationIgnored var updatePlanInputs: [UpdatePlanInput] = []
     /// Every session's feed, outside `state`: an activity row wakes only the screen that shows that session.
     public let feeds = FeedStore()
-    /// The latest end of any machine's notification pause (nil = none); set only when it changes, so the bell
-    /// does not read the whole state.
-    public internal(set) var pausedUntil: Date?
     /// Called when a session's feed changed through a stream row (the pinned Live Activity follows one feed).
     @ObservationIgnored public var onFeedChange: ((SessionRef, SessionFeed) -> Void)?
     /// Called with the id of a request a live stream row has resolved (answered, allowed, denied, expired): the app takes
@@ -112,6 +109,9 @@ public final class AppModel {
     @ObservationIgnored var recentFolderAnswers: [UUID: RecentFolders] = [:]
     /// The helper chat "Fix it" started for each stuck chat, until it reports back (see `FixItReport`).
     var fixHelpers: [SessionRef: FixItWatch] = [:]
+    /// The Fix it of each chat while it starts its helper, and each chat start (resume, fork...) while it runs.
+    @ObservationIgnored var fixItRuns = InFlight<SessionRef>()
+    @ObservationIgnored var chatStarts = InFlight<ChatStart.Key>()
     /// The coordinator's session on the hub machine; nil until it exists. Cached on disk.
     public internal(set) var coordinatorSessionID: String?
     /// The update time of the newest Coordinator answer the owner has seen; nil = never opened. Cached on disk.
@@ -126,6 +126,8 @@ public final class AppModel {
     @ObservationIgnored var updateRun: Task<Void, Never>?
     /// Called after every state change with the new state (cheap: a value copy); the app hands it to the ExtensionWriter.
     @ObservationIgnored public var onStateChange: ((AppState) -> Void)?
+    /// Called once when nobody is logged in any more (logout, wipe, revoke); the app ends every Live Activity at once (#425).
+    @ObservationIgnored public var onLoggedOut: (() -> Void)?
     @ObservationIgnored var startInFlight = false
     /// `stop()` ran and `start()` has not run since: the in-memory state is still good (see `StartKind`).
     @ObservationIgnored var pausedInBackground = false
@@ -136,6 +138,8 @@ public final class AppModel {
     @ObservationIgnored var knownHubName: String?
     /// The hub's current run of failed polls (nil while it answers); see `HubFailureRun`.
     @ObservationIgnored var hubFailureRun: HubFailureRun?
+    /// The order of the hub polls, so an older answer that lands last is dropped (`HubPollOrder`).
+    @ObservationIgnored var hubPolls = HubPollOrder()
     @ObservationIgnored var alertGate = AlertGate()
 
     /// Why nothing answers, when nothing does.
@@ -182,11 +186,13 @@ public final class AppModel {
     @ObservationIgnored var telemetryLoop: Task<Void, Never>?
     /// Hub mode: the one registration with the hub, once per token and choices.
     @ObservationIgnored var pushRegistrationKey: String?
-    /// Direct mode: what this device registers on every machine, and which machines took it (AppModel+Push.swift).
+    /// What this device registers: on every machine in direct mode, which machines took it (AppModel+Push.swift); with
+    /// the hub in hub mode, kept so a registration that did not reach the hub goes again.
     @ObservationIgnored var pushRequest: PushRegistration?
     @ObservationIgnored var pushRegisteredMachines: Set<UUID> = []
     @ObservationIgnored var pushRegistering: Set<UUID> = []
-    @ObservationIgnored var pairInFlight = false
+    /// The pairing that runs: a second `pair(link:)` meanwhile waits for it and reports its outcome (#337).
+    @ObservationIgnored var pairing: Task<PairingOutcome, Never>?
     /// One chain of deliveries per chat: a message goes out after the one sent before it (AppModel+Outbox.swift).
     @ObservationIgnored var deliveryChains: [SessionRef: Task<Void, Never>] = [:]
     /// Chats a `/clear` typed here runs on right now: a message typed meanwhile waits and goes to the new conversation (#246).
@@ -198,6 +204,8 @@ public final class AppModel {
     @ObservationIgnored var sendingWork: [UUID: Task<SendAnswer, any Error>] = [:]
     /// How far the files of each message on its way have gone up; only the ring on the picture reads it.
     public let uploads = UploadProgress()
+    /// The one owner of the relay work (turn on, sync, turn off, cleanup), run in order (R10, AppModel+Relay.swift).
+    public let relayWork = RelayWork()
     /// How often the app went to the background: a send that sees it change ran while the app slept (its time says so).
     @ObservationIgnored var backgroundEntries = 0
     /// Counts the live updates of a chat's feed and of a machine's state; an HTTP answer that was asked for before the

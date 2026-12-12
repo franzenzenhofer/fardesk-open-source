@@ -8,19 +8,27 @@ import SwiftUI
 /// is in relay mode.
 struct RelaySection: View {
     @Environment(AppModel.self) private var model
+    /// The owner's wish. It goes off at once on a turn-off; the cleanup that follows has its own state (`model.relayCleanup`).
     @AppStorage(AppServices.pushRelayEnabledKey) private var enabled = false
     @State private var showsExplanation = false
-    @State private var working = false
+    /// What the last turn-on did.
     @State private var report: RelayReport?
 
+    private var pendingCleanup: RelayReport? { model.relayCleanup.flatMap { $0.cleanupPending ? $0 : nil } }
+
     var body: some View {
-        if AppServices.shared.relayURL != nil, !model.relayMachines.isEmpty || enabled {
+        if AppServices.shared.relayURL != nil, !model.relayMachines.isEmpty || enabled || pendingCleanup != nil {
             Section {
                 Toggle("Notifications through the Fardesk relay", isOn: toggle)
-                    .disabled(working)
+                    .disabled(model.relayIsWorking)
                     .accessibilityIdentifier("relay-toggle")
-                if working { Spinner() }
+                if model.relayIsWorking { Spinner() }
                 if let report { RelayReportLines(report: report) }
+                if let pendingCleanup {
+                    RelayCleanupLines(report: pendingCleanup, working: model.relayIsWorking) {
+                        Task { await AppServices.shared.resumeRelayCleanup() }
+                    }
+                }
             } footer: {
                 SettingsFooter("Your computers have no push key. The relay delivers their notifications, sealed so only this phone can read them.")
             }
@@ -41,24 +49,19 @@ struct RelaySection: View {
     }
 
     private func turnOn() {
-        working = true
+        enabled = true
         Task {
-            enabled = true
             let result = await AppServices.shared.syncRelay()
             report = result
             if result.registered.isEmpty { enabled = false }
-            working = false
         }
     }
 
+    /// The wish goes off at once (inside `stopRelay`); what the cleanup leaves shows up as `model.relayCleanup`.
     private func turnOff() {
-        working = true
-        Task {
-            await AppServices.shared.stopRelay()
-            enabled = false
-            report = nil
-            working = false
-        }
+        enabled = false
+        report = nil
+        Task { await AppServices.shared.stopRelay() }
     }
 }
 
@@ -70,6 +73,21 @@ private struct RelayReportLines: View {
             Text("On for: \(report.registered.joined(separator: ", "))").font(.body)
         }
         ForEach(report.failures, id: \.self) { Text($0).font(.body) }
+    }
+}
+
+/// A turn-off that could not remove everything yet: what is missing, and Retry. Retry never turns notifications on.
+private struct RelayCleanupLines: View {
+    let report: RelayReport
+    let working: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        Text("Not everything is removed yet.").font(.body)
+        ForEach(report.failures, id: \.self) { Text($0).font(.body) }
+        Button("Retry", action: retry)
+            .disabled(working)
+            .accessibilityIdentifier("relay-cleanup-retry")
     }
 }
 
@@ -95,10 +113,10 @@ private struct RelayExplanationSheet: View {
                     }
                     Text("It also keeps a list of these registrations, at most 8, under a fingerprint of the push address.")
                     Text("How long").font(.headline)
-                    Text("A registration is deleted when you turn this off, when Apple says the push address no longer works, or after 180 days without use. The list goes 180 days after the last registration. Counts for the limits go at most 25 hours after their last use.")
+                    Text("A registration is deleted when you turn this off (a removal that fails is tried again), when Apple says the push address no longer works, or after 180 days without use. The list goes 180 days after the last registration. Counts for the limits go at most 25 hours after their last use.")
                     Text("What it never sees").font(.headline)
                     Text("Titles, texts, chat names and folders. Each computer seals them with a key that only it and this phone have. While it passes a notification on, it sees its kind (such as a question) and the chat's id, and keeps neither.")
-                    Text("Turning this off deletes the registrations at the relay and the keys on this phone.")
+                    Text("Turning this off removes the registrations at the relay and the keys on this phone. What cannot be removed at once is tried again.")
                     Button("Turn on") {
                         dismiss()
                         turnOn()

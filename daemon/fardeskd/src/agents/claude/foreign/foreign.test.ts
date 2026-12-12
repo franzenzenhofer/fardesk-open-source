@@ -4,11 +4,11 @@ import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCommand, runCommandWithInput } from "../../../config/bind.js";
-import { FardeskError } from "../../../core/errors.js";
 import { isProcessAlive } from "../../../core/processes.js";
 import { makeTempDir, sleep, waitUntil, waitUntilAsync } from "../../../../test/support/env.js";
+import { rejected } from "../../../../test/support/errors.js";
 import { writeWrapper } from "../../../../test/support/terminals.js";
-import { BUSY_CONFIRM_MS, confirmDelivery, waitForDelivery } from "./delivery.js";
+import { BUSY_CONFIRM_MS, confirmDelivery, outcomeOf, waitForOutcome } from "./delivery.js";
 import { INBOX_FROM_LABEL, postToInbox } from "./inbox.js";
 import { startedBefore } from "./processIdentity.js";
 import { sendEscape, sendText } from "./tmux.js";
@@ -19,13 +19,9 @@ const TMUX = writeWrapper().binary;
 const POLL_MS = 10;
 
 async function expectFardeskError(promise: Promise<unknown>, code: string, fragment: string): Promise<void> {
-  const error = await promise.then(
-    () => undefined,
-    (caught: unknown) => caught,
-  );
-  expect(error).toBeInstanceOf(FardeskError);
-  expect((error as FardeskError).code).toBe(code);
-  expect((error as FardeskError).message).toContain(fragment);
+  const error = await rejected(promise);
+  expect(error.code).toBe(code);
+  expect(error.message).toContain(fragment);
 }
 
 describe("postToInbox", () => {
@@ -81,7 +77,45 @@ describe("postToInbox", () => {
   });
 });
 
-describe("waitForDelivery", () => {
+describe("postToInbox to an inbox that accepts and never reads nor closes (#310)", () => {
+  const DEADLINE_MS = 400;
+  const LARGE_CHARS = 8 * 1024 * 1024;
+  let owner: ChildProcess | undefined;
+
+  afterEach(() => {
+    owner?.kill("SIGKILL");
+    owner = undefined;
+  });
+
+  // The server runs in a process of its own, so every pipe handle of this process is a client socket of the send.
+  async function startSilentInbox(): Promise<string> {
+    const socketPath = join(makeTempDir(), "silent.sock");
+    const script = `const held=[];require("node:net").createServer({allowHalfOpen:true,pauseOnConnect:true},(c)=>{held.push(c)}).listen(${JSON.stringify(socketPath)})`;
+    owner = spawn(process.execPath, ["-e", script], { stdio: "ignore" });
+    await waitUntil(() => existsSync(socketPath));
+    return socketPath;
+  }
+
+  const pipes = (): number => process.getActiveResourcesInfo().filter((name) => name === "PipeWrap").length;
+
+  it("releases the client socket after a short send", async () => {
+    const socketPath = await startSilentInbox();
+    const before = pipes();
+    await postToInbox({ socketPath, text: "short", from: INBOX_FROM_LABEL, deadlineMs: DEADLINE_MS });
+    await waitUntil(() => pipes() === before, DEADLINE_MS);
+  });
+
+  it("ends a send that cannot be flushed by its deadline and releases the socket", async () => {
+    const socketPath = await startSilentInbox();
+    const before = pipes();
+    const started = Date.now();
+    await expectFardeskError(postToInbox({ socketPath, text: "x".repeat(LARGE_CHARS), from: INBOX_FROM_LABEL, deadlineMs: DEADLINE_MS }), "unsupported", "did not take the message");
+    expect(Date.now() - started).toBeLessThan(DEADLINE_MS * 3);
+    await waitUntil(() => pipes() === before, DEADLINE_MS);
+  });
+});
+
+describe("waitForOutcome", () => {
   const user = (content: unknown): string => JSON.stringify({ type: "user", message: { content } });
 
   function fileReader(path: string): () => string[] {
@@ -94,7 +128,7 @@ describe("waitForDelivery", () => {
     };
   }
 
-  it("resolves true when a matching line is appended later (string and block content)", async () => {
+  it("resolves delivered when a matching line is appended later (string and block content)", async () => {
     const file = join(makeTempDir(), "t.jsonl");
     writeFileSync(file, "");
     const reader = fileReader(file);
@@ -104,15 +138,23 @@ describe("waitForDelivery", () => {
     setTimeout(() => {
       appendFileSync(file, `${user([{ type: "image" }, "str", null, { type: "text", text: "a needle b" }])}\n`);
     }, 60);
-    expect(await waitForDelivery({ readLines: reader, text: "needle", timeoutMs: 2000, pollMs: POLL_MS })).toBe(true);
+    expect(await waitForOutcome({ readLines: reader, text: "needle", timeoutMs: 2000, pollMs: POLL_MS })).toBe("delivered");
     const second = join(makeTempDir(), "t2.jsonl");
     writeFileSync(second, `${user("has needle inside")}\n`);
-    expect(await waitForDelivery({ readLines: fileReader(second), text: "needle", timeoutMs: 500, pollMs: POLL_MS })).toBe(true);
+    expect(await waitForOutcome({ readLines: fileReader(second), text: "needle", timeoutMs: 500, pollMs: POLL_MS })).toBe("delivered");
   });
 
-  it("resolves false on timeout when nothing matches", async () => {
+  it("does not count a short message as delivered when it is only part of a longer word (DCB-13)", () => {
+    const enqueue = (content: string): string => JSON.stringify({ type: "queue-operation", operation: "enqueue", content });
+    expect(outcomeOf([user("book the table"), user([{ type: "text", text: "tokens" }]), enqueue("broken")], "ok")).toBeNull();
+    expect(outcomeOf([user("Another Claude session sent a message:\nok\n\nThis came from another Claude session")], "ok")).toBe("delivered");
+    expect(outcomeOf([user("<pasted_content id=\"1\">ok</pasted_content id=\"1\">")], "ok")).toBe("delivered");
+    expect(outcomeOf([enqueue("ok")], "ok")).toBe("queued");
+  });
+
+  it("resolves null on timeout when nothing matches", async () => {
     const lines = [user(["no-array-text"]), user({ weird: true }), user([{ type: "text", text: 5 }]), JSON.stringify({ type: "user" })];
-    expect(await waitForDelivery({ readLines: () => lines, text: "needle", timeoutMs: 60, pollMs: POLL_MS })).toBe(false);
+    expect(await waitForOutcome({ readLines: () => lines, text: "needle", timeoutMs: 60, pollMs: POLL_MS })).toBeNull();
   });
 });
 

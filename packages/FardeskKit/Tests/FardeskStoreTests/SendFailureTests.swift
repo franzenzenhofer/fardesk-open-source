@@ -32,6 +32,9 @@ struct SendFailureTests {
         (FardeskAPIError.decoding("HTTP 502 without a contract error body"), .unreadableAnswer, .giveUp),
         (FardeskAPIError.insecureAddress(URL(string: "https://example.com")!), .notOnTailnet, .giveUp),
         (CocoaError(.fileReadNoSuchFile), .unreadableFile, .giveUp),
+        // A link error that no client wrapped is still a link error (SFO-11), not a file that cannot be read.
+        (URLError(.timedOut), .timeout, .tryAgain),
+        (URLError(.networkConnectionLost), .linkLost, .tryAgain),
         (URLError(.cancelled), .cancelled, .giveUp),
         (CancellationError(), .cancelled, .giveUp),
     ]
@@ -42,6 +45,15 @@ struct SendFailureTests {
         let failure = SendFailure(row.error)
         #expect(failure == row.failure)
         #expect(failure.next(afterAttempt: 1) == row.next)
+    }
+
+    @Test("An error of no known kind is named as unexpected with its code, never as a file that cannot be read")
+    func anUnknownErrorIsUnexpected() {
+        let error = AppStateError.unknownMachine(UUID())
+        let failure = SendFailure(error)
+        #expect(failure == .unexpected(code: error.telemetryCode))
+        #expect(failure.next(afterAttempt: 1) == .giveUp)
+        #expect(failure.words == "an unexpected error, \(error.telemetryCode)")
     }
 
     @Test("A not-found right after the coordinator started the session is the session still starting")

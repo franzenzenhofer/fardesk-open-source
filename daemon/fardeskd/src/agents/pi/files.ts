@@ -56,10 +56,11 @@ function filesAtRoot(home: PiHome, name: string, onSkip: OnSkip): PiFile[] {
 }
 
 /**
- * The newest `limit` session files of a home. A home that does not exist lists nothing (pi was never run there); a home
- * whose own folder cannot be read throws, and one unreadable folder or file inside it only goes to `onSkip`.
+ * The newest `limit` session files of a home, plus every file `keep` names (the chats Fardesk runs: their pi lives, so
+ * they stay listed whatever the history limit says). A home that does not exist lists nothing (pi was never run there); a
+ * home whose own folder cannot be read throws, and one unreadable folder or file inside it only goes to `onSkip`.
  */
-export function listSessionFiles(home: PiHome, limit: number, onSkip: OnSkip): PiFile[] {
+export function listSessionFiles(home: PiHome, limit: number, onSkip: OnSkip, keep: (path: string) => boolean = () => false): PiFile[] {
   const files = namesIn(home.sessionsDir).flatMap((name) => SESSION_FILE.test(name) ? filesAtRoot(home, name, onSkip) : filesOfFolder(home, name, onSkip));
-  return files.toSorted((a, b) => b.mtimeMs - a.mtimeMs).slice(0, limit);
+  return files.toSorted((a, b) => b.mtimeMs - a.mtimeMs).filter((file, index) => index < limit || keep(file.path));
 }

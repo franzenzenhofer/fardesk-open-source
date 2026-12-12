@@ -79,7 +79,7 @@ function refresh(parts: Parts, full: boolean): void {
 export function createCodexSessionSource(deps: StoreDeps, writes: CodexWrites = READ_ONLY_WRITES): SessionSource | null {
   const homes = deps.codexHomes;
   if (homes === undefined) return null;
-  const reader = createCodexSource({ homes: () => homes, limit: deps.limits.maxEnded, recentMs: CODEX_RECENT_MS, scanMs: deps.transcriptScanMs ?? 0, now: deps.now ?? Date.now });
+  const reader = createCodexSource({ homes: () => homes, limit: deps.limits.maxEnded, recentMs: CODEX_RECENT_MS, scanMs: deps.transcriptScanMs ?? 0, now: deps.now ?? Date.now, log: deps.log });
   const parts: Parts = { deps, reader, entries: new Map(), writes };
   return {
     refresh: (full): void => { refresh(parts, full); },

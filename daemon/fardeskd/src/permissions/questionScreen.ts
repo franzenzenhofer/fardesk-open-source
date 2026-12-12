@@ -17,6 +17,7 @@
 // also prints the question's words above the prompt: words alone never count, only the dialog's own frame.
 
 import type { Activity } from "../contract/schema.js";
+import { CANCEL_FOOTER } from "./dialogScreen.js";
 
 type QuestionActivity = Extract<Activity, { kind: "question" }>;
 
@@ -24,7 +25,6 @@ type QuestionActivity = Extract<Activity, { kind: "question" }>;
 export type QuestionMark = { header: string; question: string };
 
 const FOOTER_SELECT = "Enter to select";
-const FOOTER_CANCEL = "Esc to cancel";
 /** The tab line of the dialog: an open, answered or submit box before each header. */
 const TAB_SIGNS = /[☐☒✔]/;
 const RULE = /^\s*─{8,}\s*$/;
@@ -50,7 +50,7 @@ type Dialog = { lines: string[]; tab: number; firstOption: number; footer: numbe
 /** The question dialog that is the last thing on the screen, or null: its footer, its tab line and its first option. */
 function openDialog(screen: string): Dialog | null {
   const lines = screen.split("\n");
-  const footer = lines.findLastIndex((line) => line.includes(FOOTER_SELECT) && line.includes(FOOTER_CANCEL));
+  const footer = lines.findLastIndex((line) => line.includes(FOOTER_SELECT) && CANCEL_FOOTER.test(line));
   if (footer < 0 || lines.slice(footer + 1).some((line) => line.trim() !== "")) return null;
   const tab = lines.slice(0, footer).findLastIndex((line, index) => TAB_SIGNS.test(line) && RULE.test(lines[index - 1] ?? ""));
   if (tab < 0) return null;
@@ -96,5 +96,5 @@ export function emptyPromptShown(screen: string): boolean {
   const lines = screen.split("\n");
   const prompt = lines.findLastIndex((line, index) => line.trim() === PROMPT && isRule(lines[index - 1]) && isRule(lines[index + 1]));
   if (prompt < 0) return false;
-  return !lines.slice(prompt).some((line) => line.includes(FOOTER_CANCEL));
+  return !lines.slice(prompt).some((line) => CANCEL_FOOTER.test(line));
 }

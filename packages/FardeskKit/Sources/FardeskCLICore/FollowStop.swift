@@ -24,7 +24,8 @@ enum FollowStop: Sendable, Equatable {
     static let defaultTimeout: TimeInterval = 600
 
     /// Short idle gaps between tool calls do not end a turn: only a waiting session, a settled idle/ended
-    /// session whose newest row is assistant text, or the hard timeout does.
+    /// session whose newest row is assistant text, or the hard timeout does. A status a newer daemon added (`unknown`)
+    /// counts as working: it is no proof the turn ended.
     static func decide(
         status: SessionStatus,
         lastRowKind: FollowRowKind,
@@ -34,7 +35,7 @@ enum FollowStop: Sendable, Equatable {
         timeout: TimeInterval = defaultTimeout
     ) -> FollowStop {
         if status == .waiting { return .needsYou }
-        if status != .working, lastRowKind == .assistantText,
+        if status != .working, status != .unknown, lastRowKind == .assistantText,
            let since = nonWorkingSince, now.timeIntervalSince(since) >= settleTime { return .turnEnded }
         return now.timeIntervalSince(startedAt) >= timeout ? .timedOut : .keepGoing
     }

@@ -8,9 +8,7 @@ public enum OlderChats {
     /// The sessions of `all` that are not in `listed`, never the coordinator's own, newest first.
     public static func older(all: [SessionSummary], listed: [SessionSummary]) -> [SessionSummary] {
         let shown = Set(listed.map(\.id))
-        return all
-            .filter { !shown.contains($0.id) && !$0.isCoordinatorSession }
-            .sorted { $0.updatedAt != $1.updatedAt ? $0.updatedAt > $1.updatedAt : $0.id < $1.id }
+        return SessionOrdering.newestFirst(all.filter { !shown.contains($0.id) && !$0.isCoordinatorSession })
     }
 
     /// The older chats of one machine: `all` (its last read) plus the stopped chats its list leaves out, which are

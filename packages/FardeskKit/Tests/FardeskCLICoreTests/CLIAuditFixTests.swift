@@ -7,16 +7,6 @@ import Testing
 
 /// The CLI findings of the 2026-11-16 audit (F6, F7, F8).
 struct CLIAuditFixTests {
-    /// A CLI paired with a REAL hub (hub set, one pairing link), for the tests that need hub mode.
-    private func withHubCLI(_ body: (CLIHarness, HubRig) async throws -> Void) async throws {
-        try await HubRig.with { rig in
-            let cli = try CLIHarness()
-            _ = await cli.run(["hub", "--set", rig.hub.url.absoluteString])
-            _ = await cli.run(["pair", try await PairingLinks.make(for: rig.hub, name: HubRig.hubName, hub: true)])
-            try await body(cli, rig)
-        }
-    }
-
     @Test func userMistakesAreUsageErrorsWithAPlainSentence() async throws {
         try await CLIHarness.withPairedDaemon { cli, _ in
             let session = await cli.run(["stop", "nosuchsession"])
@@ -56,7 +46,7 @@ struct CLIAuditFixTests {
         let set = await plain.run(["hub", "--set", "http://100.64.0.10:4780", "--json"])
         #expect(set.outText == #"{"hub":"http://100.64.0.10:4780"}"#)
 
-        try await withHubCLI { cli, _ in
+        try await CLIHarness.withHubCLI { cli, _ in
             let result = await cli.run(["hub", "--json"])
             let state = try FardeskJSON.makeDecoder().decode(HubState.self, from: Data(result.outText.utf8))
             #expect(result.status == 0 && state.hub == HubRig.hubName)
@@ -66,7 +56,7 @@ struct CLIAuditFixTests {
     }
 
     @Test func reportingAnErrorInHubModeNeedsNoMachine() async throws {
-        try await withHubCLI { cli, _ in
+        try await CLIHarness.withHubCLI { cli, _ in
             let reported = await cli.run(["errors", "--report", "audit probe"])
             #expect(reported.status == 0 && reported.outText == "Reported", "\(reported.errText)")
             let listed = try await cli.wait(["errors"]) { $0.outText.contains("audit probe") }
@@ -85,7 +75,7 @@ struct CLIAuditFixTests {
     }
 
     @Test func eventsHideTheHelpRunsOfTheCLIUnlessAll() async throws {
-        try await withHubCLI { cli, _ in
+        try await CLIHarness.withHubCLI { cli, _ in
             _ = await cli.run(["--help"])
             _ = await cli.run(["machines", "--help"])
             _ = await cli.run(["machines"])

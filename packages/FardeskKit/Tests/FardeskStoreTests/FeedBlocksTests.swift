@@ -77,4 +77,21 @@ struct FeedBlocksTests {
             #expect(line.shortStatusLabel.count <= 9 && line.shortStatusLabel.count <= line.statusLabel.count)
         }
     }
+
+    /// #342: a working chat the daemon marks stalled said "No progress for 7 min" on the list but "Working" in the chat
+    /// header and the Live Activity. Every place says the same now.
+    @Test func aStalledChatSaysTheSameOnTheListInTheHeaderAndInTheLiveActivity() throws {
+        let since = Date.now.addingTimeInterval(-(7 * 60 + 5))
+        let format = ISO8601DateFormatter()
+        format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let stalled = try Fixtures.session("working", overriding: ["stalledSince": format.string(from: since)])
+        let words = StallWords.state(minutes: 7)
+
+        #expect(SessionRowModel(session: stalled, now: .now).preview.hasPrefix(words), "the list row")
+        #expect(SessionPresentation(session: stalled, now: .now).statusLabel == words)
+        let header = SessionHeaderLine(session: stalled, machineName: "Mac", homeTag: nil)
+        #expect(header.statusLabel == words, "the chat header")
+        #expect(header.shortStatusLabel == "Stalled" && header.shortStatusLabel.count <= 9, "and its narrow form")
+        #expect(LiveActivityContent(session: stalled, machineName: "Mac", lastToolTitle: nil).statusLabel == words, "the Live Activity")
+    }
 }

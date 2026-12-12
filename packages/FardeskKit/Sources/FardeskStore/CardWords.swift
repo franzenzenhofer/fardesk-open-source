@@ -24,6 +24,10 @@ public enum CardWords {
     public static let dismiss = "Dismiss"
 
     // Sentences
+    /// The question before an Allow of a request that looks destructive, on the card and in the notification that
+    /// says why a banner Allow did nothing.
+    public static let looksDestructive = "This looks destructive."
+    public static let looksDestructiveOpenApp = "\(looksDestructive) Open Fardesk to confirm."
     /// Said only on a card that shows the Fix it button (`CardFace`, tested in `CardFaceTests`).
     public static let tapFixIt = "Tap Fix it to have a new Claude check."
     /// The line under every wait at the computer that cannot be answered from here (STATES.md S5b, S5c).

@@ -21,18 +21,20 @@ describe("attention dismissals", () => {
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ dismissed: [{ sessionId: "s1", attentionId: "w1" }] });
   });
 
-  it("forgets a dismissal once its wait is over: the chat waits for something else, nothing, or is gone", () => {
+  it("forgets a dismissal once its wait is over: the chat waits for something else, nothing, or is gone; keeps it for a chat that exists unread", () => {
     const path = fileIn();
     const store = createAttentionDismissals(path);
     store.dismiss("same", "w1");
     store.dismiss("newer", "w1");
     store.dismiss("over", "w1");
     store.dismiss("gone", "w1");
-    store.keepCurrent(new Map([["same", "w1"], ["newer", "w2"], ["over", undefined]]));
+    store.dismiss("unread", "w1");
+    store.keepCurrent(new Map([["same", "w1"], ["newer", "w2"], ["over", undefined]]), new Set(["same", "newer", "over", "unread"]));
     expect(store.isDismissed("same", "w1")).toBe(true);
     expect(store.isDismissed("newer", "w1")).toBe(false);
     expect(store.isDismissed("over", "w1")).toBe(false);
     expect(store.isDismissed("gone", "w1")).toBe(false);
+    expect(store.isDismissed("unread", "w1")).toBe(true);
     expect(createAttentionDismissals(path).isDismissed("newer", "w1")).toBe(false);
   });
 
@@ -42,7 +44,7 @@ describe("attention dismissals", () => {
     store.dismiss("s1", "w1");
     writeFileSync(path, JSON.stringify({ dismissed: [{ sessionId: "s1", attentionId: "w1" }] }));
     const before = readFileSync(path, "utf8");
-    store.keepCurrent(new Map([["s1", "w1"]]));
+    store.keepCurrent(new Map([["s1", "w1"]]), new Set(["s1"]));
     store.dismiss("s1", "w1");
     expect(readFileSync(path, "utf8")).toBe(before);
   });

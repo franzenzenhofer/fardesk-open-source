@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { hubConfig } from "../../test/support/hubRig.js";
 import { startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
-import { waitUntil } from "../../test/support/env.js";
+import { sleep, waitUntil } from "../../test/support/env.js";
 import { startInbox } from "../../test/support/inboxServer.js";
 import type { InboxServer } from "../../test/support/inboxServer.js";
 
@@ -31,7 +31,7 @@ describe("message through the hub", () => {
     const path = `/m/Peer%20A/v1/sessions/${sessionId}/message`;
     let first = await hub.call("POST", path, { text: "go on", clientMessageId: "hub-1" });
     for (let attempt = 0; attempt < 100 && first.status === 503; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await sleep(50);
       first = await hub.call("POST", path, { text: "go on", clientMessageId: "hub-1" });
     }
     expect(first.status).toBe(200);

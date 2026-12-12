@@ -45,21 +45,41 @@ public func waitUntil(
     return false
 }
 
-/// What the built daemon in daemon/fardeskd/dist can do, so tests of newer routes can skip with a reason.
-public enum DaemonCapabilities {
-    /// The built daemon has the /v1/auth routes.
-    public static var hasAuth: Bool {
-        ["dist/server/authRoutes.js", "dist/cli/authCommands.js"].allSatisfy {
-            FileManager.default.fileExists(atPath: RepoPaths.daemon.appending(path: $0).path)
-        }
+/// A condition a test waited for that never held: the test fails once, and the error names the condition.
+public struct WaitTimedOut: Error, CustomStringConvertible {
+    public let what: String
+    public let timeout: Duration
+
+    public init(what: String, timeout: Duration) {
+        self.what = what
+        self.timeout = timeout
     }
 
+    public var description: String { "waited \(timeout) for \(what), it never happened" }
+}
+
+/// Polls `condition` on the main actor until it holds; throws `WaitTimedOut` naming `what` when the time is up.
+/// Main-actor tests call it directly, without wrapping the check in `MainActor.run`.
+@MainActor
+public func eventually(
+    _ what: String,
+    timeout: Duration = .seconds(10),
+    every interval: Duration = .milliseconds(10),
+    _ condition: @MainActor () async throws -> Bool
+) async throws {
+    let deadline = ContinuousClock.now + timeout
+    while try await !condition() {
+        guard ContinuousClock.now < deadline else { throw WaitTimedOut(what: what, timeout: timeout) }
+        try await Task.sleep(for: interval)
+    }
+}
+
+/// What the built daemon in daemon/fardeskd/dist can do, so tests of newer routes can skip with a reason.
+public enum DaemonCapabilities {
     /// The tests run against this checkout's daemon build, not against an older release (the cross-version gate sets
     /// FARDESK_TEST_DAEMON_MAIN). A test of a route or feature the previous release does not have is enabled only here:
     /// the app does not call it on a machine without the feature (docs/VERSIONING.md, section 4).
     public static let isCurrentBuild = (ProcessInfo.processInfo.environment["FARDESK_TEST_DAEMON_MAIN"] ?? "").isEmpty
 
     public static let newerThanPreviousReleaseReason: Comment = "a route of a release newer than the daemon under test (cross-version gate)"
-
-    public static let authSkipReason: Comment = "the built daemon (daemon/fardeskd/dist) has no /v1/auth routes yet"
 }

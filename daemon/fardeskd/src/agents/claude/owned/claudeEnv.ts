@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { FardeskError, errorMessage } from "../../../core/errors.js";
+import { errorCode } from "../../../core/processes.js";
 
 /** Claude Code reads its home (sessions, transcripts, login) from this variable; unset means `~/.claude`. */
 export const CLAUDE_CONFIG_ENV = "CLAUDE_CONFIG_DIR";
@@ -16,13 +18,18 @@ type Env = Readonly<Record<string, string | undefined>>;
 /** Reads the token file of a home; null when there is none or it is empty. */
 export type TokenReader = (claudeHome: string) => string | null;
 
+/** A token file that is there and cannot be read throws: taking it for "no token" would run the chat on another account. */
 export const readHomeToken: TokenReader = (claudeHome) => {
+  const path = join(claudeHome, HOME_TOKEN_FILE);
+  let text: string;
   try {
-    const token = readFileSync(join(claudeHome, HOME_TOKEN_FILE), "utf8").trim();
-    return token === "" ? null : token;
-  } catch {
-    return null;
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") return null;
+    throw new FardeskError("internal", `the token file ${path} cannot be read (${errorMessage(error)}): fix its permissions or move it away, then try again`);
   }
+  const token = text.trim();
+  return token === "" ? null : token;
 };
 
 /**

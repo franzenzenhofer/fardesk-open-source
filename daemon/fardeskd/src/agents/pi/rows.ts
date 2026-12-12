@@ -19,14 +19,16 @@ export type RowInput = {
 const SUBJECT_MAX = 48;
 const PATH_ARGS: readonly string[] = ["path", "file_path", "file"];
 const SUBJECT_ARGS: readonly string[] = [...PATH_ARGS, "pattern", "query", "command"];
-const WRITE_VERBS: Readonly<Record<string, string>> = { edit: "Edited", write: "Wrote" };
-const VERBS: Readonly<Record<string, readonly [string, string]>> = {
-  bash: ["Running", "Ran"],
-  read: ["Reading", "Read"],
-  grep: ["Searching", "Searched"],
-  find: ["Finding", "Found"],
-  ls: ["Listing", "Listed"],
-};
+// Maps, not object literals: a tool name comes from the session file, and one named like a member of every object
+// ("constructor") must not find that member.
+const WRITE_VERBS: ReadonlyMap<string, string> = new Map([["edit", "Edited"], ["write", "Wrote"]]);
+const VERBS: ReadonlyMap<string, readonly [string, string]> = new Map([
+  ["bash", ["Running", "Ran"]],
+  ["read", ["Reading", "Read"]],
+  ["grep", ["Searching", "Searched"]],
+  ["find", ["Finding", "Found"]],
+  ["ls", ["Listing", "Listed"]],
+]);
 const DEFAULT_VERBS: readonly [string, string] = ["Using", "Used"];
 
 const argOf = (call: Call, names: readonly string[]): string | null => names.map((name) => asStr(call.args[name])).find((value) => value !== null && value !== "") ?? null;
@@ -46,7 +48,7 @@ function statusOf(call: Call, input: RowInput): ToolActivity["status"] {
 
 function toolRow(call: Call, stamp: { id: string; ts: string }, input: RowInput): ToolActivity {
   const status = statusOf(call, input);
-  const [ing, past] = VERBS[call.tool] ?? DEFAULT_VERBS;
+  const [ing, past] = VERBS.get(call.tool) ?? DEFAULT_VERBS;
   const subject = subjectOf(call);
   const title = { running: `${ing} ${subject}...`, ok: `${past} ${subject}`, error: `Failed: ${past.toLowerCase()} ${subject}` }[status];
   return { ...stamp, kind: "tool", tool: call.tool, title, status, hasDetail: false, durationMs: input.results.get(call.id)?.durationMs ?? null };
@@ -54,14 +56,14 @@ function toolRow(call: Call, stamp: { id: string; ts: string }, input: RowInput)
 
 /** A file the call wrote, relative to the chat's folder; null for every other call. */
 function writtenFile(call: Call, cwd: string): string | null {
-  const path = WRITE_VERBS[call.tool] === undefined ? null : argOf(call, PATH_ARGS);
+  const path = WRITE_VERBS.get(call.tool) === undefined ? null : argOf(call, PATH_ARGS);
   return path === null ? null : relativeToCwd(path, cwd);
 }
 
 function callRow(call: Call, ts: string, input: RowInput): Activity {
   const stamp = { id: `pi-${call.id}`, ts };
   const file = writtenFile(call, input.cwd);
-  const verb = WRITE_VERBS[call.tool];
+  const verb = WRITE_VERBS.get(call.tool);
   if (file === null || verb === undefined || input.results.get(call.id)?.error !== false) return toolRow(call, stamp, input);
   return { ...stamp, kind: "files", title: `${verb} ${baseName(file)}`, changed: [file] };
 }

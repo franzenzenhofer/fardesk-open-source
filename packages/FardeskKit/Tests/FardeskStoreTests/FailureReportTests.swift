@@ -3,6 +3,7 @@ import FardeskDemo
 import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
+import FardeskTestDaemon
 import Foundation
 import Testing
 
@@ -30,10 +31,6 @@ struct FailureReportTests {
         return (model, studio, calls)
     }
 
-    private func waitFor(_ what: String, _ condition: () -> Bool) async throws {
-        try await flow.waitFor(what, condition)
-    }
-
     /// A Pi chat on the Studio whose start the demo refuses with a failure record.
     private func failedStart(_ model: AppModel, on studio: UUID) async throws -> (SessionRef, FailureContext) {
         var draft = NewSessionDraft()
@@ -42,7 +39,7 @@ struct FailureReportTests {
         draft.choose(agent: "pi")
         let ref = model.createChat(draft.request(homeChoices: [], agents: model.newChatAgents(on: studio)), on: studio, draft: draft)
         _ = await model.submit(OutgoingMessage(text: "Add a footer"), to: ref)
-        try await waitFor("the failed start") { model.newChatFailure(ref)?.context != nil }
+        try await eventually("the failed start") { model.newChatFailure(ref)?.context != nil }
         return (ref, try #require(model.newChatFailure(ref)?.context))
     }
 
@@ -79,7 +76,9 @@ struct FailureReportTests {
         let reason = "refused: Authorization: Bearer \(token) token=\(token)x \(String(repeating: "z", count: 400))"
         let text = FailureReportText.text(Self.failure(reason: reason), forCoordinator: true, app: Self.identity, tappedAt: Self.failedAt)
         #expect(!text.contains(token) && !text.contains("a1b2c3d4a1b2c3d4"))
-        #expect(text.contains("Bearer [redacted]"))
+        // The daemon's rule (failures/build.test.ts): the whole authorization value goes, its "Bearer" with it.
+        #expect(text.contains("Authorization: [redacted]") && text.contains("token=[redacted]"))
+        #expect(FailureReportText.clean("sent Bearer \(token) on") == "sent Bearer [redacted] on")
         let shown = text.components(separatedBy: "\n").first { $0.hasPrefix("The app showed:") } ?? ""
         #expect(shown.count <= "The app showed: ".count + FailureReportText.maxReason)
         let starting = FailureContext(
@@ -190,7 +189,7 @@ struct FailureReportTests {
         #expect(model.reportedChat(for: failure) == helper)
         #expect(await model.reportFailure(failure) == .reported(helper))
         #expect(calls.count("new") == starts + 1, "a second tap sends nothing")
-        try await waitFor("the helper is listed under its name") {
+        try await eventually("the helper is listed under its name") {
             model.sessionOrBrowsed(helper)?.label.name == "Report: could not create the chat"
         }
     }
@@ -207,7 +206,7 @@ struct FailureReportTests {
         // Later: the Studio's live connection says hello again.
         let world = try #require(model.demo)
         model.apply(try world.hello(for: studio), from: studio)
-        try await waitFor("the kept report is sent") { model.reportedChat(for: failure) != nil }
+        try await eventually("the kept report is sent") { model.reportedChat(for: failure) != nil }
         #expect(calls.count("new") == starts + 1 && model.failureReports.kept.isEmpty)
         #expect(model.configuration.cache.loadFailureReports().state(of: failure.failureId) == model.failureReports.state(of: failure.failureId))
     }
@@ -218,5 +217,32 @@ struct FailureReportTests {
         let failure = model.failureContext(failureId: nil, machineID: studio, action: "load the chat", surface: .step, chat: nil, reason: "x") {}
         #expect(model.failureWays(for: failure) == [.tryAgain])
         #expect(await model.reportFailure(failure) == nil && calls.count("new") == 0)
+    }
+}
+
+/// #335: the phone's cleaner removes the same made-up secrets as the daemon's failure redaction and bug report scrubber
+/// (one shared list, daemon/fardeskd/test/fixtures/secrets/samples.json, kept in pieces so no tracked file holds one whole).
+struct FailureReportSecretTests {
+    private struct Samples: Decodable {
+        struct Sample: Decodable {
+            let name: String
+            let prefix: String
+            let pieces: [String]
+        }
+
+        let samples: [Sample]
+    }
+
+    @Test func theCleanerRemovesEverySharedSecretSample() throws {
+        let data = try Data(contentsOf: RepoPaths.fixtures.appending(path: "secrets/samples.json"))
+        let samples = try JSONDecoder().decode(Samples.self, from: data).samples
+        #expect(!samples.isEmpty)
+        for sample in samples {
+            let cleaned = FailureReportText.clean("refused: \(sample.prefix)\(sample.pieces.joined()) at the start")
+            #expect(cleaned.contains("[redacted]"), "\(sample.name)")
+            for piece in sample.pieces {
+                #expect(!cleaned.contains(piece), "\(sample.name) keeps \(piece)")
+            }
+        }
     }
 }

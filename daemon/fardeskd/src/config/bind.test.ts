@@ -1,6 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { FardeskError } from "../core/errors.js";
+import { waitUntil } from "../../test/support/env.js";
+import { rejected } from "../../test/support/errors.js";
+import { within } from "../agents/codex/turns.js";
+import { isProcessAlive } from "../core/processes.js";
 import { COMMAND_TIMEOUT_MS, ERROR_TAIL_CHARS, createRunCommand, resolveBindAddress, runCommand, spawnOwned } from "./bind.js";
 import { CONFIG_DEFAULTS, type Config } from "./config.js";
 
@@ -93,6 +96,31 @@ describe("an owned process's error output (#217)", () => {
   });
 });
 
+describe("an owned process that started a helper which keeps its stdout open", () => {
+  // the launcher passes its stdout on to a helper that ignores SIGTERM, then ends on SIGTERM itself
+  const HELPER = "process.on('SIGTERM', () => undefined); setInterval(() => undefined, 1000)";
+  const LAUNCHER = [
+    `const helper = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(HELPER)}], { stdio: ['ignore', 'inherit', 'inherit'] });`,
+    "process.stdout.write('helper ' + helper.pid + '\\n');",
+    "process.on('SIGTERM', () => process.exit(143));",
+    "setInterval(() => undefined, 1000);",
+  ].join("\n");
+
+  it("ends the whole group on terminate, and its end does not wait for the helper forever", async () => {
+    const lines: string[] = [];
+    const child = spawnOwned({ command: process.execPath, args: ["-e", LAUNCHER], env: process.env, cwd: process.cwd(), onLine: (line) => lines.push(line) });
+    await waitUntil(() => lines.length > 0);
+    const helper = Number(lines[0]?.split(" ")[1]);
+    try {
+      child.terminate(200);
+      expect(await within(child.exited, 3000)).toBe(true);
+      await waitUntil(() => !isProcessAlive(helper), 3000);
+    } finally {
+      if (isProcessAlive(helper)) process.kill(helper, "SIGKILL");
+    }
+  });
+});
+
 describe("resolveBindAddress", () => {
   it("returns a configured literal address without running anything", async () => {
     const run = (): Promise<string> => {
@@ -110,9 +138,8 @@ describe("resolveBindAddress", () => {
   });
 
   it.each(["garbage", "", "10.0.0.1", "100.63.0.1", "100.128.0.1", "100.64.0.999"])("rejects %j as not a tailscale IPv4", async (output) => {
-    const error = await rejection(resolveBindAddress(configWith("tailscale"), scripted(RUNNING, output)));
-    expect(error).toBeInstanceOf(FardeskError);
-    expect((error as FardeskError).message).toContain("no tailnet address yet");
+    const error = await rejected(resolveBindAddress(configWith("tailscale"), scripted(RUNNING, output)));
+    expect(error.message).toContain("no tailnet address yet");
   });
 
   it.each([
@@ -121,8 +148,8 @@ describe("resolveBindAddress", () => {
     [JSON.stringify({ BackendState: "Stopped" }), "Tailscale is stopped on this computer"],
     [JSON.stringify({ BackendState: "NeedsLogin" }), "Tailscale: logged out, run tailscale up"],
   ])("says in plain words why there is no address (%#)", async (status, sentence) => {
-    const error = await rejection(resolveBindAddress(configWith("tailscale"), scripted(status, "")));
-    expect((error as FardeskError).message).toBe(sentence);
+    const error = await rejected(resolveBindAddress(configWith("tailscale"), scripted(status, "")));
+    expect(error.message).toBe(sentence);
   });
 
   it("tries the next command when the first one cannot reach a daemon", async () => {
@@ -147,9 +174,8 @@ describe("bind guard", () => {
   });
 
   it.each(["0.0.0.0", "192.168.1.20", "10.0.0.5", "100.64.0.1", "100.63.0.1", "::", "203.0.113.9"])("refuses %s and says why", async (address) => {
-    const error = await rejection(resolveBindAddress(configWith(address), never));
-    expect(error).toBeInstanceOf(FardeskError);
-    expect((error as FardeskError).message).toContain("Tailscale only, no other way");
+    const error = await rejected(resolveBindAddress(configWith(address), never));
+    expect(error.message).toContain("Tailscale only, no other way");
   });
 
 });

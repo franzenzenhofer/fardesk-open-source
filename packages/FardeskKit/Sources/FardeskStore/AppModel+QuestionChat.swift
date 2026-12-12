@@ -5,7 +5,7 @@ extension AppModel {
     /// What the card may offer for a question on this machine: decided by its features.
     public func questionSupport(on machineID: UUID) -> QuestionSupport {
         // Unlike the other features an unknown machine is not given the benefit of the doubt: a refused body is worse than a missing button.
-        if (try? state.machine(id: machineID))?.machine?.supports(.questionNotes) == true { return .partsAndNotes }
+        if machineAnnounces(.questionNotes, on: machineID) { return .partsAndNotes }
         return machineSupports(.questionParts, on: machineID) ? .parts : .plain
     }
 

@@ -9,6 +9,8 @@ struct VoiceRecordingView: View {
     let level: Double
     let committed: String
     let volatile: String
+    /// After Stop, while the last words are finalized (#416): the transcript and Send wait, Cancel still ends it at once.
+    var isFinishing = false
     let onCancel: () -> Void
     let onEdit: () -> Void
     let onSend: () -> Void
@@ -17,14 +19,19 @@ struct VoiceRecordingView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: "record.circle.fill").foregroundStyle(StateColor.ok).accessibilityHidden(true)
-                Text(ElapsedLabel.text(seconds: elapsed)).font(.body.monospacedDigit())
-                LevelMeter(level: level).padding(.leading, 2)
+                if isFinishing {
+                    Text("Finishing...").font(.body).foregroundStyle(.secondary).accessibilityIdentifier("voice-finishing")
+                } else {
+                    Text(ElapsedLabel.text(seconds: elapsed)).font(.body.monospacedDigit())
+                    LevelMeter(level: level).padding(.leading, 2)
+                }
             }
             Button(action: onEdit) { transcript.frame(maxWidth: .infinity, alignment: .leading) }
                 .buttonStyle(.plain)
+                .disabled(isFinishing)
                 .accessibilityHint("Stops recording and lets you edit the text")
             HStack {
-                Button("Discard recording", systemImage: "xmark", action: onCancel)
+                Button(isFinishing ? "Cancel" : "Discard recording", systemImage: "xmark", action: onCancel)
                     .labelStyle(.iconOnly)
                     .font(.title2)
                     .buttonStyle(.bordered)
@@ -38,6 +45,7 @@ struct VoiceRecordingView: View {
                     .buttonBorderShape(.circle)
                     .controlSize(.extraLarge)
                     .tint(StateColor.ok)
+                    .disabled(isFinishing)
             }
         }
     }

@@ -45,6 +45,8 @@ extension AppModel {
     private func consume(_ stream: ReconnectingStream, of endpoint: MachineEndpoint, token: UUID) async {
         do {
             for try await update in stream.updates() {
+                // A closed or replaced stream still hands out what it had buffered: that is no longer the machine's word.
+                guard streamTokens[endpoint.id] == token else { break }
                 handle(update, from: endpoint.id)
             }
         } catch {

@@ -234,21 +234,58 @@ public enum FailureReportText {
         date.formatted(.iso8601)
     }
 
-    /// The daemon cleans what it sends; the phone cleans again what it passes on, by the same rules: a `Bearer` value,
-    /// the value of a token, secret, password or key, a run of 32 or more hex characters or letters and digits.
     /// A name from a computer as it may stand inside the report: one line, no quotation marks, at most 60 characters.
     static func name(_ text: String) -> String {
         let oneLine = text.components(separatedBy: .newlines).joined(separator: " ").replacing("\"", with: "'")
         return String(oneLine.prefix(60))
     }
 
+    /// The daemon cleans what it sends; the phone cleans again what it passes on, by the same rules as the daemon's
+    /// failure redaction (daemon/fardeskd/src/failures/redact.ts, written again here: change both together, the shared
+    /// samples in daemon/fardeskd/test/fixtures/secrets/ are checked by both). Cleaned first, then cut: a secret is
+    /// never cut in half and left partly readable.
     static func clean(_ text: String) -> String {
-        var cleaned = String(text.components(separatedBy: .newlines).joined(separator: " ").prefix(maxReason))
-        cleaned.replace(/(?i)bearer\s+\S+/) { _ in "Bearer [redacted]" }
-        cleaned.replace(/(?i)\b(token|secret|password|key)(["']?\s*[:=]\s*["']?)[^\s"',]+/) { match in "\(match.1)\(match.2)[redacted]" }
-        cleaned.replace(/[A-Za-z0-9]{32,}/) { _ in "[redacted]" }
-        return cleaned
+        var cleaned = text.components(separatedBy: .newlines).joined(separator: " ")
+        cleaned.replace(/(?i)\bbearer\s+[^\s"',;}]+/.wordBoundaryKind(.simple)) { _ in "Bearer \(SecretShape.redacted)" }
+        cleaned.replace(SecretShape.field) { match in "\(match.1)\(match.2)\(SecretShape.redacted)" }
+        cleaned.replace(/(?i)\b[0-9a-f]{32,}\b/.wordBoundaryKind(.simple)) { _ in SecretShape.redacted }
+        cleaned.replace(/[A-Za-z0-9_\-+=\/]{32,}/) { SecretShape.slashedSecret($0.0) ? SecretShape.redacted : String($0.0) }
+        cleaned.replace(/[A-Za-z0-9_\-+=]{32,}/) { SecretShape.secretShaped($0.0) ? SecretShape.redacted : String($0.0) }
+        return String(cleaned.prefix(maxReason))
     }
+}
+
+/// The shapes of a secret, as the daemon's failure redaction judges them.
+enum SecretShape {
+    static let redacted = "[redacted]"
+
+    /// The value of a field named like a secret: `name=value`, `"name": "value"`, `name: value`.
+    static var field: Regex<(Substring, Substring, Substring)> {
+        /(?i)\b(authorization|x-api-key|api[_-]?key|apns[_-]?token|access[_-]?token|refresh[_-]?token|token|secret|password|passwd)(["']?\s*[:=]\s*["']?)(?:bearer\s+)?[^\s"',;}&]+/
+            .wordBoundaryKind(.simple)
+    }
+
+    /// A long run that is not a UUID (it names a chat) and mixes letters with digits, or is random letters.
+    static func secretShaped(_ run: Substring) -> Bool {
+        guard run.wholeMatch(of: /(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/) == nil else { return false }
+        return (run.contains(where: isDigit) && run.contains(where: isLetter)) || randomLetters(run)
+    }
+
+    /// A run with "/" that does not start like a path, with digits and both cases: base64 rather than a folder.
+    static func slashedSecret(_ run: Substring) -> Bool {
+        run.contains("/") && !run.hasPrefix("/") && run.contains(where: isDigit)
+            && run.contains { $0.isASCII && $0.isLowercase } && run.contains { $0.isASCII && $0.isUppercase }
+    }
+
+    /// Letters only, about half of them capitals: random, not an identifier in camelCase or a constant name.
+    private static func randomLetters(_ run: Substring) -> Bool {
+        guard !run.isEmpty, run.allSatisfy(isLetter) else { return false }
+        let share = Double(run.filter { $0.isUppercase }.count) / Double(run.count)
+        return share >= 0.25 && share <= 0.75
+    }
+
+    private static func isDigit(_ character: Character) -> Bool { character.isASCII && character.isNumber }
+    private static func isLetter(_ character: Character) -> Bool { character.isASCII && character.isLetter }
 }
 
 /// A report that waits on the phone for a Coordinator or its computer to answer.
@@ -339,7 +376,8 @@ public struct FailureReports: Equatable, Sendable {
         return try FardeskJSON.makeEncoder().encode(Stored(reported: reported, order: order.filter { reported[$0] != nil || states[$0] == .kept }, kept: kept))
     }
 
-    /// What was kept on disk; a report that was on its way when the app ended is kept again.
+    /// What was kept on disk. A kept report that was being sent again when the app ended is kept again (`kept` holds it);
+    /// a first send that had no answer yet is not stored, so its failure offers "Report" again.
     static func decoded(_ data: Data) throws -> FailureReports {
         let stored = try FardeskJSON.makeDecoder().decode(Stored.self, from: data)
         var reports = FailureReports()

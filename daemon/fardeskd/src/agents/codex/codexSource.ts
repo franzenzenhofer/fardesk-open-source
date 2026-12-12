@@ -1,6 +1,7 @@
 // Codex chats as a session source next to Claude's: the thread index lists them, the rollout file of a chat that is
 // running (or was written to a moment ago) is followed by its appended bytes, and every other chat costs no file read.
 import type { Activity } from "../../contract/schema.js";
+import type { Logger } from "../../core/log.js";
 import { createAppendReader, statsOf } from "../../feed/appendReader.js";
 import { createRolloutFold } from "./rolloutFold.js";
 import type { RolloutFacts, RolloutFold } from "./rolloutFold.js";
@@ -38,6 +39,8 @@ export type CodexSourceDeps = {
   recentMs: number;
   scanMs: number;
   now(): number;
+  /** Where a home that cannot be read is told, once per home and problem. */
+  log: Pick<Logger, "error">;
 };
 
 type Follow = { reader: ReturnType<typeof createAppendReader>; fold: RolloutFold; mtimeMs: number | null };
@@ -80,13 +83,48 @@ function viewOf(entry: Entry): CodexView {
   };
 }
 
-/** Reads the index of every home again; chats that are no longer in it (or whose home is gone) are dropped. */
-function scan(deps: CodexSourceDeps, entries: Map<string, Entry>, homes: readonly HomeLocks[]): void {
+/** The problem each part of a home (its index, its locks) has now, so that the same problem is logged once and not at every refresh. */
+type Failures = Map<string, string>;
+type Part = "index" | "locks";
+
+/** Logs a part of a home that cannot be read, once per home, part and problem. */
+function homeFailed(deps: CodexSourceDeps, failures: Failures, where: { home: CodexHome; part: Part }, error: unknown): void {
+  const key = `${where.part}:${where.home.path}`;
+  const problem = String(error);
+  if (failures.get(key) === problem) return;
+  failures.set(key, problem);
+  deps.log.error("codex_refresh_failed", { home: where.home.name, part: where.part, error: problem });
+}
+
+/** The thread ids a home has loaded; locks that cannot be read count as none (logged), so the other homes still list. */
+function locksOf(deps: CodexSourceDeps, failures: Failures, home: CodexHome): HomeLocks {
+  try {
+    const ids = lockedThreadIds(home.path);
+    failures.delete(`locks:${home.path}`);
+    return { home, ids };
+  } catch (error) {
+    homeFailed(deps, failures, { home, part: "locks" }, error);
+    return { home, ids: new Set() };
+  }
+}
+
+/**
+ * Reads the index of every home again; chats that are no longer in it (or whose home is gone) are dropped. A home that
+ * cannot be read keeps its chats of the last good read: the homes after it are still listed.
+ */
+function scan(deps: CodexSourceDeps, state: { entries: Map<string, Entry>; failures: Failures }, homes: readonly HomeLocks[]): void {
+  const { entries, failures } = state;
   const seen = new Set<string>();
   for (const { home, ids } of homes) {
-    for (const thread of readThreads(home.path, deps.limit, ids)) {
-      seen.add(thread.id);
-      entries.set(thread.id, { thread, home, locked: false, follow: entries.get(thread.id)?.follow ?? null });
+    try {
+      for (const thread of readThreads(home.path, deps.limit, ids)) {
+        seen.add(thread.id);
+        entries.set(thread.id, { thread, home, locked: false, follow: entries.get(thread.id)?.follow ?? null });
+      }
+      failures.delete(`index:${home.path}`);
+    } catch (error) {
+      homeFailed(deps, failures, { home, part: "index" }, error);
+      for (const [id, entry] of entries) if (entry.home.path === home.path) seen.add(id);
     }
   }
   for (const id of entries.keys()) if (!seen.has(id)) entries.delete(id);
@@ -103,14 +141,15 @@ function settle(deps: CodexSourceDeps, entry: Entry, locked: boolean, now: numbe
 
 export function createCodexSource(deps: CodexSourceDeps): CodexSource {
   const entries = new Map<string, Entry>();
+  const failures: Failures = new Map();
   const whole = new Map<string, WholeRead>();
   let scannedAt: number | null = null;
   return {
     refresh(): CodexView[] {
       const now = deps.now();
-      const homes = deps.homes().map((home): HomeLocks => ({ home, ids: lockedThreadIds(home.path) }));
+      const homes = deps.homes().map((home) => locksOf(deps, failures, home));
       if (scannedAt === null || now - scannedAt >= deps.scanMs) {
-        scan(deps, entries, homes);
+        scan(deps, { entries, failures }, homes);
         scannedAt = now;
       }
       const locks = new Map(homes.map(({ home, ids }) => [home.path, ids]));

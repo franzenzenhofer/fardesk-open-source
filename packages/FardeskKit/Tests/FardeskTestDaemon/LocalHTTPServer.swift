@@ -32,12 +32,15 @@ public final class LocalHTTPServer: @unchecked Sendable {
     private let lock = NSLock()
     private var recorded: [LocalHTTPRequest] = []
     private let handler: @Sendable (LocalHTTPRequest) -> LocalHTTPResponse
+    /// Answers each request on its own thread, so a handler that waits holds back no other request.
+    private let concurrent: Bool
 
     public var port: UInt16 { listener.port?.rawValue ?? 0 }
     public var requests: [LocalHTTPRequest] { lock.withLock { recorded } }
 
-    public init(handler: @escaping @Sendable (LocalHTTPRequest) -> LocalHTTPResponse) throws {
+    public init(concurrent: Bool = false, handler: @escaping @Sendable (LocalHTTPRequest) -> LocalHTTPResponse) throws {
         self.handler = handler
+        self.concurrent = concurrent
         listener = try NWListener(using: .tcp, on: .any)
     }
 
@@ -46,14 +49,7 @@ public final class LocalHTTPServer: @unchecked Sendable {
             connection.start(queue: queue)
             receive(on: connection, buffer: Data())
         }
-        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
-            let once = ResumeOnce(done)
-            listener.stateUpdateHandler = { state in
-                if case .ready = state { once.resume(nil) }
-                if case .failed(let error) = state { once.resume(error) }
-            }
-            listener.start(queue: queue)
-        }
+        try await listener.startAndWait(queue: queue)
     }
 
     public func stop() { listener.cancel() }
@@ -73,6 +69,11 @@ public final class LocalHTTPServer: @unchecked Sendable {
 
     private func respond(to request: LocalHTTPRequest, on connection: NWConnection) {
         lock.withLock { recorded.append(request) }
+        guard concurrent else { return answer(request, on: connection) }
+        DispatchQueue.global().async { [self] in answer(request, on: connection) }
+    }
+
+    private func answer(_ request: LocalHTTPRequest, on connection: NWConnection) {
         let answer = handler(request)
         let head = "HTTP/1.1 \(answer.status)\r\nContent-Type: \(answer.contentType)\r\n"
             + "Content-Length: \(answer.body.count)\r\nConnection: close\r\n\r\n"
@@ -91,6 +92,20 @@ public final class LocalHTTPServer: @unchecked Sendable {
         let body = bytes[end.upperBound...]
         guard line.count >= 2, body.count >= Int(headers["content-length"] ?? "0") ?? 0 else { return nil }
         return LocalHTTPRequest(method: String(line[0]), path: String(line[1]), headers: headers, body: Data(body), raw: bytes)
+    }
+}
+
+extension NWListener {
+    /// Starts listening and returns once the port is open (or throws why it could not be).
+    func startAndWait(queue: DispatchQueue) async throws {
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            let once = ResumeOnce(done)
+            stateUpdateHandler = { state in
+                if case .ready = state { once.resume(nil) }
+                if case .failed(let error) = state { once.resume(error) }
+            }
+            start(queue: queue)
+        }
     }
 }
 

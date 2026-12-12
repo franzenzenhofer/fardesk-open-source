@@ -11,7 +11,14 @@ const LOCKS_DIR = "thread-writer-locks";
 /** The `source` of a thread started by another thread (a sub-agent) is a JSON object; those are not chats. */
 const SUB_AGENT_SOURCE = '{"subagent"%';
 
-const columns = "id, rollout_path, cwd, title, name, first_user_message, model, created_at_ms, updated_at_ms";
+/**
+ * How much of a thread's title, name and first message is read. Codex keeps the whole first prompt there (one owner
+ * machine: 25 MB for 200 chats, one title of 902 KB), while a title shows `summaryMaxChars` (80) after cleaning: reading
+ * and cleaning the rest kept the daemon busy for seconds per refresh (#435). Room for leading space and a first line.
+ */
+export const TITLE_SOURCE_CHARS = 2000;
+const head = (column: string): string => `substr(${column}, 1, ${TITLE_SOURCE_CHARS}) AS ${column}`;
+const columns = `id, rollout_path, cwd, ${head("title")}, ${head("name")}, ${head("first_user_message")}, model, created_at_ms, updated_at_ms`;
 const rowSchema = z.object({
   id: z.string().min(1),
   rollout_path: z.string().min(1),
@@ -79,7 +86,9 @@ export function readThreads(home: string, limit: number, alsoIds: ReadonlySet<st
     const newest = database.prepare(`${base} ORDER BY updated_at_ms DESC LIMIT ?`).all(SUB_AGENT_SOURCE, limit);
     const ids = [...alsoIds];
     const loaded = database.prepare(`${base} AND id IN (${placeholders(ids.length)})`).all(SUB_AGENT_SOURCE, ...ids);
-    const byId = new Map([...newest, ...loaded].map((row) => toThread(home, rowSchema.parse(row))).map((thread) => [thread.id, thread]));
+    // a row that does not fit (a column a newer Codex leaves NULL) is left out: one odd chat must not hide its whole home
+    const rows = [...newest, ...loaded].flatMap((row) => { const parsed = rowSchema.safeParse(row); return parsed.success ? [parsed.data] : []; });
+    const byId = new Map(rows.map((row) => toThread(home, row)).map((thread) => [thread.id, thread]));
     return [...byId.values()].sort((a, b) => b.updatedAtMs - a.updatedAtMs);
   } finally {
     database.close();

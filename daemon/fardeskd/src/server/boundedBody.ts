@@ -1,10 +1,8 @@
 // Reads a request body into memory with a hard cap: a declared length is required, and the stream is cut off at the cap.
-import type { ReadableStreamDefaultReader, ReadableStreamReadResult } from "node:stream/web";
+import { limitWords, readCapped } from "../core/boundedRead.js";
 import { FardeskError } from "../core/errors.js";
 
-const BYTES_PER_MB = 1_000_000;
-
-const tooLarge = (maxBytes: number): FardeskError => new FardeskError("invalid_request", `request body is larger than ${maxBytes / BYTES_PER_MB} MB`);
+const tooLarge = (maxBytes: number): FardeskError => new FardeskError("invalid_request", `request body is larger than ${limitWords(maxBytes)}`);
 
 /**
  * The sender stopped half way: the phone lost its link, went to the background, or the listener's request deadline ran
@@ -36,33 +34,16 @@ function declaredLength(request: Request, maxBytes: number): number {
 
 export const MAX_JSON_BYTES = 1_000_000;
 
-type Chunk = ReadableStreamReadResult<Uint8Array>;
-
-async function readChunk(reader: ReadableStreamDefaultReader<Uint8Array>, progress: { received: number; declared: number | null; startedAt: number }): Promise<Chunk> {
-  try {
-    return await reader.read();
-  } catch (error) {
-    throw new UploadBrokeOff({ received: progress.received, declared: progress.declared, ms: Date.now() - progress.startedAt }, error);
-  }
-}
-
 export async function readBoundedBody(request: Request, maxBytes: number, requireLength = true): Promise<Buffer<ArrayBuffer>> {
   const declared = requireLength || request.headers.has("content-length") ? declaredLength(request, maxBytes) : null;
   if (request.body === null && (declared ?? 0) === 0) return Buffer.alloc(0);
   if (request.body === null) throw new FardeskError("invalid_request", "the request is shorter than its content-length");
-  const reader = request.body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
-  const chunks: Uint8Array[] = [];
-  const progress = { received: 0, declared, startedAt: Date.now() };
-  for (;;) {
-    const { done, value } = await readChunk(reader, progress);
-    if (done) break;
-    progress.received += value.byteLength;
-    if (progress.received > (declared ?? maxBytes)) {
-      await reader.cancel();
-      throw progress.received > maxBytes ? tooLarge(maxBytes) : new FardeskError("invalid_request", "the upload is longer than its content-length");
-    }
-    chunks.push(value);
-  }
-  if (declared !== null && progress.received !== declared) throw new FardeskError("invalid_request", "the upload is shorter than its content-length");
-  return Buffer.concat(chunks);
+  const startedAt = Date.now();
+  const brokeOff = (error: unknown, received: number): never => {
+    throw new UploadBrokeOff({ received, declared, ms: Date.now() - startedAt }, error);
+  };
+  const read = await readCapped(request.body.getReader(), declared ?? maxBytes, brokeOff);
+  if ("over" in read) throw read.over > maxBytes ? tooLarge(maxBytes) : new FardeskError("invalid_request", "the upload is longer than its content-length");
+  if (declared !== null && read.bytes.byteLength !== declared) throw new FardeskError("invalid_request", "the upload is shorter than its content-length");
+  return read.bytes;
 }

@@ -1,7 +1,10 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
+import type { ChildProcess, ChildProcessByStdio } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
 import { closeSync, openSync } from "node:fs";
 import { FardeskError } from "../core/errors.js";
 import type { Config } from "./config.js";
+import { PRIVATE_FILE_MODE } from "./fileModes.js";
 import { TAILSCALE_COMMAND, createTailscaleProbe, describeState } from "./tailscale.js";
 import { TAILSCALE_KEYWORD, bindAddressProblem } from "./tailnetOnly.js";
 import { startError } from "./workFolder.js";
@@ -72,6 +75,46 @@ export function runCommandSync(command: string, args: string[], env?: NodeJS.Pro
   });
 }
 
+/** Signals the process group led by `pid`: the process and every process it started. */
+function signalGroup(pid: number | undefined, signal: NodeJS.Signals): void {
+  if (pid === undefined) return;
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    // The group ended on its own in the meantime.
+  }
+}
+
+/** Kills the process group led by `pid`. */
+function killGroup(pid: number | undefined): void {
+  signalGroup(pid, "SIGKILL");
+}
+
+export type GroupJob = { command: string; args: string[]; cwd?: string | undefined; env: NodeJS.ProcessEnv };
+
+export type GroupedProcess = {
+  /** stdin and stdout are pipes, stderr is ignored. */
+  child: ChildProcessByStdio<Writable, Readable, null>;
+  /** Kills the whole group, unless the process has ended already. */
+  endGroup: () => void;
+};
+
+/**
+ * A process in a group of its own, spoken to over stdin and stdout (claude for a one-turn model call). It has no
+ * deadline of its own: its caller holds one and ends the group with `endGroup` on failure or timeout, so the process
+ * goes together with every process it started.
+ */
+export function spawnInGroup(job: GroupJob): GroupedProcess {
+  const child = spawn(job.command, job.args, { cwd: job.cwd, env: job.env, stdio: ["pipe", "pipe", "ignore"], detached: true });
+  return {
+    child,
+    endGroup: (): void => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      killGroup(child.pid);
+    },
+  };
+}
+
 /**
  * A short question to a program that may hang or print noise (the user's login shell asked for its PATH): what it
  * printed, or nothing when it could not start or ran past the deadline. It runs in a group of its own without stdin
@@ -90,7 +133,7 @@ export function runProbe(command: string, args: string[], timeoutMs: number, max
     const child = spawn(command, args, { stdio: ["ignore", "pipe", "ignore"], detached: true });
     const timer = setTimeout(() => {
       output = "";
-      try { if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL"); } catch { /* the group is gone already */ }
+      killGroup(child.pid);
       finish();
     }, timeoutMs);
     child.stdout.setEncoding("utf8");
@@ -138,7 +181,7 @@ export type DetachedJob = { command: string; args: string[]; env: NodeJS.Process
  * this process (new session via `detached`, `unref`). Its output goes to `logPath`; `onError` = it could not be started.
  */
 export function spawnDetached(job: DetachedJob): void {
-  const log = openSync(job.logPath, "a", 0o600);
+  const log = openSync(job.logPath, "a", PRIVATE_FILE_MODE);
   const child = spawn(job.command, job.args, { detached: true, stdio: ["ignore", log, log], env: job.env });
   closeSync(log);
   child.once("error", job.onError);
@@ -152,9 +195,9 @@ export type OwnedProcess = {
   send(line: string): void;
   /** Closes stdin: the orderly end of a process that reads its commands from it. */
   closeInput(): void;
-  /** SIGTERM now, SIGKILL when it is still there after `graceMs`. */
+  /** SIGTERM to its process group now, SIGKILL to the group when its pipes are still open after `graceMs`. */
   terminate(graceMs: number): void;
-  /** Resolves once the process has ended: its exit code, null when a signal ended it, or the start error. */
+  /** Resolves once the process has ended (its pipes closed, or a bounded time after its exit): its exit code, null when a signal ended it, or the start error. */
   exited: Promise<number | null | Error>;
   /** The last `ERROR_TAIL_CHARS` characters the process wrote to stderr: why it ended, when it ends early (#217). */
   errorOutput(): string;
@@ -186,22 +229,35 @@ function lineSplitter(onLine: (line: string) => void): (chunk: string) => void {
   };
 }
 
+/** How long the end of an owned process waits for its pipes after the process itself exited. */
+export const PIPES_CLOSE_MS = 1000;
+
+/**
+ * Resolves once the process has ended: when its pipes closed, or `PIPES_CLOSE_MS` after it exited, because a process it
+ * started (a helper of a launcher script) may keep them open and must not keep a stop or the daemon's close waiting.
+ * `onClosed`: the pipes closed.
+ */
+function endOf(child: ChildProcess, job: OwnedJob, onClosed: () => void): Promise<number | null | Error> {
+  return new Promise((resolve) => {
+    child.on("error", (error) => { resolve(startError(error, job)); });
+    child.on("exit", (code) => { setTimeout(() => { resolve(code); }, PIPES_CLOSE_MS).unref(); });
+    child.on("close", (code) => { onClosed(); resolve(code); });
+  });
+}
+
 /**
  * The second kind of process the daemon starts: one that lives as long as the chat it carries (an agent's RPC process
  * for a chat Fardesk runs itself) and is spoken to over stdin and stdout. It has no deadline of its own: its owner ends
  * it (`closeInput`, then `terminate`) and the agent's `close` ends every owner. The last part of its stderr is kept
- * (`errorOutput`), complete once `exited` resolves. A process that cannot start ends with the reason in words
+ * (`errorOutput`), complete once `exited` resolves when the pipes closed. A process that cannot start ends with the reason in words
  * (`startError`): the folder or the program that is not there.
  */
 export const spawnOwned: SpawnOwned = (job) => {
-  const child = spawn(job.command, job.args, { cwd: job.cwd, env: job.env, stdio: ["pipe", "pipe", "pipe"] });
-  const exited = new Promise<number | null | Error>((resolve) => {
-    child.on("error", (error) => { resolve(startError(error, job)); });
-    child.on("close", resolve);
-  });
-  let ended = false;
+  // a group of its own, so `terminate` reaches every process the agent started, not just the agent
+  const child = spawn(job.command, job.args, { cwd: job.cwd, env: job.env, stdio: ["pipe", "pipe", "pipe"], detached: true });
+  let closed = false;
+  const exited = endOf(child, job, () => { closed = true; });
   let errors = "";
-  void exited.then(() => { ended = true; });
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", lineSplitter((line) => { job.onLine(line); }));
   child.stderr.setEncoding("utf8");
@@ -216,8 +272,10 @@ export const spawnOwned: SpawnOwned = (job) => {
     send: (line): void => { child.stdin.write(`${line}\n`); },
     closeInput: (): void => { child.stdin.end(); },
     terminate(graceMs): void {
-      child.kill("SIGTERM");
-      setTimeout(() => { if (!ended) child.kill("SIGKILL"); }, graceMs).unref();
+      // a group whose pipes are all closed is gone (or holds nothing of ours): its id may name another group by now
+      if (closed) return;
+      signalGroup(child.pid, "SIGTERM");
+      setTimeout(() => { if (!closed) killGroup(child.pid); }, graceMs).unref();
     },
     exited,
     errorOutput: () => errors,

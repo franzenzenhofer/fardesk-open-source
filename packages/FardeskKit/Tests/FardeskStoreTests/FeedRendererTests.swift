@@ -1,6 +1,7 @@
 import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
+import FardeskTestDaemon
 import Foundation
 import Observation
 import Testing
@@ -109,9 +110,9 @@ struct FeedRendererTests {
         return renderer
     }
 
-    private func waitUntil(_ condition: @MainActor () async -> Bool) async {
-        let deadline = Date().addingTimeInterval(5)
-        while await !condition(), Date() < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+    /// The renderer's hops are quick: the shared wait with 5 s at most, looked at every 5 ms.
+    private func rendered(_ what: String, _ condition: @MainActor () async -> Bool) async throws {
+        try await eventually(what, timeout: .seconds(5), every: .milliseconds(5), condition)
     }
 
     /// Long enough for every hop and build that would follow to have run.
@@ -119,7 +120,7 @@ struct FeedRendererTests {
         try? await Task.sleep(for: .milliseconds(60))
     }
 
-    @Test func aShortFeedIsRenderedAtOnceWithoutABuild() async {
+    @Test func aShortFeedIsRenderedAtOnceWithoutABuild() async throws {
         let renderer = renderer(RenderSource(5))
         #expect(renderer.render?.items.count == 5 && renderer.render?.isFirstScreen == false)
         await settle()
@@ -127,54 +128,54 @@ struct FeedRendererTests {
         #expect(renderer.builds == 0)
     }
 
-    @Test func aLongFeedOpensOnItsNewestScreenAndTheRestFollows() async {
+    @Test func aLongFeedOpensOnItsNewestScreenAndTheRestFollows() async throws {
         let renderer = renderer(RenderSource(200))
         #expect(renderer.render?.isFirstScreen == true && renderer.render?.blockCount == FeedItems.firstScreenBlocks)
-        await waitUntil { renderer.render?.isFirstScreen == false }
+        try await rendered("renderer.render?.isFirstScreen == false") { renderer.render?.isFirstScreen == false }
         #expect(renderer.render?.blockCount == 200 && renderer.render?.canLoadMore == true)
         #expect(await gate.started == 1)
     }
 
     /// Only the newest screen's answers are parsed on the main actor, each once; the rest is parsed by the builder.
-    @Test func onlyTheFirstScreenIsParsedOnTheMainActor() async {
+    @Test func onlyTheFirstScreenIsParsedOnTheMainActor() async throws {
         let counter = ParseCounter()
         let source = RenderSource(200)
         let renderer = FeedRenderer(builder: FeedRowBuilder(cache: MarkdownCache(limit: 400), parse: counter.parse))
         renderer.start(style: FeedRowFixtures.style) { source.input }
         let screen = FeedRowFixtures.answers(in: Array(source.blocks.suffix(FeedItems.firstScreenBlocks)))
         #expect(counter.onMain == screen && counter.count == screen)
-        await waitUntil { renderer.render?.isFirstScreen == false }
+        try await rendered("renderer.render?.isFirstScreen == false") { renderer.render?.isFirstScreen == false }
         #expect(counter.onMain == screen && counter.count == FeedRowFixtures.answers(in: source.blocks))
     }
 
-    @Test func aBurstOfChangesIsOneBuild() async {
+    @Test func aBurstOfChangesIsOneBuild() async throws {
         let source = RenderSource(5)
         let renderer = renderer(source)
         for _ in 0..<5 { source.add(1) }
-        await waitUntil { renderer.render?.version == 6 }
+        try await rendered("renderer.render?.version == 6") { renderer.render?.version == 6 }
         await settle()
         #expect(renderer.render?.blockCount == 10)
         #expect(await gate.started == 1)
     }
 
-    @Test func neverTwoBuildsAtATimeAndAChangeDuringABuildBuildsAgain() async {
+    @Test func neverTwoBuildsAtATimeAndAChangeDuringABuildBuildsAgain() async throws {
         await gate.hold()
         let source = RenderSource(5)
         let renderer = renderer(source)
         source.add(1)
-        await waitUntil { await gate.started == 1 }
+        try await rendered("gate.started == 1") { await gate.started == 1 }
         source.add(1)
         source.add(1)
         await settle()
         #expect(await gate.started == 1, "the second build waits for the first")
         await gate.release()
-        await waitUntil { renderer.render?.version == 4 }
+        try await rendered("renderer.render?.version == 4") { renderer.render?.version == 4 }
         #expect(renderer.render?.blockCount == 8)
         #expect(await gate.started == 2)
         #expect(await gate.most == 1)
     }
 
-    @Test func aSendShowsInTheSameTurnWithoutABuild() async {
+    @Test func aSendShowsInTheSameTurnWithoutABuild() async throws {
         let source = RenderSource(5)
         let renderer = renderer(source)
         let sent = source.send()
@@ -195,26 +196,26 @@ struct FeedRendererTests {
         #expect(renderer.render?.changes.insertedAtEnd == [sent.uuidString] && renderer.render?.serial == 2 && renderer.published == 2)
     }
 
-    @Test func aSendDuringABuildShowsAtOnceAndStaysAfterIt() async {
+    @Test func aSendDuringABuildShowsAtOnceAndStaysAfterIt() async throws {
         await gate.hold()
         let source = RenderSource(5)
         let renderer = renderer(source)
         source.add(1)
-        await waitUntil { await gate.started == 1 }
+        try await rendered("gate.started == 1") { await gate.started == 1 }
         let sent = source.send()
-        await waitUntil { renderer.render?.items.last?.id == sent.uuidString }
+        try await rendered("renderer.render?.items.last?.id == sent.uuidString") { renderer.render?.items.last?.id == sent.uuidString }
         #expect(renderer.render?.version == 1, "shown on the rows already built")
         await gate.release()
-        await waitUntil { renderer.render?.version == 2 }
+        try await rendered("renderer.render?.version == 2") { renderer.render?.version == 2 }
         #expect(renderer.render?.items.last?.id == sent.uuidString && renderer.render?.blockCount == 6)
     }
 
-    @Test func stopEndsBuildsAndStartCatchesUp() async {
+    @Test func stopEndsBuildsAndStartCatchesUp() async throws {
         await gate.hold()
         let source = RenderSource(5)
         let renderer = renderer(source)
         source.add(1)
-        await waitUntil { await gate.started == 1 }
+        try await rendered("gate.started == 1") { await gate.started == 1 }
         renderer.stop()
         await gate.release()
         source.add(1)
@@ -223,16 +224,16 @@ struct FeedRendererTests {
         #expect(renderer.render?.version == 1, "a stopped renderer does not publish")
         #expect(await gate.started == 1, "a stopped renderer does not build")
         renderer.start(style: FeedRowFixtures.style) { source.input }
-        await waitUntil { renderer.render?.version == 3 }
+        try await rendered("renderer.render?.version == 3") { renderer.render?.version == 3 }
         #expect(renderer.render?.blockCount == 7)
     }
 
-    @Test func anotherStyleBuildsAgain() async {
+    @Test func anotherStyleBuildsAgain() async throws {
         let renderer = renderer(RenderSource(5))
         let wider = FeedStyle(width: 600, textSize: 3, boldText: false, displayScale: 3)
         renderer.setStyle(wider)
         renderer.setStyle(wider)
-        await waitUntil { renderer.render?.style == wider }
+        try await rendered("renderer.render?.style == wider") { renderer.render?.style == wider }
         #expect(await gate.started == 1)
     }
 
@@ -249,13 +250,13 @@ struct FeedRendererTests {
 
     /// A feed that showed nothing gets rows while an older build runs: the rows show at once and the older build's
     /// render, which would hide them again, is dropped.
-    @Test func rowsOfABlankFeedShowAtOnceAndAnOlderBuildDoesNotHideThem() async {
+    @Test func rowsOfABlankFeedShowAtOnceAndAnOlderBuildDoesNotHideThem() async throws {
         await gate.hold()
         let source = RenderSource(0)
         let renderer = renderer(source)
         #expect(renderer.render?.isBlank == true)
         renderer.setStyle(FeedStyle(width: 600, textSize: 3, boldText: false, displayScale: 3))
-        await waitUntil { await gate.started == 1 }
+        try await rendered("gate.started == 1") { await gate.started == 1 }
         source.add(3)
         renderer.refreshNow()
         #expect(renderer.render?.blockCount == 3 && renderer.render?.version == 2)
@@ -277,16 +278,16 @@ struct FeedRendererTests {
     }
 
     /// A tool step needs no markdown: it is built in the hop, with no background build.
-    @Test func aToolStepShowsInTheHopWithoutABuild() async {
+    @Test func aToolStepShowsInTheHopWithoutABuild() async throws {
         let source = RenderSource(30)
         let renderer = renderer(source)
         source.addStep()
-        await waitUntil { renderer.render?.version == 2 }
+        try await rendered("renderer.render?.version == 2") { renderer.render?.version == 2 }
         await settle()
         #expect(renderer.render?.lastBlock?.id == "step30" && renderer.render?.blockCount == 31)
         #expect(await gate.started == 0)
         source.add(1)
-        await waitUntil { renderer.render?.version == 3 }
+        try await rendered("renderer.render?.version == 3") { renderer.render?.version == 3 }
         #expect(await gate.started == 1, "a new answer is parsed in the background")
     }
 
@@ -297,7 +298,7 @@ struct FeedRendererTests {
         let before = try #require(renderer.render)
         let request = try #require(try Fixtures.activities().first { $0.isPendingRequest })
         source.ask(request)
-        await waitUntil { renderer.render?.version == 2 }
+        try await rendered("renderer.render?.version == 2") { renderer.render?.version == 2 }
         #expect(renderer.render?.requests.pending.map(\.id) == [request.id] && renderer.render?.requests.showsRequest == true)
         #expect(renderer.render?.changes.isEmpty == true && zip(before.items, renderer.render?.items ?? []).allSatisfy { $0 === $1 })
         #expect(await gate.started == 0)
@@ -314,7 +315,7 @@ struct FeedRendererTests {
         let (builds, published) = (await gate.started, renderer.published)
         let rows = try SessionFeedCostTests.rows(200, from: 30)
         for row in rows { store.upsert(row, for: ref) }
-        await waitUntil { renderer.render?.version == store.box(for: ref).revision }
+        try await rendered("renderer.render?.version == store.box(for: ref).revision") { renderer.render?.version == store.box(for: ref).revision }
         await settle()
         #expect(await gate.started - builds == 1 && renderer.published - published == 1)
         #expect(renderer.render?.load == .samePlace(Set(rows.map(\.id))))
@@ -331,14 +332,14 @@ struct FeedRendererTests {
         let streamed = try SessionFeedCostTests.rows(1, from: 112)[0]
         store.prepend(page: older, to: ref)
         store.upsert(streamed, for: ref)
-        await waitUntil { renderer.render?.version == store.box(for: ref).revision }
+        try await rendered("renderer.render?.version == store.box(for: ref).revision") { renderer.render?.version == store.box(for: ref).revision }
         await settle()
         #expect(renderer.render?.load == FeedLoadRequest(kind: .older, scroll: .keepPlace, ids: [streamed.id]))
         #expect(renderer.render?.animatedInserts(following: true).isEmpty == true, "older rows land without animation")
         // An own message always starts a block of its own: an insert at the end, built in the hop.
         let next = try FeedRowFixtures.row(113, where: FeedRowFixtures.isOwn)
         store.upsert(next, for: ref)
-        await waitUntil { renderer.render?.version == store.box(for: ref).revision }
+        try await rendered("renderer.render?.version == store.box(for: ref).revision") { renderer.render?.version == store.box(for: ref).revision }
         await settle()
         #expect(renderer.render?.load == .samePlace([next.id]))
         #expect(renderer.render?.animatedInserts(following: true) == Set(renderer.render?.changes.insertedAtEnd ?? []))
@@ -351,7 +352,7 @@ struct FeedRendererTests {
 extension FeedRendererTests {
     /// Two tool steps while a menu is open: nothing lands, the newest waits, and both land in one render when the menu
     /// closes, compared with what the feed showed and announced to the feed right before.
-    @Test func aRenderWaitsWhileTheHandIsBusyAndLandsWhenItIsFree() async {
+    @Test func aRenderWaitsWhileTheHandIsBusyAndLandsWhenItIsFree() async throws {
         let source = RenderSource(30)
         let renderer = renderer(source)
         var landings: [(new: Int, shown: Int?)] = []
@@ -369,15 +370,15 @@ extension FeedRendererTests {
     }
 
     /// Builds go on while a render waits, from the render that waits: a second answer builds once, not again and again.
-    @Test func buildsGoOnFromTheWaitingRender() async {
+    @Test func buildsGoOnFromTheWaitingRender() async throws {
         let source = RenderSource(30)
         let renderer = renderer(source)
         renderer.began(.keyboard)
         source.add(1)
-        await waitUntil { await gate.started == 1 }
+        try await rendered("gate.started == 1") { await gate.started == 1 }
         await settle()
         source.add(1)
-        await waitUntil { await gate.started == 2 }
+        try await rendered("gate.started == 2") { await gate.started == 2 }
         await settle()
         #expect(await gate.started == 2 && renderer.render?.version == 1)
         renderer.ended(.keyboard)
@@ -394,25 +395,25 @@ extension FeedRendererTests {
         #expect(renderer.render?.items.last?.id == sent.uuidString)
         let request = try #require(try Fixtures.activities().first { $0.isPendingRequest })
         source.ask(request)
-        await waitUntil { renderer.render?.requests.pending.isEmpty == false }
+        try await rendered("renderer.render?.requests.pending.isEmpty == false") { renderer.render?.requests.pending.isEmpty == false }
         #expect(renderer.render?.requests.pending.map(\.id) == [request.id])
     }
 
     /// An end event that never comes: the render lands after the longest wait, and the reason is forgotten.
-    @Test func aWaitingRenderLandsAfterTheLongestWait() async {
+    @Test func aWaitingRenderLandsAfterTheLongestWait() async throws {
         let source = RenderSource(30)
         let renderer = renderer(source, maxHold: 0.05)
         renderer.began(.menu("lost"))
         source.addStep()
-        await waitUntil { renderer.render?.version == 2 }
+        try await rendered("renderer.render?.version == 2") { renderer.render?.version == 2 }
         #expect(renderer.render?.version == 2)
         source.addStep()
-        await waitUntil { renderer.render?.version == 3 }
+        try await rendered("renderer.render?.version == 3") { renderer.render?.version == 3 }
         #expect(renderer.render?.version == 3, "the missed reason holds no more")
     }
 
     /// A stopped feed drops what waits; started again, it lands what is there.
-    @Test func stopDropsTheWaitingRender() async {
+    @Test func stopDropsTheWaitingRender() async throws {
         let source = RenderSource(30)
         let renderer = renderer(source)
         renderer.began(.menu("bubble"))
@@ -422,7 +423,7 @@ extension FeedRendererTests {
         renderer.ended(.menu("bubble"))
         #expect(renderer.render?.version == 1)
         renderer.start(style: FeedRowFixtures.style) { source.input }
-        await waitUntil { renderer.render?.version == 2 }
+        try await rendered("renderer.render?.version == 2") { renderer.render?.version == 2 }
         #expect(renderer.render?.lastBlock?.id == "step30")
     }
 }
@@ -445,7 +446,7 @@ extension FeedRendererTests {
         memory.scrolling = true
         renderer.began(.scroll)
         source.prepend(3)
-        await waitUntil { await gate.started == 1 }
+        try await rendered("gate.started == 1") { await gate.started == 1 }
         // A tool step at the end: built in the hop from the waiting render, or after it in the background.
         source.addStep()
         await settle()
@@ -468,14 +469,14 @@ extension FeedRendererTests {
         let source = RenderSource(6)
         let renderer = renderer(source)
         source.prepend(3)
-        await waitUntil { renderer.render?.blockCount == 9 }
+        try await rendered("renderer.render?.blockCount == 9") { renderer.render?.blockCount == 9 }
         #expect(renderer.render?.load.putsRowsAbove == true)
         renderer.began(.scroll)
         source.prepend(3)
-        await waitUntil { await gate.started == 2 }
+        try await rendered("gate.started == 2") { await gate.started == 2 }
         await settle()
         source.prepend(3)
-        await waitUntil { await gate.started == 3 }
+        try await rendered("gate.started == 3") { await gate.started == 3 }
         await settle()
         #expect(renderer.render?.blockCount == 9, "both pages wait for the rest")
         let published = renderer.published

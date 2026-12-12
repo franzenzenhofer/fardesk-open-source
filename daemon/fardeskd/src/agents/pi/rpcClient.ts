@@ -1,7 +1,9 @@
 // One `pi --mode rpc` process: JSON lines over stdin and stdout (docs of pi: rpc.md). A command carries an `id`; its
 // `response` carries the same one. Everything else on stdout is an event of the running agent.
+import { ERROR_TAIL_CHARS } from "../../config/bind.js";
 import type { SpawnOwned } from "../../config/bind.js";
 import { FardeskError } from "../../core/errors.js";
+import { PiEnded } from "./ended.js";
 import { asRec, asStr, parseLine } from "./json.js";
 import type { Rec } from "./json.js";
 
@@ -19,22 +21,6 @@ export type RpcClient = {
 export type RpcJob = { command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; timeoutMs: number; onEvent(event: Rec): void };
 
 type Waiter = { resolve(data: Rec): void; reject(error: Error): void; timer: NodeJS.Timeout };
-
-/** The process is gone: every command still waiting for an answer fails with this. */
-const ENDED = "pi ended before it answered";
-
-/** pi ended (or could not run) while commands waited: how it ended and the last part of its stderr, for the reason (#217). */
-export class PiEnded extends Error {
-  readonly result: number | null | Error;
-  readonly output: string;
-
-  constructor(result: number | null | Error, output: string) {
-    super(ENDED);
-    this.name = "PiEnded";
-    this.result = result;
-    this.output = output;
-  }
-}
 
 /** The commands sent and not yet answered. */
 type Waiters = {
@@ -80,16 +66,22 @@ function createWaiters(timeoutMs: number): Waiters {
 export function startRpcClient(spawn: SpawnOwned, job: RpcJob): RpcClient {
   const waiters = createWaiters(job.timeoutMs);
   let ended: Error | null = null;
+  // the last part of what pi (or a wrapper script of its install) printed on stdout that is not JSON: the reason of an
+  // end that left stderr empty, bounded like stderr
+  let plain = "";
   const child = spawn({
     command: job.command, args: job.args, env: job.env, cwd: job.cwd,
     onLine(raw): void {
       const line = parseLine(raw);
-      if (line !== null && !(line["type"] === "response" && waiters.answer(line))) job.onEvent(line);
+      if (line === null) plain = `${plain}${raw}\n`.slice(-ERROR_TAIL_CHARS);
+      else if (!(line["type"] === "response" && waiters.answer(line))) job.onEvent(line);
     },
   });
   void child.exited.then((exit) => {
-    // a pi that could not start at all says why (its folder or the program is not there), not just that it ended
-    ended = exit instanceof FardeskError ? exit : new PiEnded(exit, child.errorOutput());
+    // a pi that could not start at all says why (its folder or the program is not there), not just that it ended;
+    // every command that waits, and every later one, gets the same readable error (#217)
+    const errors = child.errorOutput();
+    ended = exit instanceof FardeskError ? exit : new PiEnded(exit, errors.trim() === "" ? plain : errors);
     waiters.failAll(ended);
   });
   return {

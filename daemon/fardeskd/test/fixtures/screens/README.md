@@ -32,6 +32,8 @@ keeps no history at all, and the dialog's top is only seen by scrolling inside C
 
 - `permission-tall-bash-history.txt`, `permission-tall-bash-fullscreen.txt`: a Bash command of 106 lines (a Python
   script on standard input that only prints), "↑ 92 more lines" / "↑ 91 more lines".
+- `permission-tall-bash-fullscreen-2.1.341.txt`: the same command in Claude Code 2.1.341, fullscreen in a 100 x 30 pane,
+  with "↑ 90 more lines" and a lowercase "esc to cancel" footer.
 - `permission-tall-bash-escaped-history.txt`: the same after Escape: the dialog's top stays in the history, the screen
   shows "Interrupted" and the empty prompt.
 - `permission-tall-write-history.txt`, `permission-tall-write-fullscreen.txt`: a new file of 150 lines.

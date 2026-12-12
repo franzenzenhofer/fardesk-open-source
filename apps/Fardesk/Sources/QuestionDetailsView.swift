@@ -54,21 +54,20 @@ private struct CollapsiblePreview: View {
 /// A very long one scrolls inside the box, so the answer buttons stay in reach; nothing is cut off. Also the words of a
 /// dialog read from the terminal's screen (#255), line for line as the terminal shows them.
 struct PreviewBox: View {
-    private static let scrollingHeight: CGFloat = 320
     let preview: QuestionDetails.Preview
     var expansion = QuestionDetails.Preview.Expansion.full
     var identifier = "question-preview"
 
     var body: some View {
         content
-            .background(.secondary.opacity(0.12), in: .rect(cornerRadius: 12))
+            .insetBoxBackground()
             .accessibilityIdentifier(identifier)
     }
 
     @ViewBuilder
     private var content: some View {
         if preview.needsScrolling && expansion == .full {
-            ScrollView { text }.frame(maxHeight: Self.scrollingHeight)
+            ScrollView { text }.frame(maxHeight: InsetBox.scrollingHeight)
         } else {
             text
         }
@@ -78,7 +77,7 @@ struct PreviewBox: View {
         Text(preview.shown(expansion))
             .font(.system(.body, design: .monospaced))
             .textSelection(.enabled)
-            .padding(12)
+            .padding(InsetBox.padding)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

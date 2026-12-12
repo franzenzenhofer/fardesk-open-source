@@ -8,7 +8,8 @@ public typealias SkippedFrameReport = @Sendable (String) -> Void
 
 /// One WebSocket connection to `/v1/stream`, exposed as an async sequence of contract events.
 /// It ends with an error when the connection fails; reconnecting is `ReconnectingStream`'s job.
-/// A frame that cannot be decoded is skipped and reported, and the connection stays (one bad event is not a drop).
+/// A frame that cannot be decoded is skipped and reported, and the connection stays (one bad event is not a drop);
+/// only a hello that cannot be decoded ends it.
 public struct EventStream: Sendable {
     public static let defaultIdleTimeout: TimeInterval = 90
     private static let log = Logger(subsystem: "fardesk.client", category: "stream")
@@ -45,7 +46,7 @@ public struct EventStream: Sendable {
                     while true {
                         let message = try await task.receive()
                         heard.touch()
-                        guard let event = decodeOrSkip(message) else { continue }
+                        guard let event = try decodeOrSkip(message) else { continue }
                         continuation.yield(event)
                     }
                 } catch {
@@ -69,28 +70,33 @@ public struct EventStream: Sendable {
         return request
     }
 
-    /// The event of a frame, or nil after reporting a frame that cannot be decoded.
-    func decodeOrSkip(_ message: URLSessionWebSocketTask.Message) -> StreamEvent? {
+    /// The event of a frame, or nil after reporting a frame that cannot be decoded. A hello that cannot be decoded
+    /// throws instead: it carries the machine and all its sessions, and without it the machine would stay "connecting"
+    /// for good with no error (#345). The stream then ends with the decoding error and the caller backs off.
+    func decodeOrSkip(_ message: URLSessionWebSocketTask.Message) throws -> StreamEvent? {
+        let data: Data
+        switch message {
+        case .string(let text): data = Data(text.utf8)
+        case .data(let binary): data = binary
+        @unknown default:
+            onSkippedFrame("unknown WebSocket message type")
+            return nil
+        }
         do {
-            return try decode(message)
+            return try FardeskJSON.makeDecoder().decode(StreamEvent.self, from: data)
         } catch {
+            if Self.isHello(data) { throw FardeskAPIError.decoding(String(describing: error)) }
             onSkippedFrame(String(describing: error))
             return nil
         }
     }
 
-    private func decode(_ message: URLSessionWebSocketTask.Message) throws -> StreamEvent {
-        let data: Data
-        switch message {
-        case .string(let text): data = Data(text.utf8)
-        case .data(let binary): data = binary
-        @unknown default: throw FardeskAPIError.decoding("unknown WebSocket message type")
-        }
-        do {
-            return try FardeskJSON.makeDecoder().decode(StreamEvent.self, from: data)
-        } catch {
-            throw FardeskAPIError.decoding(String(describing: error))
-        }
+    private struct FrameType: Decodable {
+        let type: String
+    }
+
+    private static func isHello(_ data: Data) -> Bool {
+        (try? JSONDecoder().decode(FrameType.self, from: data))?.type == "hello"
     }
 
     /// A refused upgrade carries no body: ask over HTTP so the caller learns `token_revoked`

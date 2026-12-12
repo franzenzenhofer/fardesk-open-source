@@ -91,7 +91,7 @@ struct MachinesAndSessionsRendererTests {
           !  Back after a break      Needs your answer                                                    Now  sess_91d
           !  Crawler retry logic     Needs your approval                                                  2m   sess_2c8
           !  Export dialog           Needs your answer                                                    8m   sess_91d
-          ~  Idle terminal session   Working - Running the build                                          2h   sess_sta
+          ~  Idle terminal session   No progress for 163 min - Running the build                          2h   sess_sta
           -  Round coordinator       Waiting at the computer - dialog open                                Now  sess_7a3
           ~  Smear brush engine      Working - Edited PaintEngine.swift                                   1m   sess_7f3
           -  Codex: fix the crawler  Your turn - Finished the retry rewrite                               2h   sess_cod

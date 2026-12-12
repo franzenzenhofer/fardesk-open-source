@@ -19,7 +19,7 @@ struct TasklistBar: View {
                 }
                 .foregroundStyle(.primary)
                 .padding(.horizontal)
-                .frame(minHeight: 44)
+                .frame(minHeight: Metrics.touchTarget)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)

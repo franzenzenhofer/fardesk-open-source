@@ -29,6 +29,21 @@ private actor SyncProbe {
     var pauses: Int { paused.count }
 }
 
+/// A sync whose first run fails the way a full disk does, and whose later runs change one row.
+private actor SyncFailure {
+    struct DiskFull: Error, CustomStringConvertible {
+        var description: String { "disk is full" }
+    }
+
+    private(set) var calls = 0
+
+    func sync(_ machines: [MachineState]) throws -> Int {
+        calls += 1
+        if calls == 1 { throw DiskFull() }
+        return 1
+    }
+}
+
 @MainActor
 @Suite("The index follows the chats on the phone: at once, then coalesced, and the fields search again")
 struct SearchFeedTests {
@@ -84,6 +99,40 @@ struct SearchFeedTests {
         #expect(search.result?.isEmpty == true, "a change reported: the field searched again")
         await probe.release()
         await feed.settle()
+    }
+
+    @Test("A sync that fails is said, not counted as no change, and the next change syncs again (#348)")
+    func aFailedSyncIsVisibleAndTheNextChangeSyncs() async throws {
+        let failing = SyncFailure()
+        let feed = SearchFeed(index: try SearchIndex(), sync: { machines, _ in try await failing.sync(machines) }, sleep: { _ in })
+        feed.chatsChanged(machines: machines(1), browsed: [:])
+        await feed.settle()
+        #expect(feed.failure?.contains("disk is full") == true, "the failure is kept where the search view can show it")
+        #expect(feed.changes == 0)
+        feed.chatsChanged(machines: machines(2), browsed: [:])
+        await feed.settle()
+        #expect(await failing.calls == 2, "the next change synced again")
+        #expect(feed.failure == nil, "a sync that worked clears the failure")
+        #expect(feed.changes == 1)
+    }
+
+    @Test("When the chats change, the index takes them and a shown result is searched again")
+    func chatsChange() async throws {
+        let feed = SearchFeed(index: try SearchIndex(), sleep: { _ in })
+        let search = feed.makeSearch()
+        var machine = MachineState(endpoint: Fixtures.endpoint("Studio"))
+        let chat = try Fixtures.session("working", overriding: ["id": "a", "title": "Webhook retry", "status": "idle"])
+        machine.apply(.hello(machine: try Fixtures.machine(), sessions: [chat]))
+        feed.chatsChanged(machines: [machine], browsed: [:])
+        await feed.settle()
+        search.type("webhook")
+        await search.settle()
+        #expect(search.result.map(SearchSample.ids) == ["a"])
+        machine.apply(.hello(machine: try Fixtures.machine(), sessions: []))
+        feed.chatsChanged(machines: [machine], browsed: [:])
+        await feed.settle()
+        await search.settle()
+        #expect(search.result?.isEmpty == true, "the gone chat is gone from the shown result")
     }
 
     @Test("Following the demo: live and stopped hits across computers, and one computer's older chats without the window")

@@ -1,5 +1,8 @@
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { FardeskError } from "../../../core/errors.js";
 import type { OwnedImage } from "./types.js";
+
+export const SESSION_ENDING = "the session is ending: send the message again once it runs";
 
 export type InputQueue = {
   push(message: SDKUserMessage): void;
@@ -42,6 +45,8 @@ export function createInputQueue(): InputQueue {
   const state: QueueState = { queue: [], closed: false, wake: null };
   return {
     push(message): void {
+      // The reader has stopped (or stops at the next empty queue): a message taken now would never be read (#314).
+      if (state.closed) throw new FardeskError("conflict", SESSION_ENDING);
       state.queue.push(message);
       wakeReader(state);
     },

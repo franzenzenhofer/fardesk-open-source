@@ -12,14 +12,22 @@ export type { DetailLimits };
 
 type Request = Extract<Activity, { kind: "permission" | "question" | "dialog" }>;
 
+/** What the keep rule reads of a request row: the member's own rows, and the rows the hub's cache holds of a member. */
+export type RequestFacts = { kind: string; state: string; messages?: readonly { state: string; sessionId?: string | undefined }[] | undefined };
+
+const isOpenRequest = (request: RequestFacts): boolean => OPEN_STATES.includes(request.state);
+
 /**
  * A settled cold question that says a message of the app was not sent (#239), or went into another chat (#246: the new
  * conversation after "New conversation"). It stays in the page, at its own time, so an app that was away when the owner
  * answered still learns it (this chat's transcript never shows such a message). One that went to this same chat needs
  * no row: its transcript row shows it.
  */
-const tellsElsewhere = (request: Request, sessionId: string): boolean =>
+const tellsElsewhere = (request: RequestFacts, sessionId: string): boolean =>
   request.kind === "dialog" && request.messages?.some((message) => message.state === "not_sent" || (message.state === "sent" && message.sessionId !== sessionId)) === true;
+
+/** The one rule for which request rows a session's page shows: open ones, and settled ones the transcript cannot show. */
+export const keepsRequest = (request: RequestFacts, sessionId: string): boolean => isOpenRequest(request) || tellsElsewhere(request, sessionId);
 
 /** `extra` placed among `rows` (in time order) by its time, after the rows of the same time. */
 function byTime(rows: Activity[], extra: Activity[]): Activity[] {
@@ -34,9 +42,8 @@ function byTime(rows: Activity[], extra: Activity[]): Activity[] {
 export function sessionFeed(store: SessionStore, broker: Pick<Broker, "activities">, sessionId: string): Activity[] {
   // The broker only ever holds permission, question and dialog activities, and all carry a `state`.
   const requests = broker.activities(sessionId) as Request[];
-  const open = (activity: Request): boolean => OPEN_STATES.includes(activity.state);
-  const settled = requests.filter((activity) => !open(activity) && tellsElsewhere(activity, sessionId));
-  return [...byTime(store.activities(sessionId), settled), ...requests.filter(open)];
+  const settled = requests.filter((activity) => !isOpenRequest(activity) && keepsRequest(activity, sessionId));
+  return [...byTime(store.activities(sessionId), settled), ...requests.filter(isOpenRequest)];
 }
 
 export function pagedFeed(

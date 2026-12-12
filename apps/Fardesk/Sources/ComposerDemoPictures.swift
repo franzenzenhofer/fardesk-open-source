@@ -1,4 +1,5 @@
 import CoreGraphics
+import FardeskStore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -6,7 +7,7 @@ import UniformTypeIdentifiers
 /// and `composerPicturesOnFocus`): plain grey squares that go through the same loader as a picked photo. Both counts
 /// are zero in a Release build, and then this does nothing.
 struct ComposerDemoPictures: ViewModifier {
-    @Binding var images: [ComposerImage]
+    @Binding var field: ComposerFieldState
     let isFocused: Bool
     @State private var placedOnFocus = false
 
@@ -14,7 +15,7 @@ struct ComposerDemoPictures: ViewModifier {
         content
             .task {
                 guard DebugFlags.composerPictures > 0 else { return }
-                images += Self.make(DebugFlags.composerPictures)
+                _ = field.contents.attachments.add(pictures: Self.make(DebugFlags.composerPictures))
             }
             .task(id: isFocused) {
                 guard isFocused, !placedOnFocus, DebugFlags.composerPicturesOnFocus > 0 else { return }
@@ -22,7 +23,7 @@ struct ComposerDemoPictures: ViewModifier {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled else { return }
                 placedOnFocus = true
-                images += Self.make(DebugFlags.composerPicturesOnFocus)
+                _ = field.contents.attachments.add(pictures: Self.make(DebugFlags.composerPicturesOnFocus))
             }
     }
 
@@ -48,7 +49,7 @@ struct ComposerDemoPictures: ViewModifier {
 }
 
 extension View {
-    func composerDemoPictures(_ images: Binding<[ComposerImage]>, isFocused: Bool) -> some View {
-        modifier(ComposerDemoPictures(images: images, isFocused: isFocused))
+    func composerDemoPictures(_ field: Binding<ComposerFieldState>, isFocused: Bool) -> some View {
+        modifier(ComposerDemoPictures(field: field, isFocused: isFocused))
     }
 }

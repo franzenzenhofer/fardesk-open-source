@@ -85,6 +85,13 @@ describe("telemetry", () => {
     await expectApiError(daemon, "POST", "/v1/telemetry", 400, "invalid_request", { reports: [{ ...report(1), id: "not-a-uuid" }] });
     await expectApiError(daemon, "GET", "/v1/telemetry?limit=0", 400, "invalid_request");
   });
+
+  it("ignores a query parameter it does not know, as a newer app may send one (#307)", async () => {
+    await daemon.call("POST", "/v1/telemetry", { reports: [report(1)] });
+    const listed = await daemon.call("GET", "/v1/telemetry?kind=error&future=1");
+    expect(listed.status).toBe(200);
+    expect(telemetryListSchema.parse(listed.json).reports.map((r) => r.message)).toEqual(["boom 1"]);
+  });
 });
 
 async function upload(path: string, body: Uint8Array, headers: Record<string, string>): Promise<{ status: number; json: unknown }> {
@@ -195,6 +202,10 @@ describe("attachments", () => {
     expect(fetched.status).toBe(200);
     expect(fetched.headers.get("content-type")).toBe("image/png");
     expect(Buffer.from(await fetched.arrayBuffer())).toEqual(PNG);
+    // A query parameter a newer app adds is ignored (#307).
+    const tolerant = await daemon.fetch(`/v1/sessions/${first.id}/attachment?path=${encodeURIComponent(path)}&future=1`, { headers: { authorization: `Bearer ${TEST_TOKEN}` } });
+    expect(tolerant.status).toBe(200);
+    expect(Buffer.from(await tolerant.arrayBuffer())).toEqual(PNG);
     await expectApiError(daemon, "GET", `/v1/sessions/${second.id}/attachment?path=${encodeURIComponent(path)}`, 404, "not_found");
     await expectApiError(daemon, "GET", `/v1/sessions/${first.id}/attachment?path=${encodeURIComponent("/etc/hosts")}`, 404, "not_found");
     await expectApiError(daemon, "GET", `/v1/sessions/nope/attachment?path=${encodeURIComponent(path)}`, 404, "not_found");

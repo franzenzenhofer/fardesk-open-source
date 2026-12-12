@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { RunCommand, RunWithInput } from "../../../config/bind.js";
 import { FardeskError } from "../../../core/errors.js";
 import { assertSandboxTmux, sandboxAllowsDefaultServer, sandboxAllowsSocket } from "../../../core/sandbox.js";
+import { mapLimited } from "../../../core/limited.js";
 import { ancestry } from "../../../core/processTree.js";
 import type { ProcessTable } from "../../../core/processTree.js";
-import { acceptingSockets, listTmuxSockets, mapBounded } from "./tmuxSockets.js";
+import { acceptingSockets, listTmuxSockets, PROBE_CONCURRENCY } from "./tmuxSockets.js";
 
 const PANE_PATTERN = /^[A-Za-z0-9_.:@%$-]+$/;
 const ESCAPE_KEY = "Escape";
@@ -41,13 +42,34 @@ async function tmux(options: TmuxOptions, args: string[], action: string): Promi
   }
 }
 
+/** The last write queued for each pane (by server and pane id); it never rejects, so the next one always runs. */
+const writers = new Map<string, Promise<void>>();
+
+/**
+ * One writer per pane (#308): `work` starts once every earlier write into the same pane has ended, so the text and the
+ * Enter of one message never get another message's keys in between. Every tmux call has its deadline
+ * (config/bind.ts), so a hanging tmux holds the queue no longer than that, and the queue goes on after a failure.
+ */
+async function asWriter<T>(options: TmuxOptions, work: () => Promise<T>): Promise<T> {
+  const key = `${options.socket ?? ""}\n${options.pane}`;
+  const result = (writers.get(key) ?? Promise.resolve()).then(work);
+  const done = result.then(() => undefined, () => undefined);
+  writers.set(key, done);
+  void done.then(() => {
+    if (writers.get(key) === done) writers.delete(key);
+  });
+  return result;
+}
+
 export async function sendEscape(options: SendEscapeOptions): Promise<void> {
-  await tmux(options, ["send-keys", "-t", validPane(options.pane), ESCAPE_KEY], "send Escape");
+  const pane = validPane(options.pane);
+  await asWriter(options, async () => tmux(options, ["send-keys", "-t", pane, ESCAPE_KEY], "send Escape"));
 }
 
 /** Types `text` as keystrokes without pressing Enter (a dialog that takes a number key selects on the key alone). */
 export async function sendLiteral(options: TmuxOptions & { text: string }): Promise<void> {
-  await tmux(options, ["send-keys", "-t", validPane(options.pane), "-l", "--", options.text], "type keys");
+  const pane = validPane(options.pane);
+  await asWriter(options, async () => tmux(options, ["send-keys", "-t", pane, "-l", "--", options.text], "type keys"));
 }
 
 /**
@@ -62,7 +84,8 @@ export async function capturePane(options: TmuxOptions & { linesAbove?: number }
 }
 
 export async function sendEnter(options: TmuxOptions): Promise<void> {
-  await tmux(options, ["send-keys", "-t", validPane(options.pane), ENTER_KEY], "press Enter");
+  const pane = validPane(options.pane);
+  await asWriter(options, async () => tmux(options, ["send-keys", "-t", pane, ENTER_KEY], "press Enter"));
 }
 
 async function panesOfServer(options: { tmuxBinary: string; run: RunCommand }, socket: string | null): Promise<PaneRef[]> {
@@ -88,7 +111,7 @@ export async function listAllPanes(options: { tmuxBinary: string; run: RunComman
   const sockets = await acceptingSockets(candidates);
   // Under the test sandbox the real default server (where the test runner itself may live) is never looked at.
   const servers: (string | null)[] = sandboxAllowsDefaultServer(options.tmuxBinary) ? [null, ...sockets] : sockets;
-  const found = await mapBounded(servers, async (socket) => panesOfServer(options, socket));
+  const found = await mapLimited(servers, PROBE_CONCURRENCY, async (socket) => panesOfServer(options, socket));
   return found.flat();
 }
 
@@ -120,21 +143,53 @@ function hasControlCharacter(text: string): boolean {
  */
 export const PASTE_ABOVE_CHARACTERS = 256;
 
-/** Types `text` into the pane as if the user typed it, then presses Enter. Text with a control character (several lines too) or a long line goes in as one bracketed paste, so none of it acts as a key and the agent gets it whole. */
-export async function sendText(options: TmuxOptions & { text: string; runWithInput: RunWithInput }): Promise<void> {
-  const target = validPane(options.pane);
-  if (!hasControlCharacter(options.text) && options.text.length <= PASTE_ABOVE_CHARACTERS) {
-    await tmux(options, ["send-keys", "-t", target, "-l", "--", options.text], "type text");
-  } else {
-    const buffer = `fardesk-${randomUUID()}`;
-    assertSandboxTmux(options.tmuxBinary, options.socket);
-    const load = [...serverArgs(options.socket), "load-buffer", "-b", buffer, "-"];
-    await options.runWithInput(options.tmuxBinary, load, options.text).catch((error: unknown) => {
-      throw new FardeskError("unsupported", `tmux buffer could not be loaded: ${(error as Error).message}`);
-    });
-    await tmux(options, ["paste-buffer", "-d", "-p", "-b", buffer, "-t", target], "paste text");
+/**
+ * The text is in the agent's prompt, but Enter could not be pressed, also not a second time. Whoever sends must not type
+ * the text again (#308): it would stand twice in the prompt.
+ */
+export class TypedWithoutEnterError extends FardeskError {
+  constructor(pane: string, why: string) {
+    super("unsupported", `the text was typed into tmux pane ${pane}, but Enter could not be pressed, so it waits there unsent: ${why}`);
   }
-  await tmux(options, ["send-keys", "-t", target, ENTER_KEY], "press Enter");
+}
+
+type TextOptions = TmuxOptions & { text: string; runWithInput: RunWithInput };
+
+/** The text as one bracketed paste through a named buffer; a paste that fails deletes the buffer, which holds the whole text. */
+async function pasteText(options: TextOptions, target: string): Promise<void> {
+  const buffer = `fardesk-${randomUUID()}`;
+  assertSandboxTmux(options.tmuxBinary, options.socket);
+  const load = [...serverArgs(options.socket), "load-buffer", "-b", buffer, "-"];
+  await options.runWithInput(options.tmuxBinary, load, options.text).catch((error: unknown) => {
+    throw new FardeskError("unsupported", `tmux buffer could not be loaded: ${(error as Error).message}`);
+  });
+  try {
+    await tmux(options, ["paste-buffer", "-d", "-p", "-b", buffer, "-t", target], "paste text");
+  } catch (error) {
+    const left = await tmux(options, ["delete-buffer", "-b", buffer], "delete the buffer").then(() => "", (deleteError: unknown) => `; ${(deleteError as Error).message}`);
+    throw new FardeskError("unsupported", `${(error as Error).message}${left}`);
+  }
+}
+
+/** Enter after typed text: pressed a second time when the first fails, never with the text typed again (#308). */
+async function enterAfterText(options: TmuxOptions, target: string): Promise<void> {
+  const press = async (): Promise<string> => tmux(options, ["send-keys", "-t", target, ENTER_KEY], "press Enter");
+  await press().catch(press).catch((error: unknown) => {
+    throw new TypedWithoutEnterError(target, (error as Error).message);
+  });
+}
+
+/** Types `text` into the pane as if the user typed it, then presses Enter, as one write of the pane. Text with a control character (several lines too) or a long line goes in as one bracketed paste, so none of it acts as a key and the agent gets it whole. */
+export async function sendText(options: TextOptions): Promise<void> {
+  const target = validPane(options.pane);
+  await asWriter(options, async () => {
+    if (!hasControlCharacter(options.text) && options.text.length <= PASTE_ABOVE_CHARACTERS) {
+      await tmux(options, ["send-keys", "-t", target, "-l", "--", options.text], "type text");
+    } else {
+      await pasteText(options, target);
+    }
+    await enterAfterText(options, target);
+  });
 }
 
 export async function killPane(options: TmuxOptions): Promise<void> {

@@ -1,5 +1,6 @@
 // A member's pairing window opens on the hub: the phone gets the hub's payload (`hub: true`) and every machine from one
 // scan, and the code is redeemed on the hub. Two real daemons on loopback; the member names the hub in `hubUrl`.
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { TEST_TOKEN, startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
@@ -7,6 +8,7 @@ import { freePort } from "../../test/support/env.js";
 import { captureIo, runPairCli, waitUntil, writeConfigFile } from "../../test/support/pairCli.js";
 import type { CapturedIo } from "../../test/support/pairCli.js";
 import { windowIdOf } from "../auth/pairCodes.js";
+import { readConfigFile } from "../config/config.js";
 import { authDeviceListSchema, loginResultSchema, pairCodeResultSchema, pairingPayloadSchema } from "../contract/schema.js";
 
 const LINK_PREFIX = "fardesk://pair?d=";
@@ -16,14 +18,11 @@ const TAILNET_HUB = "100.64.0.1";
 
 let member: TestDaemon;
 let hub: TestDaemon;
+let hubPort: number;
 
 type Rig = { hubPeerUrl?: string; hubPeerToken?: string; memberHubUrl?: string };
 
-/** Both ports are chosen first, because each daemon's config names the other one's address. */
-async function startRig(rig: Rig = {}): Promise<void> {
-  const memberPort = await freePort();
-  const hubPort = await freePort();
-  member = await startTestDaemon({ bind: { address: "127.0.0.1", port: memberPort }, name: "Laptop", token: MEMBER_TOKEN, hubAddress: TAILNET_HUB, hubUrl: rig.memberHubUrl ?? `http://127.0.0.1:${hubPort}` });
+async function startHubOn(rig: Rig): Promise<void> {
   hub = await startTestDaemon({
     bind: { address: "127.0.0.1", port: hubPort },
     name: "Studio",
@@ -31,6 +30,14 @@ async function startRig(rig: Rig = {}): Promise<void> {
     peers: [{ name: "Laptop", url: rig.hubPeerUrl ?? member.url }],
     coordinator: { peerTokens: { Laptop: rig.hubPeerToken ?? MEMBER_TOKEN } },
   });
+}
+
+/** Both ports are chosen first, because each daemon's config names the other one's address. */
+async function startRig(rig: Rig = {}): Promise<void> {
+  const memberPort = await freePort();
+  hubPort = await freePort();
+  member = await startTestDaemon({ bind: { address: "127.0.0.1", port: memberPort }, name: "Laptop", token: MEMBER_TOKEN, hubAddress: TAILNET_HUB, hubUrl: rig.memberHubUrl ?? `http://127.0.0.1:${hubPort}` });
+  await startHubOn(rig);
 }
 
 afterEach(async () => {
@@ -131,6 +138,27 @@ describe("Pair another device in the app on a member", () => {
     expect(devices.find((device) => device.name === "Test iPhone")?.pairedBy).toBe("member:Laptop");
   });
 
+  it("asks the hub with the member's current master token after a rotation, without a restart of the member", async () => {
+    await startRig();
+    expect((await member.call("POST", "/v1/auth/rotate-token", undefined, MEMBER_TOKEN)).status).toBe(200);
+    const rotated = String(readConfigFile(join(member.config.stateDir, "config.json"))["token"]);
+    expect(rotated).not.toBe(MEMBER_TOKEN);
+    await hub.close();
+    await startHubOn({ hubPeerToken: rotated });
+    const answer = await member.call("POST", "/v1/auth/pair-code", undefined, rotated);
+    expect(answer.status).toBe(200);
+    expect(payloadOf(pairCodeResultSchema.parse(answer.json).link ?? "")).toMatchObject({ name: "Studio", hub: true });
+  });
+
+  it("forgets a window on the hub and on the member once it is closed", async () => {
+    await startRig();
+    const opened = pairCodeResultSchema.parse((await member.call("POST", "/v1/auth/pair-code", undefined, MEMBER_TOKEN)).json);
+    const windowId = windowIdOf(opened.code);
+    expect((await member.call("POST", `/v1/auth/pair-window/close?window=${windowId}`, undefined, MEMBER_TOKEN)).status).toBe(200);
+    expect((await hub.call("GET", `/v1/hub/member-pair-window?window=${windowId}`, undefined, MEMBER_TOKEN)).status).toBe(404);
+    expect((await member.call("GET", `/v1/auth/pair-window?window=${windowId}`, undefined, MEMBER_TOKEN)).json).toMatchObject({ state: "none" });
+  });
+
   it("with scope=this-machine opens the member's own window", async () => {
     await startRig();
     const opened = pairCodeResultSchema.parse((await member.call("POST", "/v1/auth/pair-code?scope=this-machine", undefined, MEMBER_TOKEN)).json);
@@ -166,6 +194,16 @@ describe("the hub's member-pair route", () => {
   it("refuses the right address when the hub holds no token for that peer", async () => {
     await startRig({ hubPeerToken: "x".repeat(48) });
     expect(await ask(MEMBER_TOKEN)).toBe(403);
+  });
+
+  it("forgets a member's window the hub no longer knows, and keeps the one a newer window replaced", async () => {
+    await startRig();
+    const open = async (): Promise<string> => windowIdOf(pairCodeResultSchema.parse((await hub.call("POST", MEMBER_PATH, undefined, MEMBER_TOKEN)).json).code);
+    const [first, second] = [await open(), await open()];
+    await open();
+    const state = async (windowId: string): Promise<{ status: number; json: unknown }> => hub.call("GET", `/v1/hub/member-pair-window?window=${windowId}`, undefined, MEMBER_TOKEN);
+    expect((await state(first)).status).toBe(404);
+    expect((await state(second)).json).toMatchObject({ state: "cancelled" });
   });
 
   it("does not let a member read or close a window the route never opened", async () => {

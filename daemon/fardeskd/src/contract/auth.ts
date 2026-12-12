@@ -17,8 +17,10 @@ export const pairingPayloadSchema = z.object({
 
 /** `POST /v1/auth/pair` (no bearer): the code from the pairing link in exchange for a device token. */
 export const pairRequestSchema = z.object({ code: z.string().min(32), deviceName: z.string().min(1).max(NAME_MAX_LENGTH) });
-/** `POST /v1/auth/pair-code` (bearer): opens the pairing window: a fresh single-use code for a pairing link. */
-/** `link`: the fardesk://pair link for this code, for the address the caller reached this daemon on (feature "pair-other-device"; absent before 4.11). */
+/**
+ * The answer of `POST /v1/auth/pair-code` (bearer), which opens the pairing window: a fresh single-use code for a pairing
+ * link. `link`: the fardesk://pair link for this code, for the address the caller reached this daemon on (feature "pair-other-device"; absent before 4.11).
+ */
 export const pairCodeResultSchema = z.object({ code: z.string().min(32), expiresAt: isoTimestamp, link: z.string().startsWith("fardesk://pair?d=").optional() });
 export const peerSchema = z.object({ name: z.string().min(1), url: z.url({ protocol: /^http$/ }) });
 export const loginResultSchema = z.object({

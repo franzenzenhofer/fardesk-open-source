@@ -38,8 +38,6 @@ function admits(caller: NodeInfo, self: NodeInfo, policy: TailnetPolicy): boolea
   return caller.login === self.login && sameTailnet(caller, self);
 }
 
-export const isLocalCaller = isLoopbackCaller;
-
 export function createTailnetGate({ identity, policy, log }: TailnetGateDeps): TailnetGate {
   const unverified = (reason: string, device: string | null): PairingRefused => {
     log.warn("pairing_unverified", { reason });
@@ -47,7 +45,7 @@ export function createTailnetGate({ identity, policy, log }: TailnetGateDeps): T
   };
   return {
     async check(ip): Promise<Admitted> {
-      if (isLocalCaller(ip)) return { device: null, node: LOOPBACK_NODE };
+      if (isLoopbackCaller(ip)) return { device: null, node: LOOPBACK_NODE };
       // A pairing is decided on fresh facts: whois is asked again, whatever the cache holds.
       const caller = await identity.resolve(ip, true).catch(() => { throw unverified("whois of the caller failed", null); });
       const self = await identity.self(true).catch(() => { throw unverified("whois of this computer failed", caller.device); });

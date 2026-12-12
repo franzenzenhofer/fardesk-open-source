@@ -31,7 +31,7 @@ struct AttachmentChip: View {
             .truncationMode(.middle)
             .padding(.horizontal, FeedMetrics.chipPadding.leading)
             .padding(.vertical, FeedMetrics.chipPadding.top)
-            .background(.secondary.opacity(0.12), in: .capsule)
+            .background(Fill.chip, in: .capsule)
             .accessibilityIdentifier("attachment-chip")
     }
 }
@@ -41,13 +41,14 @@ struct PendingAttachmentsView: View {
     let message: PendingMessage
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 8) {
+        VStack(alignment: .trailing, spacing: FeedMetrics.fileSpacing) {
             ForEach(Array(message.message.attachments.enumerated()), id: \.offset) { index, attachment in
-                if attachment.mediaType.hasPrefix("image/") {
+                let kind = AttachedFile.Kind(mediaType: attachment.mediaType)
+                if kind == .image {
                     let key = SentPictureKey.key(for: attachment, messageID: message.id, index: index)
                     AttachmentThumbnail(source: .local(attachment, key: key), name: attachment.filename)
                 } else {
-                    AttachmentChip(name: attachment.filename, symbolName: attachment.mediaType.hasPrefix("audio/") ? "waveform" : "doc")
+                    AttachmentChip(name: attachment.filename, symbolName: kind.chipSymbol)
                 }
             }
         }

@@ -39,8 +39,9 @@ if [ "$HUB" = "local" ]; then
 fi
 [ "${#PEERS[@]}" -gt 0 ] || { echo "no peers: the hub has nothing to link" >&2; exit 1; }
 
+# A login shell on the member, like every other remote call: jq may live only on the login PATH (Homebrew on a Mac).
 peer_token() { # ssh target or local
-  if [ "$1" = "local" ]; then jq -r .token "$(fardesk_config_path)"; else ssh "$1" "jq -r .token $FARDESK_REMOTE_CONFIG"; fi
+  if [ "$1" = "local" ]; then jq -r .token "$(fardesk_config_path)"; else printf '%s\n' "jq -r .token $FARDESK_REMOTE_CONFIG" | ssh "$1" 'bash -l -s'; fi
 }
 
 # One {name: token} object per peer; the token goes into jq through stdin, so no process list ever shows it.

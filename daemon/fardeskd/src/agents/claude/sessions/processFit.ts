@@ -1,6 +1,7 @@
 // Does the process a registry file names really run the Claude session that wrote the file? A file left behind by a
 // crash can name a pid the system has given to an unrelated program since: that program is alive, but it is no session.
 import { C_LOCALE_ENV, runCommandSync } from "../../../config/bind.js";
+import { keepNewest } from "../../../core/keepNewest.js";
 import { commandName, parseProcessTable } from "../../../core/processTree.js";
 import type { ProcessInfo } from "../../../core/processTree.js";
 import type { LiveProcess } from "./claudeRegistry.js";
@@ -47,12 +48,24 @@ function isNoSuchProcess(error: unknown): boolean {
   return (error as { status?: unknown }).status === PS_EXIT_NO_SUCH_PROCESS;
 }
 
+/**
+ * `ps` is asked in the C locale (`lstart` is words, "Tue Dec  1 ...", and in the machine's own language they are no
+ * date) and in UTC. `lstart` carries no zone: `ps` prints it in the zone of the computer as it is now, while this
+ * process keeps the zone it started in. After the computer changed its zone the two differ, and a start read as local
+ * time is off by that difference (2026-12-12: every running chat counted as ended until the daemon was started again).
+ */
+const PS_ENV: NodeJS.ProcessEnv = { ...C_LOCALE_ENV, TZ: "UTC" };
+
+/** The start `ps` printed under `PS_ENV` (`Wed Nov 25 10:00:00 2026`) as a moment: read as UTC, never as local time. */
+export function psStartMs(lstart: string): number {
+  return Date.parse(`${lstart.trim()} UTC`);
+}
+
 /** One `ps` read of one pid; null when the pid is not running. Any other failure (no `ps`) is loud. */
 export function readProcessFacts(pid: number): ProcessFacts | null {
   let output: string;
   try {
-    // In the C locale: `lstart` is words ("Tue Dec  1 ..."), and in the machine's own language they are no date.
-    output = runCommandSync("ps", ["-o", "lstart=,pid=,ppid=,tty=,comm=", "-p", String(pid)], C_LOCALE_ENV);
+    output = runCommandSync("ps", ["-o", "lstart=,pid=,ppid=,tty=,comm=", "-p", String(pid)], PS_ENV);
   } catch (error) {
     if (isNoSuchProcess(error)) return null;
     throw error;
@@ -60,9 +73,12 @@ export function readProcessFacts(pid: number): ProcessFacts | null {
   const line = output.split("\n").find((row) => row.trim() !== "");
   if (line === undefined) return null;
   const info = parseProcessTable(line.slice(LSTART_CHARS)).get(pid);
-  const startedAtMs = Date.parse(line.slice(0, LSTART_CHARS));
+  const startedAtMs = psStartMs(line.slice(0, LSTART_CHARS));
   return info === undefined || Number.isNaN(startedAtMs) ? null : { info, startedAtMs };
 }
+
+/** Far more Claude processes than run at once on one machine. */
+export const MAX_VERIFIED_PROCESSES = 1000;
 
 /**
  * The check the store hands to the registry read. A process that fit once keeps fitting (its start never changes),
@@ -74,7 +90,11 @@ export function createClaudeProcessCheck(read: ReadProcessFacts = readProcessFac
     const key = `${process.pid}:${process.startedAt}`;
     if (verified.has(key)) return true;
     const fits = fitsRegistryRecord(read(process.pid), process);
-    if (fits) verified.add(key);
+    if (fits) {
+      verified.add(key);
+      // Ended processes are never named again: the oldest go, and one still running costs one more `ps`.
+      keepNewest(verified, MAX_VERIFIED_PROCESSES);
+    }
     return fits;
   };
 }

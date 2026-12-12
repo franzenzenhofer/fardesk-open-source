@@ -25,14 +25,27 @@ export type PendingDeliveries = {
   list(member: string): Delivery[];
   /** Returns how many older deliveries were dropped to stay within the limit. */
   add(member: string, delivery: Delivery): number;
-  remove(member: string, key: string): void;
+  /** Removes `delivery` (an entry `list` returned) once it is done; a newer one with the same key that replaced it meanwhile stays. */
+  remove(member: string, delivery: Delivery): void;
+  /** Removes the delivery with this key for every member (a registration of a device that is revoked). */
+  withdraw(key: string): void;
 };
+
+/** Keeps only what `keep` accepts; true when that changed something (then the caller saves). */
+function keepOnlyIn(byMember: Map<string, Delivery[]>, member: string, keep: (entry: Delivery) => boolean): boolean {
+  const held = byMember.get(member) ?? [];
+  const left = held.filter(keep);
+  if (left.length === held.length) return false;
+  byMember.set(member, left);
+  return true;
+}
 
 export function createPendingDeliveries(path: string): PendingDeliveries {
   const byMember = new Map(Object.entries(readJsonState(path, fileSchema, "pending hub deliveries", {})));
   const save = (): void => {
     writeJsonState(path, Object.fromEntries([...byMember].filter(([, deliveries]) => deliveries.length > 0)));
   };
+  const keepOnly = (member: string, keep: (entry: Delivery) => boolean): boolean => keepOnlyIn(byMember, member, keep);
   return {
     list: (member) => [...(byMember.get(member) ?? [])],
     add(member, delivery): number {
@@ -43,12 +56,13 @@ export function createPendingDeliveries(path: string): PendingDeliveries {
       save();
       return dropped;
     },
-    remove(member, key): void {
-      const held = byMember.get(member) ?? [];
-      const left = held.filter((entry) => entry.key !== key);
-      if (left.length === held.length) return;
-      byMember.set(member, left);
-      save();
+    remove(member, delivery): void {
+      // The very entry `list` handed out: one that replaced it meanwhile is a new object and stays.
+      if (keepOnly(member, (entry) => entry !== delivery)) save();
+    },
+    withdraw(key): void {
+      const changed = [...byMember.keys()].map((member) => keepOnly(member, (entry) => entry.key !== key));
+      if (changed.includes(true)) save();
     },
   };
 }

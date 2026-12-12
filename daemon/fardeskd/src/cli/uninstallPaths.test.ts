@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../test/support/env.js";
-import { checkTarget, realInside, removeTarget } from "./uninstallPaths.js";
+import { checkTarget, readTextIfPresent, realInside, removeTarget } from "./uninstallPaths.js";
 import type { Target } from "./uninstallPaths.js";
 
 /** A temporary home folder with `.local/share` in it, and a folder outside it that must never be touched. */
@@ -96,5 +96,17 @@ describe("uninstall path checks", () => {
     expect(realInside(home, join(share, "settings.json"))).toBe(true);
     expect(realInside(home, join(share, "linked.json"))).toBe(false);
     expect(realInside(home, join(share, "missing.json"))).toBe(false);
+  });
+});
+
+describe("readTextIfPresent", () => {
+  it("reads a file, gives empty text only for a missing one, and throws on any other failure", () => {
+    const folder = makeTempDir("fdun-read-");
+    writeFileSync(join(folder, "unit.plist"), "runs fardeskd");
+    expect(readTextIfPresent(join(folder, "unit.plist"))).toBe("runs fardeskd");
+    expect(readTextIfPresent(join(folder, "missing.plist"))).toBe("");
+    expect(readTextIfPresent(join(folder, "unit.plist", "below-a-file"))).toBe("");
+    mkdirSync(join(folder, "a-folder.plist"));
+    expect(() => readTextIfPresent(join(folder, "a-folder.plist"))).toThrow(/EISDIR/);
   });
 });

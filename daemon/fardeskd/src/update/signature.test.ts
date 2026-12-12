@@ -1,6 +1,7 @@
 // The signature of a release package: the exact statement that is signed, and every refusal of the check.
 import { generateKeyPairSync, verify } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { thrown } from "../../test/support/errors.js";
 import { sha256Hex } from "../auth/tokenCrypto.js";
 import { makePublisherKeyPair, parsePublicKeyLine } from "./publisherKey.js";
 import { MAX_SIGNATURE_BYTES, readSignature, signRelease, statementOf, verifyRelease } from "./signature.js";
@@ -65,11 +66,7 @@ describe("verifyRelease", () => {
   });
 
   it("answers 403 forbidden for every refusal, and reads only a well-formed document", () => {
-    try {
-      verifyRelease(PACKAGE, null, trusted);
-    } catch (error) {
-      expect((error as { code: string }).code).toBe("forbidden");
-    }
+    expect(thrown(() => verifyRelease(PACKAGE, null, trusted)).code).toBe("forbidden");
     expect(readSignature(signedText())).not.toBeNull();
     expect(readSignature("[]")).toBeNull();
   });

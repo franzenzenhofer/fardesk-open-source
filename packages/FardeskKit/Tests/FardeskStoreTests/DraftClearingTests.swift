@@ -121,6 +121,8 @@ struct DraftClearingTests {
             _ = await model.submit(OutgoingMessage(text: "unsent words"), to: ref)
             #expect(model.outbox.pending(for: ref).count == 1, "the outbox has the message")
             #expect(!model.drafts.hasDraft(DraftKey(ref)))
+            // The draft leaves the disk right after the kept outbox has the message (CXA-7).
+            model.outboxKeeper.writer.flush()
             model.drafts.writer.flush()
             #expect(!(await nextStart(sandbox).hasDraft(DraftKey(ref))), "written at once, no pause")
             #expect(sandbox.drafts.storedIDs().isEmpty)

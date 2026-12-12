@@ -74,7 +74,10 @@ extension AppModel {
         enqueueDelivery(id)
     }
 
+    /// Takes the message out of the chat; a send of it that runs is cancelled, and one that waits for its chat stops
+    /// there (`deliver` reads the outbox again after each wait, #323).
     public func discard(_ id: UUID) {
+        sendingWork[id]?.cancel()
         outbox.remove(id)
     }
 
@@ -168,9 +171,12 @@ extension AppModel {
             let report = SendAttemptReport(failure: .chatNotCreated, attempt: attempt, outcome: .notSent, wentToBackground: false)
             return recordEvent("action", report.text, machineID: pending.ref.machineID, since: started)
         }
+        // The chat may have moved to the id its machine picked while this message waited for it. A message the owner
+        // discarded meanwhile is gone from the outbox: it is not sent (#323).
+        guard let current = outbox.message(id) else {
+            return recordEvent("action", "send the message: discarded while its chat started", machineID: pending.ref.machineID, since: started)
+        }
         if waitsForStart { outbox.set(id, .sending) }
-        // The chat may have moved to the id its machine picked while this message waited for it.
-        let current = outbox.message(id) ?? pending
         do {
             let (target, waitsForTurn, keptOn) = try await sendWork(current)
             if let target { outbox.move(id, to: target) }
@@ -241,9 +247,11 @@ extension AppModel {
         // Try again on the failed step sends the message again (never a second ask beside it).
         let id = pending.id
         let text = pending.text
+        // The outbox id goes along: a prompt whose answer was lost runs once when it is sent again (#325).
+        let clientMessageId = pending.clientMessageId
         let real = try await runStart(
             origin: pending.ref, action: "ask the coordinator", intro: "Starting the coordinator", again: { [weak self] in self?.retry(id) }
-        ) { try await $0.askCoordinator(prompt: text) }.get()
+        ) { try await $0.askCoordinator(prompt: text, clientMessageId: clientMessageId) }.get()
         if pending.ref != real { startedSessions[pending.ref] = real }
         noteCoordinatorStarted(real.sessionID)
         // The start takes text only; what came with it goes to the new session the way every reply's files do.

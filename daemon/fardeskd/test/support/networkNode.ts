@@ -1,12 +1,14 @@
 // A test daemon on every interface plus a (fake) Tailscale, reached through this computer's own network address: the
 // caller is then not loopback, and the node it stands for is whatever the fake `tailscale whois` says it is.
 import { networkInterfaces } from "node:os";
+import { describe } from "vitest";
 import { WebSocket } from "ws";
-import { loginResultSchema, pairCodeResultSchema } from "../../src/contract/schema.js";
+import { loginResultSchema } from "../../src/contract/schema.js";
 import type { LoginResult } from "../../src/contract/schema.js";
+import { openPairWindow } from "./auth.js";
 import { SELF_ADDRESS, createFakeTailscale } from "./fakeTailscale.js";
 import type { FakeDevice, FakeTailscale } from "./fakeTailscale.js";
-import { TEST_TOKEN, startTestDaemon } from "./daemon.js";
+import { startTestDaemon } from "./daemon.js";
 import type { TestDaemon } from "./daemon.js";
 
 export const TAILNET = "example.ts.net";
@@ -14,9 +16,21 @@ export const OWNER = "owner@example.com";
 export const SELF_STABLE_ID = "node-self";
 const LOOPBACK = "127.0.0.1";
 
-export const networkAddress: string | null = Object.values(networkInterfaces())
+const networkAddress: string | null = Object.values(networkInterfaces())
   .flatMap((list) => list ?? [])
   .find((entry) => entry.family === "IPv4" && !entry.internal)?.address ?? null;
+
+/** True (skip the suite) when this computer has no address but loopback. A skipped security suite is never silent: it says so in the run. */
+export function skipWithoutNetwork(suite: string, warn: (line: string) => void = console.warn, address = networkAddress): boolean {
+  if (address !== null) return false;
+  warn(`\n!!! SKIPPED: "${suite}" calls the daemon from a network address other than loopback, and this computer has none: these Tailscale security checks did not run.\n`);
+  return true;
+}
+
+/** A suite that needs this computer's network address: skipped with a warning line on a computer without one. */
+export function describeOnNetwork(name: string, body: () => void): void {
+  describe.skipIf(skipWithoutNetwork(name))(name, body);
+}
 
 export const phoneNode = (stableId: string): FakeDevice => ({ name: `phone.${TAILNET}.`, login: OWNER, stableId });
 
@@ -43,15 +57,14 @@ export async function callFromNetwork(rig: NetworkRig, method: string, path: str
   return send(rig, path, { method, headers: { authorization: `Bearer ${token}` } });
 }
 
-/** Redeems a pairing code from the network address (the node the fake whois names for it). */
-export async function redeemFromNetwork(rig: NetworkRig, code: string, deviceName = "Test iPhone"): Promise<Answer> {
-  return send(rig, "/v1/auth/pair", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, deviceName }) });
+/** Redeems a pairing code from the network address (the node the fake whois names for it); `path` names a hub's route to a member. */
+export async function redeemFromNetwork(rig: NetworkRig, code: string, deviceName = "Test iPhone", path = "/v1/auth/pair"): Promise<Answer> {
+  return send(rig, path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, deviceName }) });
 }
 
 /** Pairs a device the one way there is: a code minted with the master token (from loopback), redeemed from the network address. */
-export async function pairFromNetwork(rig: NetworkRig, deviceName = "Test iPhone"): Promise<{ status: number; json: unknown }> {
-  const code = pairCodeResultSchema.parse((await rig.daemon.call("POST", "/v1/auth/pair-code", undefined, TEST_TOKEN)).json).code;
-  return redeemFromNetwork(rig, code, deviceName);
+export async function pairFromNetwork(rig: NetworkRig, deviceName = "Test iPhone"): Promise<Answer> {
+  return redeemFromNetwork(rig, await openPairWindow(rig.daemon), deviceName);
 }
 
 export async function pairedTokenFromNetwork(rig: NetworkRig): Promise<LoginResult> {
@@ -63,6 +76,3 @@ export async function pairedTokenFromNetwork(rig: NetworkRig): Promise<LoginResu
 export function streamFromNetwork(rig: NetworkRig, token: string): WebSocket {
   return new WebSocket(urlOf(rig, "/v1/stream").replace("http", "ws"), { headers: { authorization: `Bearer ${token}` } });
 }
-
-/** Waits until the whois cache lifetime of the rig has passed. */
-export const afterCacheExpiry = async (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));

@@ -3,6 +3,7 @@
 // the installer must outlive it (new session via `detached`; plist AbandonProcessGroup and unit KillMode=process).
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { runCommand, spawnDetached } from "../config/bind.js";
+import { PRIVATE_DIR_MODE } from "../config/fileModes.js";
 import { join } from "node:path";
 import { FardeskError } from "../core/errors.js";
 import { NOT_A_PACKAGE, RELEASE_PACKAGE_LIMITS, checkPackage, checkUnpacked, removeUnpacked } from "./packageCheck.js";
@@ -40,7 +41,7 @@ export const releaseInstaller: InstallerFactory = (job) => {
 export async function unpackRelease(paths: UpdatePaths, limits: PackageLimits = RELEASE_PACKAGE_LIMITS): Promise<string> {
   const empty = (): void => {
     removeUnpacked(paths.unpackedDir);
-    mkdirSync(paths.unpackedDir, { recursive: true, mode: 0o700 });
+    mkdirSync(paths.unpackedDir, { recursive: true, mode: PRIVATE_DIR_MODE });
   };
   empty();
   await checkPackage(readFileSync(paths.stagedPackage), limits);

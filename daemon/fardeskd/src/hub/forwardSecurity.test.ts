@@ -108,6 +108,8 @@ describe("a device on the hub", () => {
     expect((await hub.call("POST", "/v1/auth/revoke", { device: "Phone" })).status).toBe(200);
     await waitUntil(() => stored().length === 0);
     await waitUntil(() => !readFileSync(join(peer.config.stateDir, "devices.json"), "utf8").includes(apnsToken));
+    // The member unregisters at the relay after it wrote its file, so the request comes a moment after the file changed.
+    await waitUntil(() => relay.requests.length > 0);
     expect(relay.requests.map((request) => request.path)).toEqual(["/v1/unregister"]);
   });
 

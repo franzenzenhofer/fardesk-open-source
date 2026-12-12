@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Activity } from "../contract/schema.js";
 import { at } from "../../test/support/transcriptLines.js";
-import { pageActivities } from "./page.js";
+import { MAX_ACTIVITY_PAGE_LIMIT, pageActivities } from "./page.js";
 
 const all: Activity[] = Array.from({ length: 10 }, (_unused, index) => ({ kind: "user", id: `r${index}`, ts: at(index), text: `row ${index}` }));
 const ids = (items: Activity[]): string[] => items.map((item) => item.id);
@@ -42,6 +42,14 @@ describe("pageActivities", () => {
       before = page.nextBefore;
     }
     expect(seen).toEqual(ids(all));
+  });
+
+  it("cuts a larger limit to the named maximum instead of answering the whole feed (#306)", () => {
+    const long: Activity[] = Array.from({ length: MAX_ACTIVITY_PAGE_LIMIT + 5 }, (_unused, index) => ({ kind: "user", id: `r${index}`, ts: at(0), text: `row ${index}` }));
+    const page = pageActivities(long, { limit: 1_000_000_000 });
+    expect(page.items).toHaveLength(MAX_ACTIVITY_PAGE_LIMIT);
+    expect(page.items.at(-1)?.id).toBe(`r${MAX_ACTIVITY_PAGE_LIMIT + 4}`);
+    expect(page.nextBefore).toBe("r5");
   });
 
   it("rejects an unknown before id and a bad limit with invalid_request", () => {

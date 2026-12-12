@@ -1,4 +1,4 @@
-import { readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../../test/support/env.js";
@@ -66,5 +66,36 @@ describe("stale hooks (L4)", () => {
     expect(repairHooks(config, FIXED_TIME)).toEqual([]);
     expect(hookStateOf(path, config)).toBe("installed");
     expect(readFileSync(path, "utf8")).not.toContain("fd-old-state");
+  });
+});
+
+/** The error `work` throws, or null. */
+function thrown(work: () => unknown): Error | null {
+  try {
+    work();
+    return null;
+  } catch (error) {
+    return error as Error;
+  }
+}
+
+describe("repairHooks over several homes (#316)", () => {
+  const READ_ONLY = 0o555;
+  const WRITABLE = 0o755;
+
+  it("repairs every home it can and names the one it could not in one error", () => {
+    const locked = makeTempDir();
+    const open = makeTempDir();
+    writeFileSync(join(locked, "settings.json"), "{}");
+    chmodSync(locked, READ_ONLY);
+    const config = { stateDir: makeTempDir(), permissionTimeoutSeconds: 120, claudeHomes: [{ name: "locked", path: locked }, { name: "open", path: open }] };
+    try {
+      const failure = thrown(() => repairHooks(config, FIXED_TIME));
+      expect(hookStateOf(join(open, "settings.json"), config)).toBe("installed");
+      expect(failure?.message).toContain(`locked (${locked}`);
+      expect(failure?.message).not.toContain("open (");
+    } finally {
+      chmodSync(locked, WRITABLE);
+    }
   });
 });

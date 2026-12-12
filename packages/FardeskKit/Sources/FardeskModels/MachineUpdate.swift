@@ -48,22 +48,15 @@ public struct MachineUpdateResult: Codable, Sendable, Hashable {
     public let state: MachineUpdate.State
 }
 
-/// What a daemon can do, by the names in `Machine.features`. New names are added; the app decides by feature.
+/// What a daemon can do, by the names in `Machine.features`. New names are added; the app decides by feature. Only the
+/// names the app decides on have a case: a name whose data the app reads as optional needs none (the daemon's list
+/// in `contract/features.ts` is longer, and `MachineFeatureContractTests` checks each case is a name it announces).
 public enum MachineFeature: String, Sendable, Hashable, CaseIterable {
     case chatImage = "chat-image"
-    case selfUpdate = "self-update"
-    case coldLastTurn = "cold-last-turn"
-    case claudeDialogs = "claude-dialogs"
-    case planApproval = "plan-approval"
     case questionParts = "question-parts"
-    case machineHealth = "machine-health"
-    case questionPreviews = "question-previews"
-    case labelSource = "label-source"
-    case autoImage = "auto-image"
     case questionNotes = "question-notes"
     case generateName = "generate-name"
     case openTerminal = "open-terminal"
-    case tasklist
     case machineDisplayName = "machine-display-name"
     case pairOtherDevice = "pair-other-device"
     case pushRelay = "push-relay"
@@ -72,25 +65,18 @@ public enum MachineFeature: String, Sendable, Hashable, CaseIterable {
     case startEmpty = "start-empty"
     /// A running Claude chat changes its model without ending (`POST /v1/sessions/:id/model`).
     case changeModel = "change-model"
-    /// `GET /v1/coordinator` also says the coordinator session's status, also once it ended and the list hides it.
-    case coordinatorStatus = "coordinator-status"
     /// `GET /v1/folders/search` lists the folders inside a folder for a query that starts with "/" or "~", and every
     /// start folder says its group (`RecentFolder.group`).
     case folderBrowse = "folder-browse"
     /// A failed request writes a failure record, its error answer names it (`ErrorBody.failureId`), and the Coordinator
     /// reads it with its tool `read_failure`.
     case failureRecords = "failure-records"
-    /// A plan that waits at the computer is answered from here: its `planChoices` are the choices its dialog shows and
-    /// `typable` says the daemon can type them (#204). An older daemon never marks a plan typable.
-    case planAtTerminal = "plan-at-terminal"
     /// A chat that waits at a dialog no request describes shows that dialog's words and numbered choices
     /// (`GET`/`POST /v1/sessions/:id/screen-dialog`, `ScreenDialogResult`); a choice is typed only into that same dialog.
     case screenDialogs = "screen-dialogs"
     /// A wait at the computer carries its own id (`SessionSummary.attentionId`) and can be dismissed for every device
     /// (`POST /v1/sessions/:id/attention/dismiss`); a dismissed one says `attentionDismissed`.
     case dismissAttention = "dismiss-attention"
-    /// The machine reports its Linux distribution (`Machine.distro`); the chip shows its logo.
-    case osDistro = "os-distro"
 }
 
 extension Machine {

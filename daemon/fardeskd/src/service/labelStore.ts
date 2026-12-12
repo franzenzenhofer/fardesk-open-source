@@ -20,6 +20,8 @@ export type LabelStore = {
   patch(sessionId: string, request: LabelRequest): SessionLabel;
   /** Sets or clears (null) the chat image hash; the other label parts stay. */
   setImage(sessionId: string, image: string | null, by: LabelWriter): SessionLabel;
+  /** Throws `conflict` when `setImage` by this writer would be refused; changes nothing, so the picture file can be written first. */
+  checkImageWrite(sessionId: string, by: LabelWriter): void;
 };
 
 type Part = "name" | "image";
@@ -42,11 +44,16 @@ export function isUsers(label: SessionLabel, part: Part): boolean {
   return (label.image !== null || label.emoji !== undefined) && label.imageSource !== "auto";
 }
 
-/** The label with one part replaced. The source key is kept only for an automatic value, so a user's label reads as before. */
-function withPart(label: SessionLabel, part: Part, value: string | null, by: LabelWriter): SessionLabel {
+/** An automatic write never touches a part the user chose: refused before anything changes. */
+function refuseAutoOnUsers(label: SessionLabel, part: Part, by: LabelWriter): void {
   if (by === "auto" && isUsers(label, part)) {
     throw new FardeskError("conflict", `this chat has a ${WORDS[part]} the user chose: it is replaced only when the user asks for that`);
   }
+}
+
+/** The label with one part replaced. The source key is kept only for an automatic value, so a user's label reads as before. */
+function withPart(label: SessionLabel, part: Part, value: string | null, by: LabelWriter): SessionLabel {
+  refuseAutoOnUsers(label, part, by);
   const { name, color, pinned, image, nameSource, imageSource, emoji } = label;
   // clearing the image leaves the emoji pair as the picture, and the pair keeps whoever set it
   const pairStays = part === "image" && value === null && emoji !== undefined;
@@ -58,15 +65,16 @@ function withPart(label: SessionLabel, part: Part, value: string | null, by: Lab
   return { name, color, pinned, image: value, ...kept("nameSource", nameSource), ...mark, ...pair };
 }
 
-/** The emoji pair is the chat's picture too: an automatic write never sets, replaces or clears a pair or image the user chose. */
+/**
+ * The emoji pair is the chat's picture too: an automatic write never sets, replaces or clears a pair or image the user chose.
+ * A pair that is set replaces the photo: one picture choice, else the app keeps showing the photo in front of it (#319).
+ */
 function withEmoji(label: SessionLabel, emoji: LabelRequest["emoji"], by: LabelWriter): SessionLabel {
-  if (by === "auto" && isUsers(label, "image")) {
-    throw new FardeskError("conflict", "this chat has a picture the user chose: it is replaced only when the user asks for that");
-  }
+  refuseAutoOnUsers(label, "image", by);
   const { name, color, pinned, image, nameSource, imageSource } = label;
   const base: SessionLabel = { name, color, pinned, image, ...kept("nameSource", nameSource) };
   if (emoji === null || emoji === undefined) return image === null ? base : { ...base, ...kept("imageSource", imageSource) };
-  return { ...base, ...(by === "auto" ? AUTO_MARK.image : {}), emoji };
+  return { ...base, image: null, ...(by === "auto" ? AUTO_MARK.image : {}), emoji };
 }
 
 function applyPatch(current: SessionLabel, request: LabelRequest): SessionLabel {
@@ -90,5 +98,6 @@ export function createLabelStore(path: string): LabelStore {
     get: current,
     patch: (sessionId, request) => save(sessionId, applyPatch(current(sessionId), request)),
     setImage: (sessionId, image, by) => save(sessionId, withPart(current(sessionId), "image", image, by)),
+    checkImageWrite: (sessionId, by): void => { refuseAutoOnUsers(current(sessionId), "image", by); },
   };
 }

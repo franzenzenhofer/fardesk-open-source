@@ -1,9 +1,10 @@
 // A device token counts only from the Tailscale node it was paired from (#108).
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { TEST_TOKEN } from "../../test/support/daemon.js";
-import { afterCacheExpiry, callFromNetwork, networkAddress, pairedTokenFromNetwork, phoneNode, startNetworkRig, streamFromNetwork } from "../../test/support/networkNode.js";
+import { sleep } from "../../test/support/env.js";
+import { callFromNetwork, describeOnNetwork, pairedTokenFromNetwork, phoneNode, startNetworkRig, streamFromNetwork } from "../../test/support/networkNode.js";
 import type { NetworkRig } from "../../test/support/networkNode.js";
 import { SELF_ADDRESS } from "../../test/support/fakeTailscale.js";
 import type { FakeDevice } from "../../test/support/fakeTailscale.js";
@@ -31,11 +32,11 @@ async function tokenPairedThenMoved(): Promise<string> {
   rig.tailscale.setDevice(rig.address, phoneNode("node-phone-1"));
   const { token } = await pairedTokenFromNetwork(rig);
   rig.tailscale.setDevice(rig.address, phoneNode("node-phone-2"));
-  await afterCacheExpiry(AFTER_CACHE_MS);
+  await sleep(AFTER_CACHE_MS);
   return token;
 }
 
-describe.skipIf(networkAddress === null)("device tokens are bound to their Tailscale node", () => {
+describeOnNetwork("device tokens are bound to their Tailscale node", () => {
   it("accepts the token from the node it was paired from and stores that node, not the user", async () => {
     rig = await startNetworkRig({}, CACHE_MS);
     rig.tailscale.setDevice(rig.address, phoneNode("node-phone-1"));
@@ -60,13 +61,13 @@ describe.skipIf(networkAddress === null)("device tokens are bound to their Tails
     const { token } = await pairedTokenFromNetwork(rig);
     expect((await callFromNetwork(rig, "GET", MACHINE, token)).status).toBe(200);
     rig.tailscale.setDevice(rig.address, tagged("node-runner-2", ["tag:ci"]));
-    await afterCacheExpiry(AFTER_CACHE_MS);
+    await sleep(AFTER_CACHE_MS);
     expect(await callFromNetwork(rig, "GET", MACHINE, token)).toEqual(moved);
     rig.tailscale.setDevice(rig.address, tagged("node-runner-1", ["tag:ci", "tag:extra"]));
-    await afterCacheExpiry(AFTER_CACHE_MS);
+    await sleep(AFTER_CACHE_MS);
     expect(await callFromNetwork(rig, "GET", MACHINE, token)).toEqual(moved);
     rig.tailscale.setDevice(rig.address, tagged("node-runner-1", ["tag:ci"]));
-    await afterCacheExpiry(AFTER_CACHE_MS);
+    await sleep(AFTER_CACHE_MS);
     expect((await callFromNetwork(rig, "GET", MACHINE, token)).status).toBe(200);
   });
 
@@ -75,7 +76,7 @@ describe.skipIf(networkAddress === null)("device tokens are bound to their Tails
     rig.tailscale.setDevice(rig.address, phoneNode("node-phone-1"));
     const { token } = await pairedTokenFromNetwork(rig);
     rig.tailscale.setAddress(null);
-    await afterCacheExpiry(AFTER_CACHE_MS);
+    await sleep(AFTER_CACHE_MS);
     expect(await callFromNetwork(rig, "GET", MACHINE, token)).toEqual({ status: 503, json: { error: { code: "tailscale_unavailable", message: TAILSCALE_UNAVAILABLE_MESSAGE } } });
     rig.tailscale.setAddress(SELF_ADDRESS);
     expect((await callFromNetwork(rig, "GET", MACHINE, token)).status).toBe(200);
@@ -86,12 +87,12 @@ describe.skipIf(networkAddress === null)("device tokens are bound to their Tails
     rig.tailscale.setDevice(rig.address, phoneNode("node-phone-1"));
     const { token } = await pairedTokenFromNetwork(rig);
     rig.tailscale.clearDevice(rig.address);
-    await afterCacheExpiry(AFTER_CACHE_MS);
+    await sleep(AFTER_CACHE_MS);
     expect((await callFromNetwork(rig, "GET", MACHINE, token)).status).toBe(401);
   });
 });
 
-describe.skipIf(networkAddress === null)("the master token counts only from this computer or its hub", () => {
+describeOnNetwork("the master token counts only from this computer or its hub", () => {
   it("is refused from another node with 401 master_token_wrong_node", async () => {
     rig = await startNetworkRig({}, CACHE_MS);
     rig.tailscale.setDevice(rig.address, phoneNode("node-phone-1"));
@@ -111,14 +112,14 @@ describe.skipIf(networkAddress === null)("the master token counts only from this
     rig.tailscale.setDevice(HUB_ADDRESS, { name: "hub.example.ts.net.", login: "owner@example.com", stableId: "node-hub" });
     expect((await callFromNetwork(rig, "GET", MACHINE, TEST_TOKEN)).status).toBe(200);
     rig.tailscale.setDevice(HUB_ADDRESS, { name: "hub.example.ts.net.", login: "owner@example.com", stableId: "node-other-hub" });
-    await afterCacheExpiry(AFTER_CACHE_MS);
+    await sleep(AFTER_CACHE_MS);
     expect((await callFromNetwork(rig, "GET", MACHINE, TEST_TOKEN)).status).toBe(401);
   });
 });
 
 // F14: the hub was recognised by its address alone, so whichever node held the hub's address had the master token. Its
 // node is now pinned like a paired device's: the first valid call of the hub writes it down, later calls must come from it.
-describe.skipIf(networkAddress === null)("the hub's node is pinned (F14)", () => {
+describeOnNetwork("the hub's node is pinned (F14)", () => {
   const hubNode = (stableId: string): FakeDevice => ({ name: "hub.example.ts.net.", login: "owner@example.com", stableId });
   const pinFile = (): string => join(rig.daemon.config.stateDir, HUB_PIN_FILE);
   const pinned = (): unknown => JSON.parse(readFileSync(pinFile(), "utf8"));
@@ -144,7 +145,7 @@ describe.skipIf(networkAddress === null)("the hub's node is pinned (F14)", () =>
     hubIs("node-hub");
     expect((await callFromNetwork(rig, "GET", MACHINE, TEST_TOKEN)).status).toBe(200);
     hubIs("node-other-hub");
-    await afterCacheExpiry(AFTER_CACHE_MS);
+    await sleep(AFTER_CACHE_MS);
   }
 
   it("refuses another node from then on, also when it holds the hub's address now, and says how to pin again", async () => {
@@ -178,7 +179,7 @@ describe.skipIf(networkAddress === null)("the hub's node is pinned (F14)", () =>
     expect((await callFromNetwork(rig, "GET", MACHINE, TEST_TOKEN)).status).toBe(200);
     rig.tailscale.setDevice(rig.address, tagged(["tag:hub", "tag:other"]));
     rig.tailscale.setDevice(HUB_ADDRESS, tagged(["tag:hub", "tag:other"]));
-    await afterCacheExpiry(AFTER_CACHE_MS);
+    await sleep(AFTER_CACHE_MS);
     expect(await callFromNetwork(rig, "GET", MACHINE, TEST_TOKEN)).toEqual(pinnedRefusal);
   });
 
@@ -192,7 +193,7 @@ describe.skipIf(networkAddress === null)("the hub's node is pinned (F14)", () =>
 
 // F14, the rest: a whois answer is kept up to a minute, so a node that changed (another device at the address, other
 // tags) passed on the cached answer for that long. The actions that pair, revoke, rotate or install ask Tailscale afresh.
-describe.skipIf(networkAddress === null)("the actions that pair, revoke, rotate or install ask Tailscale afresh (F14)", () => {
+describeOnNetwork("the actions that pair, revoke, rotate or install ask Tailscale afresh (F14)", () => {
   const SENSITIVE: readonly string[] = ["/v1/auth/pair-code", "/v1/auth/revoke", "/v1/auth/rotate-token", "/v1/machine/update", "/v1/machine/update/force", "/v1/hub/update-all"];
 
   it("refuses a device token from a changed node at once, while a plain read still rides the cached answer", async () => {
@@ -218,7 +219,7 @@ describe.skipIf(networkAddress === null)("the actions that pair, revoke, rotate 
   });
 });
 
-describe.skipIf(networkAddress === null)("an open stream follows the node", () => {
+describeOnNetwork("an open stream follows the node", () => {
   it("is closed with 1008 after the node of its token changes", async () => {
     rig = await startNetworkRig({}, CACHE_MS);
     rig.tailscale.setDevice(rig.address, phoneNode("node-phone-1"));

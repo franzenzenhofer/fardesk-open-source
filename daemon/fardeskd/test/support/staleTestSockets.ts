@@ -5,7 +5,8 @@
 import { unlinkSync } from "node:fs";
 import { connect } from "node:net";
 import { basename } from "node:path";
-import { listTmuxSockets, mapBounded } from "../../src/agents/claude/foreign/tmuxSockets.js";
+import { mapLimited } from "../../src/core/limited.js";
+import { listTmuxSockets, PROBE_CONCURRENCY } from "../../src/agents/claude/foreign/tmuxSockets.js";
 import { SANDBOX_TMUX_PREFIX } from "../../src/core/sandbox.js";
 
 const PROBE_TIMEOUT_MS = 1_000;
@@ -27,7 +28,7 @@ export async function serverGone(path: string): Promise<boolean> {
 /** Removes the files among `paths` that belong to a test server (fardesk-test-*) that is gone; returns the removed ones. */
 export async function removeDeadTestSockets(paths: readonly string[]): Promise<string[]> {
   const candidates = paths.filter((path) => basename(path).startsWith(SANDBOX_TMUX_PREFIX));
-  const gone = await mapBounded(candidates, serverGone);
+  const gone = await mapLimited(candidates, PROBE_CONCURRENCY, serverGone);
   const removed: string[] = [];
   candidates.forEach((path, index) => {
     if (gone[index] !== true) return;

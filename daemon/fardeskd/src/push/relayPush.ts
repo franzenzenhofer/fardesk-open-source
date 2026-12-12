@@ -12,7 +12,8 @@ export type RelayPush = {
   /** Registers the relay registration of this paired device (the same relay id replaces the earlier entry). */
   register(deviceId: string, request: PushRelayRequest): void;
   /** Forgets the registration with this relay id and unregisters it at the relay. Resolves when the relay answered or failed. With `ownerDeviceId` only that device's own registration goes (SEC-13). */
-  forgetRelay(relayId: string, ownerDeviceId?: string): Promise<void>;  /** Forgets every registration this paired device handed over (revoke, logout) and unregisters them at the relay. */
+  forgetRelay(relayId: string, ownerDeviceId?: string): Promise<void>;
+  /** Forgets every registration this paired device handed over (revoke, logout) and unregisters them at the relay. */
   forgetDevice(deviceId: string): Promise<void>;
 };
 

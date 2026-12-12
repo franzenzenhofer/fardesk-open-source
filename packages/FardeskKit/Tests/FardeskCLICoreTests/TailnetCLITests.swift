@@ -51,7 +51,7 @@ struct TailnetCLITests {
         let cli = try CLIHarness()
         let result = await cli.run(["pair", link(url: "http://100.64.0.10:4780")], tailscaleIsOn: { false })
         #expect(result.status == 1)
-        #expect(result.errText.contains(TailscaleRequirement.offMessage), "\(result.errText)")
+        #expect(result.errText.contains("Tailscale is off on this computer, and Fardesk needs it."), "\(result.errText)")
         #expect(!FileManager.default.fileExists(atPath: cli.machinesURL.path), "no machine was written")
     }
 }

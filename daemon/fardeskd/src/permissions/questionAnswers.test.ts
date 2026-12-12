@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { ask, setupBroker } from "../../test/support/brokerSetup.js";
 import { PREVIEW_QUESTIONS_INPUT, TEA_PREVIEW, TWO_QUESTIONS_INPUT } from "../../test/support/questions.js";
-import { FardeskError } from "../core/errors.js";
+import { thrown } from "../../test/support/errors.js";
 import { CHAT_ANSWER } from "./broker.js";
 import type { BrokerAnswer } from "./broker.js";
 import { CHAT_MESSAGE, toHookOutput, toSdkResult } from "../agents/claude/hooks/hookReply.js";
@@ -15,14 +15,7 @@ const EXTRAS_TEXT = "Which extras?";
 const request = (input: unknown): { toolName: string; toolInput: unknown; suggestions: undefined } => ({ toolName: "AskUserQuestion", toolInput: input, suggestions: undefined });
 const hook = (decision: Record<string, unknown>): Record<string, unknown> => ({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } });
 
-function codeOf(action: () => unknown): string {
-  try {
-    action();
-  } catch (error) {
-    return error instanceof FardeskError ? error.code : "other";
-  }
-  return "none";
-}
+const codeOf = (action: () => unknown): string => thrown(action).code;
 
 describe("broker: own answers and notes", () => {
   it("takes an own text for a multi-select question next to option labels", async () => {

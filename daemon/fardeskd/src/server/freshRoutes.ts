@@ -3,8 +3,10 @@
 // at the address, other tags) must not pass them on its old answer. Every other request keeps the cache.
 import { MASTER_ROUTE, canonicalPath } from "../auth/masterRoutes.js";
 import { MACHINE_UPDATE_PATH } from "../update/lifeline.js";
+import { PAIR_CODE_PATH, REVOKE_PATH } from "./context.js";
 
-const FRESH_ROUTES: readonly string[] = ["/v1/auth/pair-code", "/v1/auth/revoke", MASTER_ROUTE.rotateToken, MACHINE_UPDATE_PATH, MASTER_ROUTE.forceUpdate, "/v1/hub/update-all"];
+/** Every entry is a registered POST route: freshRoutes.test.ts checks it against the app, so a renamed route fails there. */
+export const FRESH_ROUTES: readonly string[] = [PAIR_CODE_PATH, REVOKE_PATH, MASTER_ROUTE.rotateToken, MACHINE_UPDATE_PATH, MASTER_ROUTE.forceUpdate, "/v1/hub/update-all"];
 
 /** A POST to one of these routes, also through the hub's machine path (`/m/<machine>/...`). A path that cannot be read asks afresh. */
 export function asksTailscaleAfresh(method: string, path: string): boolean {

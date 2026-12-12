@@ -4,6 +4,7 @@ import { FardeskError } from "../core/errors.js";
 import { stubHost } from "../../test/support/agentHost.js";
 import { startAgents } from "./runtime.js";
 import { claudeDescriptor } from "./claude/descriptor.js";
+import { within } from "./codex/turns.js";
 import type { AgentHost, AgentHostRuntime, AgentRuntime } from "./types.js";
 
 const closed: string[] = [];
@@ -44,6 +45,15 @@ describe("startAgents", () => {
     expect(agents.started.map((agent) => agent.descriptor.id)).toEqual(["main", "after"]);
     expect(errors.some((line) => line.includes("agent_start_failed") && line.includes("broken") && line.includes("bad config"))).toBe(true);
     expect(errors.some((line) => line.includes("agent_start_failed") && line.includes("plain text"))).toBe(true);
+  });
+
+  it("starts the adapters side by side, so one that is slow to ask its program does not hold up the next one", async () => {
+    const opened = { next: (): void => undefined };
+    const slow = adapterOf("slow", ["list"], async () => new Promise<null>((resolve) => { opened.next = (): void => { resolve(null); }; }));
+    const after = adapterOf("after", ["list"], () => { opened.next(); return running("after", "a1")(); });
+    const starting = startAgents(hostWith([]), [adapterOf("main", ["list", "read", "start"], running("main")), slow, after]);
+    expect(await within(starting, 1000)).toBe(true);
+    expect((await starting).started.map((agent) => agent.descriptor.id)).toEqual(["main", "after"]);
   });
 
   it("maps a session id to the agent that lists it, the first one on a clash, and nobody for an unknown id", async () => {

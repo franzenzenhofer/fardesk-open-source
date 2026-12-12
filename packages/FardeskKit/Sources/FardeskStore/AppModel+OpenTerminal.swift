@@ -4,7 +4,7 @@ import Foundation
 extension AppModel {
     /// Whether "Open on computer" is offered: only a machine that announces "open-terminal" (a Mac with Ghostty).
     public func canOpenOnComputer(_ machineID: UUID) -> Bool {
-        (try? state.machine(id: machineID))?.machine?.supports(.openTerminal) == true
+        machineAnnounces(.openTerminal, on: machineID)
     }
 
     /// Moves the chat into a visible terminal window on its computer (owner, 2026-11-24). A chat the machine runs is

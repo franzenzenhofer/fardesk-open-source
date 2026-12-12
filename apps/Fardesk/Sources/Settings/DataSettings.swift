@@ -6,7 +6,6 @@ import SwiftUI
 struct DataSettings: View {
     @Environment(AppModel.self) private var model
     @State private var confirmsClear = false
-    @State private var copied = false
     @State private var problems: [TelemetryReport] = []
 
     var body: some View {
@@ -19,12 +18,9 @@ struct DataSettings: View {
                 SettingsFooter("Deletes the chats saved for offline use. They load again from your machines when you open them.")
             }
             Section {
-                Button(copied ? "Copied" : "Copy diagnostics", systemImage: "doc.on.doc") {
-                    Clipboard.copy(model.diagnosticsText())
-                    copied = true
-                }
-                .foregroundStyle(.primary)
-                .accessibilityIdentifier("settings-copy-diagnostics")
+                CopyButton(title: "Copy diagnostics") { model.diagnosticsText() }
+                    .foregroundStyle(.primary)
+                    .accessibilityIdentifier("settings-copy-diagnostics")
             } footer: {
                 SettingsFooter("Copies the app version, each machine's state and the latest errors, to paste into a message. It has no passwords or addresses.")
             }

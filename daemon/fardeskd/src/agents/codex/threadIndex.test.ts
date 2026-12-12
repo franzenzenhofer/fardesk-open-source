@@ -1,9 +1,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { createCodexHome } from "../../../test/support/codexHome.js";
 import { makeTempDir } from "../../../test/support/env.js";
-import { lockedThreadIds, readThreads, stateDatabase } from "./threadIndex.js";
+import { lockedThreadIds, readThreads, stateDatabase, TITLE_SOURCE_CHARS } from "./threadIndex.js";
 
 const NOW = Date.UTC(2026, 10, 24, 10, 0, 0);
 
@@ -18,6 +19,17 @@ describe("thread index", () => {
     const threads = readThreads(home.dir, 2, new Set(["old", "gone"]));
     expect(threads.map((thread) => thread.id)).toEqual(["new", "mid", "old"]);
     expect(threads[1]).toMatchObject({ name: "Named", model: "gpt-x", firstUserMessage: "hello", rolloutPath: home.rolloutPath("mid"), updatedAtMs: NOW - 2000 });
+  });
+
+  it("reads only the start of a megabyte title, name and first message: a title never needs more (#435)", () => {
+    const home = createCodexHome();
+    const huge = `Fix the hero\n${"x".repeat(1_000_000)}`;
+    home.addThread({ id: "big", title: huge, name: huge, firstUserMessage: huge });
+    const [thread] = readThreads(home.dir, 5, new Set());
+    for (const text of [thread?.title, thread?.name, thread?.firstUserMessage]) {
+      expect(text?.length).toBe(TITLE_SOURCE_CHARS);
+      expect(text?.startsWith("Fix the hero\n")).toBe(true);
+    }
   });
 
   it("makes a relative rollout path absolute inside the home", () => {
@@ -41,6 +53,16 @@ describe("thread index", () => {
     const dir = makeTempDir("fd-codex-");
     writeFileSync(join(dir, "state_5.sqlite"), "not a database");
     expect(() => readThreads(dir, 5, new Set())).toThrow();
+  });
+
+  it("leaves out a row that does not fit and lists the others of the home", () => {
+    const home = createCodexHome();
+    home.addThread({ id: "odd", updatedAtMs: NOW - 1000 });
+    home.addThread({ id: "fine", updatedAtMs: NOW - 2000 });
+    const database = new DatabaseSync(join(home.dir, "state_5.sqlite"));
+    database.prepare("UPDATE threads SET created_at_ms = 'soon' WHERE id = 'odd'").run();
+    database.close();
+    expect(readThreads(home.dir, 5, new Set(["odd"])).map((thread) => thread.id)).toEqual(["fine"]);
   });
 
   it("reads the writer locks and ignores the coordination lock", () => {

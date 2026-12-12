@@ -28,11 +28,11 @@ public struct FardeskCommand: AsyncParsableCommand {
 
 public enum FardeskCLI {
     /// What `errors --report` tells the daemon about this tool.
-    public static let version = "4.44.0"
+    public static let version = "4.44.1"
     public static let build = "cli"
 
     /// Parses and runs one command line and returns the process exit status:
-    /// 0 ok, 1 server or transport error, 2 usage.
+    /// `ExitStatus`: 0 ok, 1 server or transport error, 64 usage.
     public static func execute(_ arguments: [String], context: CLIContext = .live) async -> Int32 {
         let started = context.now()
         let status = await run(arguments, context: context)

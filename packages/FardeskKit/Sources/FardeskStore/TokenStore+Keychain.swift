@@ -27,8 +27,8 @@ extension TokenStore {
     public static func keychain(service: String) -> TokenStore {
         let keychain = Keychain(service: service)
         return TokenStore(
-            load: { try keychain.read(account: $0.uuidString) },
-            save: { try keychain.write($0, account: $1.uuidString) },
+            load: { try keychain.read(account: $0.uuidString).map { String(decoding: $0, as: UTF8.self) } },
+            save: { try keychain.write(Data($0.utf8), account: $1.uuidString) },
             delete: { try keychain.remove(account: $0.uuidString) },
             storedMachineIDs: { try keychain.accounts().compactMap(UUID.init(uuidString:)) },
             deleteAll: { try keychain.removeAll() }
@@ -36,43 +36,46 @@ extension TokenStore {
     }
 }
 
-private struct Keychain: Sendable {
+/// The generic passwords of one service, one per account: the tokens and the machine-list mirror share it.
+struct Keychain: Sendable {
     let service: String
 
     private var base: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
     }
 
-    func read(account: String) throws -> String? {
+    private func query(_ account: String) -> [String: Any] {
         var query = base
         query[kSecAttrAccount as String] = account
-        query[kSecReturnData as String] = true
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        try check(status)
-        return (result as? Data).map { String(decoding: $0, as: UTF8.self) }
+        return query
     }
 
-    func write(_ token: String, account: String) throws {
-        try remove(account: account)
-        var item = base
-        item[kSecAttrAccount as String] = account
-        item[kSecValueData as String] = Data(token.utf8)
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        try check(SecItemAdd(item as CFDictionary, nil))
+    func read(account: String) throws -> Data? {
+        var lookup = query(account)
+        lookup[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(lookup as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        try check(status)
+        return result as? Data
+    }
+
+    func write(_ data: Data, account: String) throws {
+        try check(KeychainWrite.addOrUpdate(query(account), data: data))
     }
 
     func remove(account: String) throws {
-        var query = base
-        query[kSecAttrAccount as String] = account
-        let status = SecItemDelete(query as CFDictionary)
+        let status = SecItemDelete(query(account) as CFDictionary)
         if status != errSecItemNotFound { try check(status) }
     }
 
+    /// One delete removes every match on iOS, but only one item in the Mac's file keychain: repeat until none is left.
     func removeAll() throws {
-        let status = SecItemDelete(base as CFDictionary)
-        if status != errSecItemNotFound { try check(status) }
+        while true {
+            let status = SecItemDelete(base as CFDictionary)
+            if status == errSecItemNotFound { return }
+            try check(status)
+        }
     }
 
     func accounts() throws -> [String] {

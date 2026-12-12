@@ -1,6 +1,7 @@
 // Which working folders have a pi process. pi leaves no lock, pid or state file (SPIKES, pi sessions): the only signs of a
 // running terminal chat are a process named `pi` and the folder it was started in. The process table is the core-wide
-// shared read (one `ps` for everybody at a time); the folder of each pi process is asked once per process.
+// shared read (one `ps` for everybody at a time); the folder of each pi process is asked once per process (again at the
+// next look when the question failed).
 import type { RunCommand } from "../../config/bind.js";
 import type { Logger } from "../../core/log.js";
 import { commandName, readProcessTable } from "../../core/processTree.js";
@@ -33,12 +34,22 @@ export function folderFromLsof(output: string): string | null {
   return output.split("\n").find((line) => line.startsWith("n/"))?.slice(1) ?? null;
 }
 
-async function folderOf(deps: LivenessDeps, pid: number): Promise<string | null> {
+/** The folder of one process; undefined when lsof failed (a timeout under load), so that the next look asks again. */
+async function folderOf(deps: LivenessDeps, pid: number): Promise<string | null | undefined> {
   try {
     return folderFromLsof(await deps.run("lsof", ["-a", "-d", "cwd", "-Fn", "-p", String(pid)]));
   } catch (error) {
     deps.log.warn("pi_folder_unknown", { pid, error: error instanceof Error ? error.message : String(error) });
-    return null;
+    return undefined;
+  }
+}
+
+/** Asks the folder of every process not known yet; a failed question is not kept, so the next look asks again. */
+async function learnFolders(deps: LivenessDeps, folders: Map<number, string | null>, pids: readonly number[]): Promise<void> {
+  for (const pid of pids) {
+    if (folders.has(pid)) continue;
+    const folder = await folderOf(deps, pid);
+    if (folder !== undefined) folders.set(pid, folder);
   }
 }
 
@@ -55,7 +66,7 @@ export function createLiveness(deps: LivenessDeps): Liveness {
     const table = await readProcessTable(deps.run);
     const pids = [...table.values()].filter((info) => commandName(info) === PROCESS_NAME && !owned.has(info.pid)).map((info) => info.pid);
     for (const pid of folders.keys()) if (!pids.includes(pid)) folders.delete(pid);
-    for (const pid of pids) if (!folders.has(pid)) folders.set(pid, await folderOf(deps, pid));
+    await learnFolders(deps, folders, pids);
     const next = new Map<string, number>();
     for (const folder of folders.values()) if (folder !== null) next.set(folder, (next.get(folder) ?? 0) + 1);
     const changed = !sameCounts(counts, next);

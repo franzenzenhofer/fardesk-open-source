@@ -9,12 +9,16 @@ import type { ServiceUnit } from "./uninstallService.js";
 const LAUNCHD: ServiceUnit = { manager: "launchd", name: "com.example.fardeskd", files: [] };
 const SYSTEMD: ServiceUnit = { manager: "systemd", name: "fardeskd.service", files: [] };
 
+/** What launchctl print writes to stderr (exit 113) for a label that is not loaded; the runner rejects with it. */
+const GONE = new Error('Bad request.\nCould not find service "com.example.fardeskd" in domain for user gui: 501');
+
 /** A stand-in for launchctl, systemctl and ps: answers from a table, records every call, never runs a process. */
-function fakeRun(answers: (command: string, args: string[]) => string | null): { run: RunCommand; calls: string[] } {
+function fakeRun(answers: (command: string, args: string[]) => string | null | Error): { run: RunCommand; calls: string[] } {
   const calls: string[] = [];
   const run: RunCommand = async (command, args) => {
     calls.push([command, ...args].join(" "));
     const answer = answers(command, args);
+    if (answer instanceof Error) return Promise.reject(answer);
     return answer === null ? Promise.reject(new Error(`${command} failed`)) : Promise.resolve(answer);
   };
   return { run, calls };
@@ -56,7 +60,7 @@ describe("the real service control, with launchctl, systemctl and ps stood in fo
   it("reads the launchd pid, boots the agent out and waits until it is gone", async () => {
     let loaded = 2;
     const { run, calls } = fakeRun((_command, args) => {
-      if (args[0] === "print") return loaded-- > 0 ? "state = running\n\tpid = 4242\n" : null;
+      if (args[0] === "print") return loaded-- > 0 ? "state = running\n\tpid = 4242\n" : GONE;
       return "";
     });
     expect(await control(run).pid(LAUNCHD)).toBe(4242);
@@ -70,6 +74,13 @@ describe("the real service control, with launchctl, systemctl and ps stood in fo
     const { run } = fakeRun(() => "state = waiting\n");
     expect(await control(run).pid(LAUNCHD)).toBeNull();
     await expect(control(run).stop(LAUNCHD)).rejects.toThrow("com.example.fardeskd still runs after the stop");
+  });
+
+  it("does not take a launchctl that cannot answer for a stopped agent: pid and stop fail and say why (DSC-9)", async () => {
+    const { run } = fakeRun((command) => new Error(`${command} did not answer within 20 s`));
+    expect(await control(fakeRun(() => GONE).run).pid(LAUNCHD)).toBeNull();
+    await expect(control(run).pid(LAUNCHD)).rejects.toThrow("launchctl did not answer within 20 s");
+    await expect(control(run).stop(LAUNCHD)).rejects.toThrow("launchctl did not answer within 20 s");
   });
 
   it("disables the systemd unit now, waits until it is inactive, and forgets it after the file is gone", async () => {
@@ -90,6 +101,12 @@ describe("the real service control, with launchctl, systemctl and ps stood in fo
       "systemctl --user daemon-reload",
       "systemctl --user reset-failed fardeskd.service",
     ]);
+  });
+
+  it("does not take a systemctl show that fails for a stopped unit: pid and stop fail and say why (DSC-9)", async () => {
+    const { run } = fakeRun((_command, args) => (args.includes("show") ? new Error("Failed to connect to bus: No medium found") : ""));
+    await expect(control(run).pid(SYSTEMD)).rejects.toThrow("Failed to connect to bus");
+    await expect(control(run).stop(SYSTEMD)).rejects.toThrow("systemctl cannot say whether fardeskd.service runs");
   });
 
   it("reads the systemd main pid", async () => {

@@ -13,22 +13,12 @@ import UIKit
 enum Haptics {
     // MARK: The map of the spec
 
-    /// A swipe on a bubble crossed its threshold (quote or details).
-    static func thresholdCrossed() { impact(.light) }
-    /// A long-press menu opened.
-    static func menuOpened() { impact(.medium, intensity: 0.8) }
-    /// The finger moved onto another row of an open menu.
-    static func menuRowChanged() { impact(.light) }
     /// A voice recording started.
     static func voiceStarted() { impact(.light) }
-    /// A voice recording locked, so it goes on without the finger.
-    static func voiceLocked() { impact(.medium) }
     /// A voice recording is sent.
     static func voiceSent() { impact(.medium) }
     /// A voice recording is thrown away.
     static func voiceCancelled() { notify(.warning) }
-    /// A composer button beside the field was tapped: "+" or the mic.
-    static func composerButtonTapped() { impact(.light) }
     /// The camera took a picture.
     static func pictureTaken() { impact(.medium) }
     /// The scanner read a pairing code.

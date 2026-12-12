@@ -4,7 +4,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeTempDir } from "../../test/support/env.js";
-import { FardeskError } from "../core/errors.js";
+import type { FardeskError } from "../core/errors.js";
+import { thrown } from "../../test/support/errors.js";
 import { spawnOwned } from "./bind.js";
 import { programMissing, shortHome, startError, workFolder } from "./workFolder.js";
 
@@ -24,14 +25,7 @@ function fakeHome(): string {
 /** What an error must be: a FardeskError with this code and exactly these words. */
 const failure = (code: string, message: string): object => ({ name: "FardeskError", code, message });
 
-const refusal = (cwd: string): FardeskError => {
-  try {
-    workFolder(cwd);
-  } catch (error) {
-    if (error instanceof FardeskError) return error;
-  }
-  throw new Error(`${cwd} was taken`);
-};
+const refusal = (cwd: string): FardeskError => thrown(() => workFolder(cwd));
 
 describe("the working folder of a new chat", () => {
   it("is taken when it is a folder on this computer, with the home folder written out", () => {

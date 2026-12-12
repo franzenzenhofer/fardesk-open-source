@@ -7,7 +7,7 @@ import Foundation
 /// Pairing links built the way `fardeskd pair` builds them: a real one-time code minted by the daemon.
 public enum PairingLinks {
     /// A fresh single-use code from the daemon (`POST /v1/auth/pair-code`, authorised by the config token).
-    public static func mintCode(url: URL, ) async throws -> String {
+    public static func mintCode(url: URL) async throws -> String {
         var request = URLRequest(url: url.appending(path: "v1/auth/pair-code"))
         request.httpMethod = "POST"
         request.setValue("Bearer \(TestDaemon.token)", forHTTPHeaderField: "Authorization")

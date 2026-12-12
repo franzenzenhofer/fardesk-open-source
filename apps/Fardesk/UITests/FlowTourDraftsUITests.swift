@@ -8,7 +8,7 @@ extension FlowTourUITests {
     private static let draftChat = ["-FardeskWidth", "320", "-FardeskOpenSession", "2222"]
 
     private var draftPictures: Int {
-        app.buttons.matching(NSPredicate(format: "label == %@", "Remove picture")).count
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "remove-picture-")).count
     }
 
     private func waitForDraftPictures(_ count: Int, seconds: TimeInterval = 6) -> Bool {

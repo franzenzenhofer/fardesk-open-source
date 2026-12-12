@@ -5,6 +5,9 @@ import { serve } from "@hono/node-server";
 import type { App } from "./context.js";
 import { rememberPeerAddresses } from "./peerAddress.js";
 import type { Bus } from "../core/bus.js";
+import { errorFields } from "../core/errorFields.js";
+import { createLogger, stderrSink } from "../core/log.js";
+import type { Logger } from "../core/log.js";
 import type { Services } from "../service/types.js";
 import { MAX_BUFFERED_BYTES, attachStream } from "./stream.js";
 import type { StreamRouter } from "./stream.js";
@@ -16,6 +19,8 @@ export type ListenOptions = {
   maxBufferedBytes?: number;
   /** Extra stream paths (the hub's /m/<machine>/v1/stream). */
   streamRouter?: StreamRouter;
+  /** Where a server error after the start goes; absent: standard error. */
+  log?: Logger;
 };
 
 /**
@@ -33,16 +38,26 @@ export const REQUEST_TIMEOUT_MS = 15 * 60_000;
 
 export type RunningServer = { server: Server; address: string; port: number; close(): Promise<void> };
 
+/**
+ * An error before the server listens fails the start (a taken port). The start's handler goes once it listens: left in
+ * place it would take every later server error to a promise that has settled, and nobody would learn of it.
+ */
 async function listen(app: App, options: ListenOptions): Promise<Server> {
   const { address, port } = options;
+  const log = options.log ?? createLogger(stderrSink, () => new Date());
   return new Promise((resolve, reject) => {
+    const failed = (error: Error): void => { reject(error); };
     // Plain HTTP on exactly one address, the tailnet address: Tailscale (WireGuard) encrypts and authenticates the link.
-    const server = serve({ fetch: app.fetch, port, hostname: address }, () => { resolve(server); }) as Server;
+    const server = serve({ fetch: app.fetch, port, hostname: address }, () => {
+      server.off("error", failed);
+      server.on("error", (error: Error) => { log.error("server_error", { address, port, ...errorFields(error) }); });
+      resolve(server);
+    }) as Server;
     server.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS;
     server.headersTimeout = HEADERS_TIMEOUT_MS;
     server.requestTimeout = REQUEST_TIMEOUT_MS;
     rememberPeerAddresses(server);
-    server.once("error", reject);
+    server.once("error", failed);
   });
 }
 

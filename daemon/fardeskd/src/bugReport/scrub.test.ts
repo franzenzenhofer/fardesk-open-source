@@ -3,6 +3,7 @@
 // home paths, tokens), and refuses a text on a hit, naming the line and never the value.
 import { describe, expect, it } from "vitest";
 import { HEX_TOKEN, KEY_TOKEN } from "../../test/support/plantedSecrets.js";
+import { secretSamples } from "../../test/support/secretSamples.js";
 import { COMPUTER, DEVICE, FOLDER, HOME, HOME_NAME, KNOWN, OUTSIDE_FOLDER, PEER, PRIVATE_VALUES, PROJECT, TAILNET_ADDRESS, LOCAL_ADDRESS, USER } from "../../test/support/fakeComputer.js";
 import { NO_KNOWN_VALUES, refusalText, scrub } from "./scrub.js";
 import type { ScrubHit } from "./scrub.js";
@@ -141,5 +142,12 @@ describe("the refusal", () => {
     expect(refusal).toMatch(/line 3: a home path/u);
     expect(refusal).toContain("general words");
     for (const value of PRIVATE_VALUES) expect(refusal.toLowerCase()).not.toContain(value.toLowerCase());
+  });
+});
+
+describe("the scrubber and the failure redaction agree on secrets (#335)", () => {
+  it.each(secretSamples())("refuses $name", ({ text }) => {
+    const result = scrub(text, NO_KNOWN_VALUES);
+    expect(result.clean ? [] : result.hits.map((hit) => hit.what)).toContain("a token or key");
   });
 });

@@ -51,6 +51,31 @@ struct NotificationAllowTests {
         }
     }
 
+    /// #332: the phone never cached the request and cannot read the chat, while the decide route works. Allow from the
+    /// banner then sends nothing and holds the request for the card in the app: a flag that could not be read is no "safe".
+    @Test func allowIsHeldWhenTheRequestCannotBeRead() async throws {
+        let machine = try LocalHTTPServer { request in
+            guard !request.path.contains("/activity") else {
+                return LocalHTTPResponse(status: "500 Internal Server Error", body: Data(#"{"error":{"code":"internal","message":"read failed"}}"#.utf8))
+            }
+            return LocalHTTPResponse(body: Data(#"{"ok":true}"#.utf8))
+        }
+        try await machine.start()
+        defer { machine.stop() }
+        try await StoreSandbox.with { sandbox in
+            _ = try sandbox.addBox(port: machine.port)
+            let model = AppModel(configuration: sandbox.configuration())
+            await model.start()
+            let allow = PushAction.decide(.allow, PushTarget(machine: "box", sessionID: "s1", requestID: "p1"))
+            #expect(await model.holdsForConfirmation(allow), "a request the app could not read is held")
+            let opened = await model.handle(allow)
+            #expect(opened?.sessionID == "s1", "the chat opens, where the card asks")
+            let decisions = machine.requests.filter { $0.path.contains("/permission/") }
+            #expect(decisions.isEmpty, "no decision went to the computer")
+            model.stop()
+        }
+    }
+
     @Test func allowOnASafeRequestStillDecidesFromTheNotification() async throws {
         let result = try await allowFromNotification(destructive: false)
         #expect(result.opened?.sessionID == "s1")

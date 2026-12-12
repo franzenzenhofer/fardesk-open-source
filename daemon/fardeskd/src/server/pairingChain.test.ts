@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { TEST_TOKEN, startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
-import { SELF_STABLE_ID, callFromNetwork, networkAddress, pairedTokenFromNetwork, phoneNode, redeemFromNetwork, startNetworkRig } from "../../test/support/networkNode.js";
+import { SELF_STABLE_ID, callFromNetwork, describeOnNetwork, pairedTokenFromNetwork, phoneNode, redeemFromNetwork, startNetworkRig } from "../../test/support/networkNode.js";
 import type { NetworkRig } from "../../test/support/networkNode.js";
 import { AUDIT_FILE, UNAUTHENTICATED_AUDIT_FILE, readAudit } from "../audit/store.js";
 import { MASTER_DEVICE_ID } from "../auth/deviceRegistry.js";
@@ -100,7 +100,7 @@ describe("who paired whom on a running daemon (SEC-04)", () => {
   });
 });
 
-describe.skipIf(networkAddress === null)("a redeem from the opener's own Tailscale node (SEC-04)", () => {
+describeOnNetwork("a redeem from the opener's own Tailscale node (SEC-04)", () => {
   it("is refused (403, audited) before the code is touched; the same code then pairs another node", async () => {
     rig = await startNetworkRig();
     rig.tailscale.setDevice(rig.address, phoneNode("node-phone"));

@@ -6,6 +6,7 @@ import { writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createClaudeHome } from "../../../../test/support/claudeHome.js";
 import { closeAfterEach } from "../../../../test/support/closeAfterEach.js";
+import { sleep } from "../../../../test/support/env.js";
 import { LIVE_ID, quietStoreDeps } from "../../../../test/support/storeDeps.js";
 import type { StreamEvent } from "../../../contract/schema.js";
 import { createClaudeSessionSource } from "./claudeSource.js";
@@ -19,7 +20,7 @@ function promptLine(uuid: string, timestamp: string): string {
   return JSON.stringify({ isSidechain: false, cwd: "/work", type: "user", uuid, timestamp, message: { role: "user", content: PROMPT } });
 }
 
-const settle = (ms = SETTLE_MS): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const settle = async (ms = SETTLE_MS): Promise<void> => sleep(ms);
 
 /** A Claude home, a session source over it (not refreshed yet) and every event its bus publishes. */
 function watched(): { home: ReturnType<typeof createClaudeHome>; events: StreamEvent[]; start: () => ReturnType<typeof createClaudeSessionSource> } {

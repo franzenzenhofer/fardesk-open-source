@@ -8,25 +8,34 @@ set -euo pipefail
 umask 077
 
 MACHINE_NAME="${1:?usage: install-local.sh <machine-name>}"
+# A privately installed signed Node (deploy/install-signed-node.sh) wins: firewalled Macs need it. Version order, so v22.12 beats v22.9.
+SIGNED_NODE="$(
+  export PATH="${PATH:-/usr/bin:/bin}"
+  ls -d "$HOME"/.local/share/fardeskd-node/node-v*/bin/node 2>/dev/null | sort -V | tail -1 || true
+)"
+NODE_BIN="${FARDESK_NODE:-${SIGNED_NODE:-$(command -v node || true)}}"
+[ -n "$NODE_BIN" ] || { echo "node is not on PATH: install Node or set FARDESK_NODE to its executable" >&2; exit 1; }
 INSTALL_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$INSTALL_DIR/deploy/fardesk-config.sh"
 LOG_DIR="$HOME/.local/state/fardesk/logs"
 LABEL="${FARDESK_LABEL:-}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 [ "$(uname -s)" != "Darwin" ] || [ -n "$LABEL" ] || { echo "set FARDESK_LABEL to the launchd label of the daemon (<bundle prefix>.fardeskd); deploy/deploy.sh does it" >&2; exit 1; }
-# A privately installed signed Node (deploy/install-signed-node.sh) wins: firewalled Macs need it. Version order, so v22.12 beats v22.9.
-SIGNED_NODE="$(ls -d "$HOME"/.local/share/fardeskd-node/node-v*/bin/node 2>/dev/null | sort -V | tail -1 || true)"
-NODE_BIN="${FARDESK_NODE:-${SIGNED_NODE:-$(command -v node)}}"
-
 xml_escape() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
-unit_escape() { printf '%s' "$1" | sed -e 's/%/%%/g'; }
+unit_escape() {
+  case "$2" in
+    EXEC_DIR | NODE) printf '%s' "$1" | sed -e 's/%/%%/g' -e 's/[\\"]/\\&/g' -e 's/\$/$$/g' ;;
+    PATH | LABEL) printf '%s' "$1" | sed -e 's/%/%%/g' -e 's/[\\"]/\\&/g' ;;
+    *) printf '%s' "$1" | sed -e 's/%/%%/g' ;;
+  esac
+}
 
 # render TEMPLATE ESCAPE_FUNCTION: fills the placeholders; every value is escaped for the file format first. The service
 # PATH is this PATH plus ~/.local/bin (fardesk_service_path), also on an update, which repairs an older install.
 render() {
   local template="$1" escape="$2" pair value args=()
-  for pair in "NODE=$NODE_BIN" "INSTALL_DIR=$INSTALL_DIR" "LOG_DIR=$LOG_DIR" "PATH=$(fardesk_service_path)" "HOME=$HOME" "LABEL=$LABEL"; do
-    value="$("$escape" "${pair#*=}" | sed -e 's/[\\&|]/\\&/g')"
+  for pair in "NODE=$NODE_BIN" "INSTALL_DIR=$INSTALL_DIR" "EXEC_DIR=$INSTALL_DIR" "LOG_DIR=$LOG_DIR" "PATH=$(fardesk_service_path)" "HOME=$HOME" "LABEL=$LABEL"; do
+    value="$("$escape" "${pair#*=}" "${pair%%=*}" | sed -e 's/[\\&|]/\\&/g')"
     args+=(-e "s|__${pair%%=*}__|$value|g")
   done
   sed "${args[@]}" "$template"
@@ -63,7 +72,7 @@ retire_previous_dependencies() {
 
 ensure_config() {
   if [ ! -f "$(fardesk_config_path)" ]; then
-    node "$INSTALL_DIR/dist/main.js" init --name "$MACHINE_NAME"
+    "$NODE_BIN" "$INSTALL_DIR/dist/main.js" init --name "$MACHINE_NAME"
   fi
 }
 
@@ -105,9 +114,10 @@ install_launchd() {
 # A user unit stops at logout unless the user lingers: on a headless box that would be the end of the daemon.
 enable_linger() {
   local user
-  user="$(id -un)"
-  loginctl enable-linger "$user" || { echo "could not enable linger for $user: the daemon would stop when the last session ends" >&2; exit 1; }
-  loginctl show-user "$user" --property=Linger | grep -qx 'Linger=yes' || { echo "linger is not on for $user after enable-linger" >&2; exit 1; }
+  user="$(id -un)" || { echo "warning: could not find the user to enable linger" >&2; return; }
+  if ! loginctl enable-linger "$user" || ! loginctl show-user "$user" --property=Linger | grep -qx 'Linger=yes'; then
+    printf 'warning: linger could not be enabled for %s. The daemon can stop at logout. Run: loginctl enable-linger %q\n' "$user" "$user" >&2
+  fi
 }
 
 install_systemd() {
@@ -116,8 +126,8 @@ install_systemd() {
   render "$INSTALL_DIR/deploy/fardeskd.service.template" unit_escape > "$unit_dir/$FARDESK_SERVICE_UNIT"
   systemctl --user daemon-reload
   systemctl --user enable "$FARDESK_SERVICE_UNIT"
+  FARDESK_NODE="$NODE_BIN" fardesk_restart_daemon
   enable_linger
-  fardesk_restart_daemon
 }
 
 mkdir -p "$LOG_DIR"
@@ -137,12 +147,12 @@ esac
 if [ "${FARDESK_SKIP_HOOKS:-}" = "1" ]; then
   echo "install-hooks skipped (FARDESK_SKIP_HOOKS=1)"
 else
-  node "$INSTALL_DIR/dist/main.js" install-hooks
+  "$NODE_BIN" "$INSTALL_DIR/dist/main.js" install-hooks
 fi
 # The install is only done when the daemon answers; a silent failure here once left a machine offline. The wait is a
 # deadline by the clock (fardesk_wait_answers), FARDESK_ANSWER_WAIT seconds, 90 unless set (#247).
 ANSWER_WAIT="${FARDESK_ANSWER_WAIT:-90}"
-if ! fardesk_wait_answers "$ANSWER_WAIT" node "$INSTALL_DIR/dist/main.js" status; then
+if ! fardesk_wait_answers "$ANSWER_WAIT" "$NODE_BIN" "$INSTALL_DIR/dist/main.js" status; then
   echo "$FARDESK_LAST_STATUS"
   echo "the daemon does not answer $ANSWER_WAIT s after the install: look at 'fardeskd status' and at $LOG_DIR/fardeskd.err.log (the previous dependencies are kept in $INSTALL_DIR/node_modules.previous)" >&2
   exit 1

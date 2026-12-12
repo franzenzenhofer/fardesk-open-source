@@ -44,7 +44,7 @@ link_peers() {
   have="$(hub_peers)" || { problem "hub $FARDESK_HUB: no config.json (run 10-daemon.sh first)"; return; }
   if [[ "$have" == "$want" ]]; then ok "hub peers: $want"; return; fi
   if [[ "$CHECK_ONLY" -eq 1 ]]; then would "hub peers are $have, want $want"; return; fi
-  fardesk_run_helper "$HUB_TARGET" set-peers.sh "$want" > /dev/null || { problem "deploy/set-peers.sh failed on the hub $FARDESK_HUB"; return; }
+  fardesk_run_helper "$HUB_TARGET" set-config.sh "$FARDESK_PEERS_FILTER" '.peers' --argjson peers "$want" > /dev/null || { problem "deploy/set-config.sh (peers) failed on the hub $FARDESK_HUB"; return; }
   changed "hub peers set to $want"
 }
 
@@ -69,10 +69,10 @@ hub_address() {
   return 1
 }
 
-# set_hub_address NAME TARGET ADDRESS: writes `hubAddress` on a member (deploy/set-hub-address.sh) and restarts its daemon.
+# set_hub_address NAME TARGET ADDRESS: writes `hubAddress` on a member (deploy/set-config.sh) and restarts its daemon.
 set_hub_address() {
   local name="$1" target="$2" address="$3"
-  fardesk_run_helper "$target" set-hub-address.sh "$address" > /dev/null || { problem "$name: deploy/set-hub-address.sh failed"; return; }
+  fardesk_run_helper "$target" set-config.sh "$FARDESK_HUB_ADDRESS_FILTER" '.hubAddress' --arg address "$address" > /dev/null || { problem "$name: deploy/set-config.sh (hubAddress) failed"; return; }
   changed "$name hubAddress set to $address"
 }
 

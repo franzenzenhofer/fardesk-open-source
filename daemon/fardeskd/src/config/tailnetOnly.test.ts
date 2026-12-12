@@ -1,9 +1,9 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FardeskError } from "../core/errors.js";
 import { SANDBOX_ENV } from "../core/sandbox.js";
 import { makeTempDir } from "../../test/support/env.js";
+import { thrown } from "../../test/support/errors.js";
 import { loadConfig, updateConfigFile } from "./config.js";
 
 const TOKEN = "a".repeat(32);
@@ -18,15 +18,7 @@ function load(extra: Record<string, unknown>): ReturnType<typeof loadConfig> {
   return loadConfig(path);
 }
 
-function message(action: () => unknown): string {
-  try {
-    action();
-  } catch (error) {
-    expect(error).toBeInstanceOf(FardeskError);
-    return (error as FardeskError).message;
-  }
-  throw new Error("expected a throw");
-}
+const message = (action: () => unknown): string => thrown(action).message;
 
 /** A real config as the owner runs it: outside the test sandbox. */
 function realConfig(): void {

@@ -1,9 +1,11 @@
 // The state of the last self-update, kept in a small JSON file so the next daemon process (after the restart the installer causes) can report it.
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { uptime } from "node:os";
 import { z } from "zod";
 import { updateStateSchema } from "../contract/schema.js";
+import { PRIVATE_DIR_MODE } from "../config/fileModes.js";
 import { readJsonState, writeJsonState } from "../core/jsonState.js";
-import { MS_PER_MINUTE } from "../core/time.js";
+import { MS_PER_MINUTE, MS_PER_SECOND } from "../core/time.js";
 import type { UpdatePaths } from "./paths.js";
 
 const recordSchema = z.object({ state: updateStateSchema, message: z.string().nullable(), version: z.string().nullable(), at: z.iso.datetime().nullable() });
@@ -56,23 +58,33 @@ function isAlive(pid: number): boolean {
   }
 }
 
-function installerRuns(path: string): boolean {
-  const pid = readPid(path);
-  return pid !== null && isAlive(pid);
+/** A process id recorded before this computer last started belongs to a process that is gone, whatever has that number now (DHP-12). Real clocks on purpose: the file time is a real time. */
+function recordedSinceBoot(path: string): boolean {
+  return statSync(path).mtimeMs >= Date.now() - uptime() * MS_PER_SECOND;
 }
 
-/** A running update that has failed (exit code, or stale with no installer alive) is turned into `failed`; otherwise it stays as it is. */
-function checkRunning(record: UpdateRecord, { paths, now, staleMs }: TrackerOptions, write: Writer): UpdateRecord {
+function installerRuns(path: string): boolean {
+  const pid = readPid(path);
+  return pid !== null && recordedSinceBoot(path) && isAlive(pid);
+}
+
+/**
+ * A running update ends here: `failed` on a non-zero exit code, `done` once its installer has exited and this daemon
+ * runs the target version, `failed` when stale with no installer alive. While the installer lives the update stays
+ * running, also after the restart into the new version, so a second update cannot take its files (CXC-2).
+ */
+function checkRunning(record: UpdateRecord, { paths, ownVersion, now, staleMs }: TrackerOptions, write: Writer): UpdateRecord {
   const code = readExitCode(paths.exitFile);
   if (code !== null && code !== 0) return write.save("failed", lastLogLine(paths.logFile) ?? `the installer exited with code ${code}`, record.version);
   if (installerRuns(paths.pidFile)) return record;
+  if (record.version === ownVersion) return write.save("done", null, record.version);
   const started = record.at === null ? now().getTime() : Date.parse(record.at);
   if (now().getTime() - started > staleMs) return write.save("failed", `the installer did not finish within ${Math.round(staleMs / MS_PER_MINUTE)} minutes`, record.version);
   return record;
 }
 
 export function createTracker(options: TrackerOptions): UpdateTracker {
-  const { paths, ownVersion, now } = options;
+  const { paths, now } = options;
   const write: Writer = {
     save(state, message, version): UpdateRecord {
       const next = { state, message, version, at: now().toISOString() };
@@ -80,16 +92,15 @@ export function createTracker(options: TrackerOptions): UpdateTracker {
       return next;
     },
   };
-  // The new daemon process starts here: a running update whose target is this very version has succeeded.
+  // The new daemon process starts here: a running update whose target is this very version is done once its installer has exited.
   let record = readJsonState(paths.stateFile, recordSchema, "update state", IDLE);
-  if (record.state === "running" && record.version === ownVersion) record = write.save("done", null, record.version);
   return {
     current(): UpdateRecord {
       if (record.state === "running") record = checkRunning(record, options, write);
       return record;
     },
     begin(version): void {
-      mkdirSync(paths.dir, { recursive: true, mode: 0o700 });
+      mkdirSync(paths.dir, { recursive: true, mode: PRIVATE_DIR_MODE });
       rmSync(paths.exitFile, { force: true });
       rmSync(paths.pidFile, { force: true });
       rmSync(paths.logFile, { force: true });

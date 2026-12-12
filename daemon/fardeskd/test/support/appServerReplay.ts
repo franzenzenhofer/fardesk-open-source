@@ -41,11 +41,6 @@ export function recording(name: string, version = FIRST_RECORDED): Block[] {
   return blocks;
 }
 
-/** The blocks of a recording whose client message is one of these methods (a reply to a server request has none). */
-export function blocksFor(name: string, ...methods: string[]): Block[] {
-  return blocksOf(recording(name), ...methods);
-}
-
 /** The blocks among these whose client message is one of these methods. */
 export function blocksOf(blocks: Block[], ...methods: string[]): Block[] {
   return blocks.filter((block) => methods.includes(String(block.client.method)));

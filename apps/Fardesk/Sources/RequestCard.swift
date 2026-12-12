@@ -45,14 +45,12 @@ struct RequestCard: View {
                 Text(presentation.summary)
                     .font(.system(.body, design: .monospaced))
                     .textSelection(.enabled)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.secondary.opacity(0.12), in: .rect(cornerRadius: 12))
+                    .insetBox()
             }
         }
         .confirmationDialog(
-            "This looks destructive.",
-            isPresented: Binding(get: { pendingAllow != nil }, set: { if !$0 { pendingAllow = nil } }),
+            CardWords.looksDestructive,
+            isPresented: $pendingAllow.isPresent(),
             titleVisibility: .visible
         ) {
             Button(CardWords.allow, role: .destructive) { confirmAllow(permission) }

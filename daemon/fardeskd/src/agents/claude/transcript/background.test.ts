@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseObject, say, toolResult, toolUse, user } from "../../../../test/support/transcriptLines.js";
-import { countBackgroundJobs, countOpenBackgroundTasks, openBackgroundLaunches } from "./background.js";
+import { countOpenBackgroundTasks } from "../../../../test/support/backgroundCounts.js";
+import { countBackgroundJobs, openBackgroundLaunches } from "./background.js";
 import type { TranscriptLine } from "./lineTypes.js";
 import { summarise } from "./summary.js";
 

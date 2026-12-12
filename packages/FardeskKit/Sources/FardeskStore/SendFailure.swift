@@ -10,7 +10,7 @@ import Foundation
 /// |-------|-------|
 /// | timeout, link dropped, no answer, computer offline, session still starting | temporary, never given up |
 /// | 5xx, 408, 429 from the computer or the hub | temporary for `serverTroubleAttempts` attempts, then permanent |
-/// | refused (any other 4xx), unreadable answer, address off the tailnet, unreadable file, chat not created, cancelled | permanent |
+/// | refused (any other 4xx), unreadable answer, address off the tailnet, unreadable file, chat not created, cancelled, unexpected | permanent |
 public enum SendFailure: Equatable, Sendable {
     /// The request ran out of time.
     case timeout
@@ -36,6 +36,8 @@ public enum SendFailure: Equatable, Sendable {
     case chatNotCreated
     /// The owner cancelled the upload.
     case cancelled
+    /// An error of no kind above (a machine that is no longer paired, its token gone): its domain and code.
+    case unexpected(code: String)
 
     /// What the outbox does after an attempt that ended this way.
     public enum Next: Equatable, Sendable {
@@ -55,8 +57,17 @@ public enum SendFailure: Equatable, Sendable {
             self = .cancelled
             return
         }
-        guard let api = error as? FardeskAPIError else {
+        if let urlError = error as? URLError {
+            self = Self.transport(urlError.code)
+            return
+        }
+        if error is CocoaError {
             self = .unreadableFile
+            return
+        }
+        guard let api = error as? FardeskAPIError else {
+            // Named as what it is, so a report never blames a file for an error of another kind.
+            self = .unexpected(code: error.telemetryCode)
             return
         }
         switch api {
@@ -90,7 +101,7 @@ public enum SendFailure: Equatable, Sendable {
         switch self {
         case .timeout, .linkLost, .noAnswer, .computerOffline, .sessionStarting: .tryAgain
         case .serverTrouble: attempt < Self.serverTroubleAttempts ? .tryAgain : .giveUp
-        case .refused, .unreadableAnswer, .notOnTailnet, .unreadableFile, .chatNotCreated, .cancelled: .giveUp
+        case .refused, .unreadableAnswer, .notOnTailnet, .unreadableFile, .chatNotCreated, .cancelled, .unexpected: .giveUp
         }
     }
 
@@ -110,6 +121,7 @@ public enum SendFailure: Equatable, Sendable {
         case .unreadableFile: "a file that cannot be read"
         case .chatNotCreated: "the chat could not be created"
         case .cancelled: "cancelled by the owner"
+        case .unexpected(let code): "an unexpected error, \(code)"
         }
     }
 

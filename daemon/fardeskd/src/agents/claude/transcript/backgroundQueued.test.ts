@@ -2,7 +2,8 @@
 // Claude Code writes (raw JSON through the real parser) with invented ids and no real text.
 import { describe, expect, it } from "vitest";
 import { at, parseObject, toolResult, toolUse, user } from "../../../../test/support/transcriptLines.js";
-import { countLaunchesSince, countOpenBackgroundTasks, openBackgroundLaunches } from "./background.js";
+import { countLaunchesSince, countOpenBackgroundTasks } from "../../../../test/support/backgroundCounts.js";
+import { openBackgroundLaunches } from "./background.js";
 import { parseLine } from "./lineSchema.js";
 import type { TranscriptLine } from "./lineTypes.js";
 import { summarise } from "./summary.js";

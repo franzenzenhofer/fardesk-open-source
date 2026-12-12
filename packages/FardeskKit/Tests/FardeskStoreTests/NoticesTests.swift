@@ -1,6 +1,7 @@
 import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
+import FardeskTestDaemon
 import Foundation
 import Testing
 
@@ -38,9 +39,8 @@ struct NoticesTests {
         model.showNotice(.succeeded("stop the chat", machine: "Linux"), in: .session(ref))
         model.showNotice(.failed("stop the chat", machine: "Linux", reason: "gone"), in: .list)
         // Wait for the real condition: on a loaded machine the clearing task runs later than the linger time.
-        let deadline = ContinuousClock.now + .seconds(NoticeClock.onScreen + 30)
-        while model.notices[.session(ref)] != nil, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(50))
+        try await eventually("the done notice goes away", timeout: .seconds(NoticeClock.onScreen + 30), every: .milliseconds(50)) {
+            model.notices[.session(ref)] == nil
         }
         #expect(model.notices[.session(ref)] == nil)
         #expect(model.notices[.list]?.state == .failed)

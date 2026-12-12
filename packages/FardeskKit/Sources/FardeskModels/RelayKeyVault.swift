@@ -12,8 +12,14 @@ public struct RelayLink: Codable, Sendable, Hashable {
     /// The push address (and its environment) this registration was made for: another one needs a new registration.
     public let apnsToken: String
     public let environment: APNsEnvironment
+    /// Set once the owner turned the relay off and this registration is being ended (R09); nil while it is in use. A link stored
+    /// by an older app has none and reads as in use.
+    public var retirement: RelayRetirement?
 
-    public init(machineID: UUID, relayUrl: String, relayId: String, sendSecret: String, key: String, apnsToken: String, environment: APNsEnvironment) {
+    public init(
+        machineID: UUID, relayUrl: String, relayId: String, sendSecret: String, key: String, apnsToken: String, environment: APNsEnvironment,
+        retirement: RelayRetirement? = nil
+    ) {
         self.machineID = machineID
         self.relayUrl = relayUrl
         self.relayId = relayId
@@ -21,7 +27,33 @@ public struct RelayLink: Codable, Sendable, Hashable {
         self.key = key
         self.apnsToken = apnsToken
         self.environment = environment
+        self.retirement = retirement
     }
+
+    public var isRetiring: Bool { retirement != nil }
+
+    /// This link, marked as being ended with the steps done so far.
+    public func retiring(_ progress: RelayRetirement) -> RelayLink {
+        var link = self
+        link.retirement = progress
+        return link
+    }
+}
+
+/// The steps of ending a registration the owner turned off that are done, kept with its link in the keychain so a retry (Retry in
+/// Settings, the next launch) repeats none of them (R09).
+public struct RelayRetirement: Codable, Sendable, Hashable {
+    /// The computer forgot the registration (or it is no longer paired with this phone).
+    public var machineForgot: Bool
+    /// The relay unregistered it, or said it was gone already.
+    public var relayUnregistered: Bool
+
+    public init(machineForgot: Bool = false, relayUnregistered: Bool = false) {
+        self.machineForgot = machineForgot
+        self.relayUnregistered = relayUnregistered
+    }
+
+    public var isComplete: Bool { machineForgot && relayUnregistered }
 }
 
 public enum RelayKeyVaultError: Error, Equatable, Sendable, LocalizedError {
@@ -56,20 +88,9 @@ public struct RelayKeyVault: Sendable {
     /// Adds the key, or updates the one already stored under that relay id. Never deletes first: a failed add after a
     /// delete would leave the relay id without a key.
     public func save(_ link: RelayLink) throws {
-        let data = try JSONEncoder().encode(link)
-        var item = base
-        item[kSecAttrAccount as String] = link.relayId
-        item[kSecValueData as String] = data
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let added = SecItemAdd(item as CFDictionary, nil)
-        guard added == errSecDuplicateItem else { return try check(added) }
         var match = base
         match[kSecAttrAccount as String] = link.relayId
-        let changes: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-        ]
-        try check(SecItemUpdate(match as CFDictionary, changes as CFDictionary))
+        try check(KeychainWrite.addOrUpdate(match, data: try JSONEncoder().encode(link)))
     }
 
     public func link(relayId: String) throws -> RelayLink? {

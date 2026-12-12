@@ -16,7 +16,7 @@ if [[ -z "$NAME" ]]; then
 fi
 TARGET="$(machine_target "$NAME")" || exit 1
 
-if status="$(fardeskd "$TARGET" status 2>&1)" && grep -q "daemon: answers" <<< "$status"; then
+if status="$(fardeskd "$TARGET" status 2>&1)" && fardesk_status_answers "$status"; then
   ok "$NAME: the daemon answers"
 else
   problem "$NAME: the daemon does not answer (run scripts/setup/10-daemon.sh \"$NAME\")"

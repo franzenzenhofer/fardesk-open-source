@@ -2,6 +2,7 @@ import FardeskDemo
 import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
+import FardeskTestDaemon
 import Foundation
 import Testing
 
@@ -10,14 +11,6 @@ import Testing
 struct DemoModelTests {
     private func demoModel() throws -> AppModel {
         AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
-    }
-
-    private func eventually(_ what: String, _ condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(5)
-        while !condition() {
-            guard Date() < deadline else { throw DemoTestError.timeout(what) }
-            try await Task.sleep(for: .milliseconds(10))
-        }
     }
 
     private func session(_ model: AppModel, endingWith folder: String) throws -> (ref: SessionRef, summary: SessionSummary) {
@@ -96,7 +89,7 @@ struct DemoModelTests {
         #expect(before > 3)
         let sent = await model.send("Please add a changelog line", to: ref)
         #expect(sent)
-        try await eventually("the pretend reply") { model.feeds.feed(for: ref).activities.count >= before + 2 }
+        try await eventually("the pretend reply", timeout: .seconds(5)) { model.feeds.feed(for: ref).activities.count >= before + 2 }
         let last = try #require(model.feeds.feed(for: ref).activities.last)
         guard case .assistant(let reply) = last else { Issue.record("expected the canned reply"); return }
         #expect(reply.text.contains("demo"))
@@ -116,7 +109,7 @@ struct DemoModelTests {
             default: Issue.record("not a request")
             }
         }
-        try await eventually("only the waits at the computer are left") { model.needsYou.count == 5 && model.needsYou.allSatisfy { $0.session.waitingFor == .terminal } }
+        try await eventually("only the waits at the computer are left", timeout: .seconds(5)) { model.needsYou.count == 5 && model.needsYou.allSatisfy { $0.session.waitingFor == .terminal } }
     }
 
     /// A started demo and its pretend laptop; the caller ends the demo.
@@ -137,7 +130,7 @@ struct DemoModelTests {
         let request = NewSessionRequest(cwd: "/Users/dev/code/marketing-site", prompt: "Add a footer", worktree: false, model: nil)
         let started = await model.newSession(request, on: laptop.id)
         #expect(started != nil)
-        try await eventually("the session in the list") { model.state.machines.first { $0.id == laptop.id }?.sessions.count == before + 1 }
+        try await eventually("the session in the list", timeout: .seconds(5)) { model.state.machines.first { $0.id == laptop.id }?.sessions.count == before + 1 }
     }
 
     @Test func aNewChatOpensAtOnceIsListedEmptyAndTakesItsFirstMessageInTheComposer() async throws {
@@ -152,7 +145,7 @@ struct DemoModelTests {
         #expect(model.newChatHint(ref)?.contains("Write your first message") == true)
         await model.openSession(ref)
         #expect(model.newChats[ref] == .created)
-        try await eventually("the new chat in the list") { model.session(ref) != nil }
+        try await eventually("the new chat in the list", timeout: .seconds(5)) { model.session(ref) != nil }
         #expect(model.feeds.feed(for: ref).activities.isEmpty)
         #expect(model.stepLogs[ref] == nil, "a new chat shows no loading card (\"Loaded 0 rows\")")
         let empty = FeedItems.make(
@@ -160,7 +153,7 @@ struct DemoModelTests {
         ) { _ in [] }
         #expect(model.isEmptyNewChat(ref) && model.isEmptyNewChat(ref, showing: empty), "the feed view asks its render")
         #expect(await model.submit(OutgoingMessage(text: "Add a footer"), to: ref) == .sent)
-        try await eventually("the first message and its reply") { model.feeds.feed(for: ref).activities.count >= 2 }
+        try await eventually("the first message and its reply", timeout: .seconds(5)) { model.feeds.feed(for: ref).activities.count >= 2 }
         #expect(!model.isEmptyNewChat(ref))
     }
 
@@ -172,11 +165,11 @@ struct DemoModelTests {
         let ref = model.createChat(NewSessionRequest(cwd: "/x", prompt: nil, worktree: false, model: nil), on: unknown)
         #expect(model.newChats[ref] == .waitingForFirstMessage, "a computer the app does not know has no empty start")
         #expect(await model.submit(OutgoingMessage(text: "hi"), to: ref) == .sent)
-        try await eventually("the failed creation") { if case .failed = model.newChats[ref] { true } else { false } }
+        try await eventually("the failed creation", timeout: .seconds(5)) { if case .failed = model.newChats[ref] { true } else { false } }
         #expect(model.newChatFailure(ref)?.actions.first == .tryAgain)
         #expect(model.stepLogs[ref] == nil, "the card says why, not a second line in the feed")
         #expect(model.newChatHint(ref) == nil)
-        try await eventually("the message marked failed") { model.outbox.pending(for: ref).first.map { if case .failed = $0.state { true } else { false } } == true }
+        try await eventually("the message marked failed", timeout: .seconds(5)) { model.outbox.pending(for: ref).first.map { if case .failed = $0.state { true } else { false } } == true }
     }
 
     @Test func leavingTheDemoDeletesItsScratchFolderAndTheRealModelNeverSawIt() async throws {

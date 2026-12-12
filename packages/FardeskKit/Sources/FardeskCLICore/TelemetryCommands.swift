@@ -21,39 +21,32 @@ enum SinceOption {
     }
 
     static func parse(_ text: String) throws -> Date {
-        let styles: [Date.ISO8601FormatStyle] = [
-            .init(includingFractionalSeconds: true),
-            .init(),
-            .init(timeZone: .gmt).year().month().day(),
-        ]
-        for style in styles {
-            if let date = try? style.parse(text) { return date }
-        }
-        throw CLIError.usage("--since must be an ISO 8601 time like 2026-11-15T09:30:00Z")
+        if let time = try? FardeskJSON.parse(text) { return time }
+        if let day = try? Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day().parse(text) { return day }
+        throw CLIError.usage("--since must be 90s, 30m, 1h, 2d or an ISO 8601 time like 2026-11-15T09:30:00Z")
     }
 }
 
 extension Workspace {
-    /// The reports of every selected machine, one copy per id, newest first.
+    /// The reports of every selected machine, one copy per id, newest first, and what each machine answered (its
+    /// `finish` ends the command with status 1 when one failed).
     func collectReports(
         machine: String?,
         since: Date?,
         limit: Int?,
         kind: TelemetryKind?
-    ) async throws -> [FoundReport] {
+    ) async throws -> (found: [FoundReport], asked: FanOut<TelemetryList>) {
+        let asked = await ask(try telemetryEndpoints(machine: machine), quick: true) {
+            try await $0.telemetry(since: since, limit: limit, kind: kind)
+        }
         var byID: [String: FoundReport] = [:]
-        for endpoint in try telemetryEndpoints(machine: machine) {
-            do {
-                let list = try await call(endpoint, quick: true) { try await $0.telemetry(since: since, limit: limit, kind: kind) }
-                for report in list.reports where byID[report.id] == nil {
-                    byID[report.id] = FoundReport(report: report, foundOn: endpoint.name)
-                }
-            } catch {
-                report(MachineProblem(machine: endpoint.name, error: error))
+        for answer in asked.answers {
+            for report in answer.value.reports where byID[report.id] == nil {
+                byID[report.id] = FoundReport(report: report, foundOn: answer.endpoint.name)
             }
         }
         let newestFirst = byID.values.sorted { $0.report.at > $1.report.at }
-        return limit.map { Array(newestFirst.prefix($0)) } ?? newestFirst
+        return (limit.map { Array(newestFirst.prefix($0)) } ?? newestFirst, asked)
     }
 }
 
@@ -64,7 +57,7 @@ struct ErrorsCommand: AsyncParsableCommand {
     )
     @OptionGroup var output: OutputOptions
     @OptionGroup var target: MachineOption
-    @Option(name: .long, help: "Only errors at or after this ISO 8601 time.")
+    @Option(name: .long, help: "Only errors at or after this: 90s, 30m, 1h, 2d, or an ISO 8601 time (the same as events).")
     var since: String?
     @Option(name: .long, help: "At most this many errors.")
     var limit: Int?
@@ -83,9 +76,9 @@ struct ErrorsCommand: AsyncParsableCommand {
     func run(context: CLIContext) async throws {
         let workspace = try await Workspace.open(context: context, format: output.format)
         if let report { return try await send(report, workspace) }
-        let sinceDate = try since.map(SinceOption.parse)
-        let found = try await workspace.collectReports(machine: target.machine, since: sinceDate, limit: limit, kind: .error)
-        workspace.print(try TelemetryRenderer.render(found, options: workspace.options))
+        let sinceDate = try since.map { try SinceOption.parse($0, now: context.now()) }
+        let collected = try await workspace.collectReports(machine: target.machine, since: sinceDate, limit: limit, kind: .error)
+        try collected.asked.finish { workspace.print(try TelemetryRenderer.render(collected.found, options: workspace.options)) }
     }
 
     private func send(_ message: String, _ workspace: Workspace) async throws {

@@ -1,0 +1,30 @@
+ │ print("tea report line 085: the kettle is warm and the cups are ready")
+ │ print("tea report line 086: the kettle is warm and the cups are ready")
+ │ print("tea report line 087: the kettle is warm and the cups are ready")
+ │ print("tea report line 088: the kettle is warm and the cups are ready")
+ │ print("tea report line 089: the kettle is warm and the cups are ready")
+ │ print("tea report line 090: the kettle is warm and the cups are ready")
+ │ print("tea report line 091: the kettle is warm and the cups are ready")
+ │ print("tea report line 092: the kettle is warm and the cups are ready")
+ │ print("tea report line 093: the kettle is warm and the cups are ready")
+ │ print("tea report line 094: the kettle is warm and the cups are ready")
+ │ print("tea report line 095: the kettle is warm and the cups are ready")
+ │ print("tea report line 096: the kettle is warm and the cups are ready")
+ │ print("tea report line 097: the kettle is warm and the cups are ready")
+ │ print("tea report line 098: the kettle is warm and the cups are ready")
+ │ print("tea report line 099: the kettle is warm and the cups are ready")
+ │ print("tea report line 100: the kettle is warm and the cups are ready")
+ │ print("tea report line 101: the kettle is warm and the cups are ready")
+ │ print("tea report line 102: the kettle is warm and the cups are ready")
+ │ print("tea report line 103: the kettle is warm and the cups are ready")
+ │ print("tea report line 104: the kettle is warm and the cups are ready")
+ │ PY
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for: python3 *
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+ ↑ 90 more lines
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel

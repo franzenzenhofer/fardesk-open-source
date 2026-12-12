@@ -92,7 +92,7 @@ struct OnboardingView: View {
 
     private var prompt: String {
         if model.isHubMode { return "Run `fardeskd pair` on the hub (\(model.hubDisplayName), \(model.hubAddress)) and paste its link." }
-        return "Run `fardeskd pair` on your computer within 2 minutes and paste its link. Both devices need Tailscale. \(TailscaleRequirement.pairAnotherDeviceHint)"
+        return "Run `fardeskd pair` on your computer within \(PairOtherDevicePhase.window) and paste its link. Both devices need Tailscale. \(TailscaleRequirement.pairAnotherDeviceHint)"
     }
     #endif
 
@@ -112,7 +112,7 @@ struct OnboardingView: View {
         .accessibilityIdentifier("onboarding-demo")
         #if DEBUG
         // Launch argument -FardeskDemo YES: straight into the demo, for screenshots without clicking (with -FardeskOpenSession).
-        .task { if UserDefaults.standard.bool(forKey: "FardeskDemo") { demo.enter() } }
+        .task { if DebugFlags.demo { demo.enter() } }
         #endif
     }
 }

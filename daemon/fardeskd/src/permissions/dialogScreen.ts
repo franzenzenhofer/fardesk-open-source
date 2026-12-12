@@ -17,6 +17,8 @@ import type { PlanChoice } from "../contract/schema.js";
 
 export const QUESTION = "Do you want to";
 export const FIRST_OPTION = /\b1\.\s+Yes\b/;
+/** Claude Code's cancel footer changed capitalization in 2.1.341. */
+export const CANCEL_FOOTER = /Esc to cancel/i;
 /** The top of a permission dialog: the rule across the terminal, or the top of a box. Without it nothing is sure. */
 export const TOP_FRAME = /^\s*╭?─{8,}╮?\s*$/;
 /** How many lines a file's path may wrap over in a narrow terminal. */
@@ -29,8 +31,9 @@ const MAX_PATH_LINES = 8;
 export const MARK_LENGTH = 120;
 
 /**
- * How a request's mark must stand in its dialog. `line`: a line of the dialog starts with it (a command; a command that
- * merely contains it is another one). `words`: anywhere in the dialog (an address's host, an MCP tool's name). `path`:
+ * How a request's mark must stand in its dialog. `line`: a line of the dialog is it, or starts with it when it was cut at
+ * `MARK_LENGTH` (a command; a command that merely contains it, or goes on after it, is another one). `words`: as a name
+ * of its own anywhere above the dialog's question (an address's host, an MCP tool's name). `path`:
  * the file's whole path on lines of its own, as Claude Code shows it, in a dialog whose question names the file
  * (Edit, Write, MultiEdit, NotebookEdit).
  */
@@ -42,8 +45,8 @@ const compact = (text: string): string => text.replace(/\s+/g, "");
 /** Without white space and frame signs (box drawing): a wrapped, indented or framed line reads the same. */
 const plain = (text: string): string => text.replace(/[\s─-╿]/g, "");
 
-/** The permission dialog open now: its own lines (top frame to question, `plain`), and its question's words. */
-type OpenDialog = { own: string[]; question: string };
+/** The permission dialog open now: its own lines (top frame to question, `plain`), its body above the question with single spaces (word edges kept), and its question's words. */
+type OpenDialog = { own: string[]; body: string; question: string };
 
 /** A line of the chat, never of a dialog: Claude's message or tool call ("⏺"), a tool's result ("⎿"). */
 export const CHAT_LINE = /^\s*[⏺⎿]/u;
@@ -62,7 +65,8 @@ function openDialog(screen: string): OpenDialog | null {
   if (firstOption < 0 || top < 0) return null;
   if (lines.slice(top + 1, question).some((line) => CHAT_LINE.test(line))) return null;
   if (lines.slice(firstOption + 1).some((line) => CHAT_LINE.test(line) || TOP_FRAME.test(line))) return null;
-  return { own: lines.slice(top + 1, question + 1).map(plain), question: plain(lines.slice(question, firstOption).join("")) };
+  const body = lines.slice(top + 1, question).join(" ").replace(/[\s─-╿]+/g, " ");
+  return { own: lines.slice(top + 1, question + 1).map(plain), body, question: plain(lines.slice(question, firstOption).join("")) };
 }
 
 /** A line starts with `mark`, which may wrap over the lines below it. */
@@ -71,6 +75,26 @@ const startsALine = (own: string[], mark: string): boolean => own.some((_, index
 /** `path` fills one line, or a few lines it wrapped over, whole: not a part of a longer path. */
 const standsWhole = (own: string[], path: string): boolean =>
   own.some((_, index) => own.slice(index, index + MAX_PATH_LINES).some((_line, last) => own.slice(index, index + last + 1).join("") === path));
+
+/** A letter, digit, "_" or "-": one more of these next to a mark makes it another name. */
+const NAME_SIGN = /[\p{L}\p{N}_-]/u;
+
+/**
+ * `mark` stands in `body` as a name of its own (DPA-5): no name sign on either side, no "." before it, and no "." with
+ * more of a name after it. So `read` is not `read_secret` and `a.com` is neither `evila.com` nor `a.com.example.net`.
+ */
+function standsAsName(body: string, mark: string): boolean {
+  for (let at = body.indexOf(mark); at >= 0; at = body.indexOf(mark, at + 1)) {
+    const before = body[at - 1] ?? " ";
+    const [next = " ", afterNext = " "] = body.slice(at + mark.length, at + mark.length + 2);
+    const longer = NAME_SIGN.test(next) || (next === "." && NAME_SIGN.test(afterNext));
+    if (!NAME_SIGN.test(before) && before !== "." && !longer) return true;
+  }
+  return false;
+}
+
+/** A command's first line shorter than `MARK_LENGTH` is the whole line, so it must end where its line ends (DPA-5); a cut one can only be the start. */
+const commandShown = (own: string[], mark: string, whole: boolean): boolean => (whole ? standsWhole(own, mark) : startsALine(own, mark));
 
 /** How a dialog shows a file's path: relative to the chat's folder (Claude Code 2.1), or whole. Unknown folder: whole only. */
 function shownPaths(path: string, cwd: string): string[] {
@@ -87,8 +111,8 @@ export function permissionDialogShown(screen: string, { mark, match }: Permissio
   const dialog = openDialog(screen);
   const wanted = plain(mark);
   if (dialog === null || wanted === "") return false;
-  if (match === "words") return dialog.own.join("").includes(wanted);
-  if (match === "line") return startsALine(dialog.own, wanted);
+  if (match === "words") return standsAsName(dialog.body, mark.trim());
+  if (match === "line") return commandShown(dialog.own, wanted, mark.length < MARK_LENGTH);
   // A file's dialog names the file in its question ("make this edit to main.ts?", "create tea.txt?"); a command's does not.
   if (!dialog.question.includes(plain(basename(mark)))) return false;
   return shownPaths(mark, cwd).some((form) => standsWhole(dialog.own, form));

@@ -88,18 +88,29 @@ release_source() {
   }
 }
 
-# The biggest package a download may be (a package is about 1 MB; the limit stops a runaway download).
-RELEASE_MAX_BYTES=52428800
+# The biggest package a download may be: the daemon refuses a larger one anyway (MAX_UPDATE_PACKAGE_BYTES in
+# daemon/fardeskd/src/update/releaseFiles.mjs, install-path.bats keeps them equal). A package is about 2 MB.
+RELEASE_MAX_BYTES=20000000
 
-# release_download URL FILE: one https download, redirects only to https, size limited, no partial file left behind.
+# release_download URL FILE: one https download, redirects only to https, size limited. Returns 4 on HTTP 404.
 release_download() {
-  local url="$1" file="$2"
-  curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error \
-    --max-filesize "$RELEASE_MAX_BYTES" --connect-timeout 20 --max-time 300 --output "$file.part" "$url" || {
-    rm -f "$file.part"
-    return 1
-  }
-  mv "$file.part" "$file"
+  local url="$1" file="$2" status code=0 bytes
+  status="$(curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error \
+    --max-filesize "$RELEASE_MAX_BYTES" --connect-timeout 20 --max-time 300 \
+    --write-out '%{http_code}' --output "$file.part" "$url")" || code=$?
+  if [[ "$code" -eq 0 && "$status" == 2[0-9][0-9] ]]; then
+    # Older curl versions only enforce --max-filesize when the server sends Content-Length.
+    if bytes="$(wc -c < "$file.part")" && [[ "$bytes" -le "$RELEASE_MAX_BYTES" ]]; then
+      mv "$file.part" "$file"
+      return $?
+    fi
+    echo "could not confirm the download is within $RELEASE_MAX_BYTES bytes: $url" >&2
+  elif [[ "$code" -eq 0 ]]; then
+    echo "unexpected HTTP status $status: $url" >&2
+  fi
+  if [[ -e "$file.part" ]]; then mv "$file.part" "$file.failed" || return 1; fi
+  if [[ "$code" -eq 22 && "$status" == 404 ]]; then return 4; fi
+  return 1
 }
 
 # release_fetch: the one place that knows where a package comes from: a local folder, a file:// URL or an https:// URL,
@@ -108,7 +119,7 @@ release_download() {
 # (.../releases/download/<tag>/<file>, the tag named after its version). A missing signature is not an error here:
 # the check refuses it with its own reason.
 release_fetch() {
-  local source="$1" version="$2" out="$3" folder
+  local source="$1" version="$2" out="$3" folder code=0
   [[ -n "$source" ]] || { echo "no release source is set: FARDESK_RELEASE_SOURCE names the folder, file:// or https:// URL that holds <version>/release.tgz and its release-signature.json" >&2; return 1; }
   # The version becomes part of a path: one plain version, never a path of its own.
   [[ "$version" =~ ^[0-9][0-9A-Za-z.+-]{0,63}$ ]] || { echo "\"$version\" is not a release version" >&2; return 1; }
@@ -117,8 +128,12 @@ release_fetch() {
       source="${source%/}"
       release_download "$source/$version/release.tgz" "$out/release.tgz" ||
         { echo "the release source has no package of version $version (download of $source/$version/release.tgz failed)" >&2; return 1; }
-      # A missing signature is refused by the check, not here.
-      release_download "$source/$version/release-signature.json" "$out/release-signature.json" 2> /dev/null || true
+      release_download "$source/$version/release-signature.json" "$out/release-signature.json" || code=$?
+      # The signature check reports a missing signature when the source returned 404.
+      if [[ "$code" -ne 0 && "$code" -ne 4 ]]; then
+        echo "download of $source/$version/release-signature.json failed" >&2
+        return 1
+      fi
       return 0
       ;;
     file://*) folder="${source#file://}" ;;

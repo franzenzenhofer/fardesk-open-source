@@ -1,13 +1,12 @@
 // The plan of `fardeskd uninstall`: everything an install put on this computer, each found (or not) at its expected
 // path, in the order it is undone: the agents' settings, the service, the program; then what is kept unless --purge
 // or a second yes: the config and the state (pairing). Building the plan changes nothing.
-import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { AGENT_ADAPTERS } from "../agents/registry.js";
 import type { Config } from "../config/config.js";
 import { hasStateMarker, STATE_MARKER_FILE } from "../config/stateMarker.js";
 import type { UninstallItem, UninstallScope } from "./types.js";
-import { checkTarget, removeTarget } from "./uninstallPaths.js";
+import { checkTarget, readTextIfPresent, removeTarget } from "./uninstallPaths.js";
 import type { Target } from "./uninstallPaths.js";
 import { findServices, PROGRAM_DIR } from "./uninstallService.js";
 import type { ServiceControl, ServiceUnit } from "./uninstallService.js";
@@ -41,14 +40,6 @@ function targetItem(home: string, target: Target, what: string): UninstallItem {
 
 const folder = (path: string, name: string): Target => ({ path, kind: "folder", name });
 
-function readOrEmpty(path: string): string {
-  try {
-    return readFileSync(path, "utf8");
-  } catch {
-    return "";
-  }
-}
-
 const describeUnit = (unit: ServiceUnit, pid: number | null): string =>
   `${unit.manager === "launchd" ? "launchd agent" : "systemd user unit"} ${unit.name} (${pid === null ? "not running" : `running, process ${pid}`})`;
 
@@ -76,7 +67,7 @@ function unitItems(input: PlanInput, unit: ServiceUnit, pid: number | null): Uni
 function launcherItem(home: string): UninstallItem {
   const path = join(home, LAUNCHER);
   const item = targetItem(home, { path, kind: "file", name: "fardeskd" }, "command");
-  if (item.run !== undefined && !readOrEmpty(path).includes(`${join(home, PROGRAM_DIR)}/dist/main.js`)) return { verb: "left alone", text: `command ${path}: it does not start the Fardesk program` };
+  if (item.run !== undefined && !readTextIfPresent(path).includes(`${join(home, PROGRAM_DIR)}/dist/main.js`)) return { verb: "left alone", text: `command ${path}: it does not start the Fardesk program` };
   return item;
 }
 
@@ -98,7 +89,7 @@ function stateItem(stateDir: string, defaultState: string, item: UninstallItem):
 }
 
 function staysLines(input: PlanInput, configFolder: string): string[] {
-  const checkout = readOrEmpty(join(input.home, PROGRAM_DIR, CHECKOUT_POINTER)).trim();
+  const checkout = readTextIfPresent(join(input.home, PROGRAM_DIR, CHECKOUT_POINTER)).trim();
   return [
     ...(dirname(input.configPath) === configFolder ? [] : [`the config file ${input.configPath} (not in the default folder)`]),
     ...(checkout === "" ? [] : [`the repository checkout ${checkout}: delete it yourself when you no longer want it`]),

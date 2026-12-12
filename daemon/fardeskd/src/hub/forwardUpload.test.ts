@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { addIdleSession, hubConfig } from "../../test/support/hubRig.js";
 import { TEST_TOKEN, startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
-import { waitUntil, waitUntilAsync } from "../../test/support/env.js";
+import { sleep, waitUntil, waitUntilAsync } from "../../test/support/env.js";
 import { createLogger } from "../core/log.js";
 import { readBoundedBody, UploadBrokeOff } from "../server/boundedBody.js";
 import { REQUEST_TIMEOUT_MS } from "../server/listen.js";
@@ -56,7 +56,7 @@ describe("an attachment upload through the hub", () => {
           controller.close();
           return;
         }
-        await new Promise((resolve) => setTimeout(resolve, 250));
+        await sleep(250);
         sent += 1;
         controller.enqueue(new Uint8Array(MB / 4));
       },
@@ -70,7 +70,7 @@ describe("an attachment upload through the hub", () => {
     const request = httpRequest(new URL(`${hub.url}${uploadPath(id)}`), { method: "POST", headers: headers(4 * MB) });
     request.on("error", () => undefined);
     request.write(Buffer.alloc(MB));
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await sleep(300);
     request.destroy();
     await waitUntil(() => logged("upload_broke_off").length > 0);
     const [line] = logged("upload_broke_off");

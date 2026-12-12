@@ -42,6 +42,8 @@ export type ColdGateDeps = {
   prepare(sessionId: string, choice: ColdChoice): Promise<ColdSending>;
   /** True when the chat a message was being sent to (`sending`) shows it in its transcript since that send began. */
   arrived(message: HeldMessage): boolean;
+  /** The ids of the rows of chat `sessionId` that show the message's words already, before it is sent (saved as `sending.seen`). */
+  seen(sessionId: string, message: HeldMessage): string[];
 };
 
 /** Where the waiting messages go after the answer (the new id after /clear) and what sends one. */
@@ -57,6 +59,8 @@ export type ColdGate = {
   forget(deviceIds: readonly string[]): void;
   /** The daemon stops: open questions stay in the file and are asked again at the next start. */
   close(): void;
+  /** How many chats the gate remembers anything of: not one per chat it ever asked about (#305). */
+  remembered(): number;
 };
 
 /**
@@ -159,7 +163,7 @@ async function release(gate: Gate, chat: WaitingChat, choice: ColdChoice): Promi
     const arrived = alreadyInChat(gate, chat.sessionId, next);
     const to = arrived ? (next.sending?.sessionId ?? target) : target;
     if (!arrived) {
-      next.sending = { sessionId: target, since: gate.deps.now() };
+      next.sending = { sessionId: target, since: gate.deps.now(), seen: gate.deps.seen(target, next) };
       persist(gate);
       gate.inFlight.add(next);
       try {
@@ -186,7 +190,17 @@ function stillWaits(gate: Gate, chat: WaitingChat): boolean {
 function finish(gate: Gate, chat: WaitingChat): void {
   gate.open.delete(chat.sessionId);
   gate.went.delete(chat.sessionId);
+  // Its row says everything already: nothing writes to the question any more (#305).
+  gate.asking.delete(chat.sessionId);
   persist(gate);
+}
+
+/** An answer counts for the idle stretch it was given in: once the chat ran again, or is not idle any more, it is spent (#305). */
+function forgetSpentAnswers(gate: Gate): void {
+  for (const [sessionId, inactiveSince] of gate.answered) {
+    const lastTurnAt = gate.deps.facts(sessionId)?.lastTurnAt ?? null;
+    if (lastTurnAt === null || Date.parse(lastTurnAt) !== inactiveSince) gate.answered.delete(sessionId);
+  }
 }
 
 /** The answer could not be carried out: the messages keep waiting and the owner is asked again, told what failed. */
@@ -308,6 +322,7 @@ export function createColdGate(deps: ColdGateDeps): ColdGate {
         addWaiting(gate, waiting, message);
         return true;
       }
+      forgetSpentAnswers(gate);
       const cold = coldToAsk(gate, sessionId);
       if (cold === null) return false;
       const chat: WaitingChat = { sessionId, cold, messages: [message], asked: false, problem: null };
@@ -317,5 +332,6 @@ export function createColdGate(deps: ColdGateDeps): ColdGate {
     },
     forget(deviceIds): void { forgetSenders(gate, deviceIds); },
     close(): void { gate.closing = true; },
+    remembered: (): number => new Set([gate.open, gate.answered, gate.asking, gate.went].flatMap((map) => [...map.keys()])).size,
   };
 }

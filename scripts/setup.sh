@@ -49,7 +49,7 @@ for arg in ${ARGS[@]+"${ARGS[@]}"}; do
 done
 [[ "$NEXT_IS_PACKAGE" -eq 0 ]] || die "--package needs the folder that holds release.tgz"
 
-INSTALL_DIR="$HOME/.local/share/fardeskd"
+INSTALL_DIR="$(fardesk_install_dir)"
 MAIN="$INSTALL_DIR/dist/main.js"
 CONFIG="$(fardesk_config_path)"
 export FARDESK_BUNDLE_PREFIX="${FARDESK_BUNDLE_PREFIX:-com.fardesk}"
@@ -81,9 +81,9 @@ machine_name() {
 # init and service are one step: install-local.sh writes the safe-default config on the first install.
 service() {
   say "== Daemon and service"
-  local name
+  local name status
   name="$(machine_name)"
-  if installed && configured && fd status 2> /dev/null | grep -q "daemon: answers"; then
+  if installed && configured && status="$(fd status 2> /dev/null)" && fardesk_status_answers "$status"; then
     [[ "$UPDATE" -eq 1 ]] || { ok "the daemon answers (machine name $name)"; return; }
   fi
   if [[ "$CHECK_ONLY" -eq 1 ]]; then would "the daemon is not installed or does not answer on this computer"; return; fi

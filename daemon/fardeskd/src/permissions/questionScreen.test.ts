@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { fixturePath } from "../../test/support/env.js";
 import type { Activity } from "../contract/schema.js";
+import { CANCEL_FOOTER } from "./dialogScreen.js";
 import { MIN_QUESTION_MARK, emptyPromptShown, questionDialogShown, questionMarkOf } from "./questionScreen.js";
 import type { QuestionMark } from "./questionScreen.js";
 
@@ -43,7 +44,7 @@ describe("questionDialogShown", () => {
   });
 
   it("is not the dialog while it is still drawing (no footer yet) or when something stands below it", () => {
-    const drawing = screen("question-dialog").split("\n").filter((line) => !line.includes("Esc to cancel")).join("\n");
+    const drawing = screen("question-dialog").split("\n").filter((line) => !CANCEL_FOOTER.test(line)).join("\n");
     expect(questionDialogShown(drawing, markOf(KETTLE, "Kettle"), TEA)).toBe(false);
     expect(questionDialogShown(`${screen("question-dialog")}\nsomething printed below\n`, markOf(KETTLE, "Kettle"), TEA)).toBe(false);
   });

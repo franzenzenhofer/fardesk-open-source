@@ -33,6 +33,8 @@ describe("parseTestSummary", () => {
     ["swift testing failing without issues", SWIFT_TESTING_FAIL_NO_ISSUES, { passed: 0, failed: 5 }],
     ["pytest", PYTEST, { passed: 3, failed: 0 }],
     ["pytest mixed", PYTEST_MIXED, { passed: 3, failed: 1 }],
+    ["pytest counts errors as failed", "=== 1 error, 3 passed in 0.50s ===", { passed: 3, failed: 1 }],
+    ["pytest with errors only", "2 errors in 0.30s", { passed: 0, failed: 2 }],
     ["cargo takes the last result line", CARGO, { passed: 7, failed: 0 }],
     ["cargo failing", CARGO_FAIL, { passed: 7, failed: 2 }],
   ])("%s", (_name, output, expected) => {

@@ -43,7 +43,7 @@ private struct FardeskButtonBody: View {
             .foregroundStyle(text)
             .padding(.horizontal, isChip ? 14 : 20)
             .padding(.vertical, isChip ? 10 : 12)
-            .frame(minWidth: isChip ? 44 : 88, minHeight: minHeight ?? (isChip ? 44 : 50))
+            .frame(minWidth: isChip ? Metrics.touchTarget : 88, minHeight: minHeight ?? (isChip ? Metrics.touchTarget : 50))
             .background(fill, in: shape)
             .pressLook(configuration.isPressed)
             .contentShape(shape)

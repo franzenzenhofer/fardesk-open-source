@@ -21,9 +21,10 @@ const messageSchema = z.strictObject({
   /**
    * Written right before each send (#239): the chat it goes to and since when (ms epoch). A terminal chat takes the text
    * and the transcript confirms it a few seconds later; after a restart in between, the chat's transcript is checked
-   * for it before it is sent again.
+   * for it before it is sent again. `seen`: the ids of that chat's rows that showed the same words already before the
+   * send began; they never count as this message (CXG-7). A file written before the field has none: every row counts.
    */
-  sending: z.strictObject({ sessionId: z.string().min(1), since: z.number() }).optional(),
+  sending: z.strictObject({ sessionId: z.string().min(1), since: z.number(), seen: z.array(z.string()).optional() }).optional(),
 });
 
 const chatSchema = z.strictObject({

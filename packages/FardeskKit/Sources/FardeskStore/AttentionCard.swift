@@ -123,9 +123,9 @@ extension SessionSummary {
 
 /// The words for a session that says "working" but does not move.
 public enum StallWords {
-    /// Whole minutes since `since`, at least 1.
+    /// Whole minutes since `since`, at least 1 (the daemon's stall push counts the same way).
     public static func minutes(since: Date, now: Date) -> Int {
-        max(1, Int(now.timeIntervalSince(since) / 60))
+        RelativeTimeFormat.minutes(from: since, to: now)
     }
 
     public static func state(minutes: Int) -> String { "No progress for \(minutes) min" }

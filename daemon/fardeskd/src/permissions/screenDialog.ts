@@ -9,13 +9,13 @@
 // in order, one of them marked "❯" (the selected one). Options without numbers ("❯ No, exit"), or a dialog too long to
 // show whole, are shown as words without choices: answered at the computer.
 import { createHash } from "node:crypto";
-import { CHAT_LINE } from "./dialogScreen.js";
+import { CANCEL_FOOTER, CHAT_LINE } from "./dialogScreen.js";
 
 /** A dialog longer than this is shown cut and offers no choices: the phone must see all of it before a key is typed. */
 export const MAX_DIALOG_CHARS = 3000;
 const MAX_CHOICES = 9;
 const TOP_RULE = /^\s*╭?[─▔]{8,}╮?\s*$/u;
-const FOOTER = /Esc to cancel|Enter to (confirm|select|save)/u;
+const ENTER_FOOTER = /Enter to (confirm|select|save)/u;
 const CHOICE = /^\s*(❯\s*)?([1-9])\.\s+(\S.*?)\s*$/u;
 const POINTER = "❯";
 
@@ -49,7 +49,8 @@ function choicesOf(lines: readonly string[]): ScreenChoice[] {
 export function screenDialogOf(screen: string): ScreenDialog | null {
   const lines = linesOf(screen);
   const footer = lines.findLastIndex((line) => line.trim() !== "");
-  if (footer < 0 || !FOOTER.test(lines[footer] ?? "")) return null;
+  const footerLine = lines[footer] ?? "";
+  if (!CANCEL_FOOTER.test(footerLine) && !ENTER_FOOTER.test(footerLine)) return null;
   const top = lines.slice(0, footer).findLastIndex((line) => TOP_RULE.test(line));
   if (top < 0) return null;
   const own = lines.slice(top + 1, footer + 1);

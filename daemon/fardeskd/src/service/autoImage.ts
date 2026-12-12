@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { toPng } from "jdenticon";
 import type { SessionLabel } from "../contract/schema.js";
 import type { StoredImage } from "./imageStore.js";
+import { isUsers } from "./labelStore.js";
 
 /** The app keeps 192 px thumbnails of chat images: the generated one is drawn at that size. */
 const SIZE_PX = 192;
@@ -79,7 +80,11 @@ export function drawAutoImage(sessionId: string, family: string | null = null): 
   return { mediaType: "image/png", bytes };
 }
 
-/** The label as clients see it: a chat without a picture of its own shows the generated one, marked automatic. */
+/**
+ * The label as clients see it: a chat without a picture of its own shows the generated one, marked automatic. An emoji
+ * pair the user chose is his picture (labelStore `isUsers`): marking it automatic would say otherwise (DSC-17).
+ */
 export function withAutoImage(label: SessionLabel, sessionId: string, family: string | null = null): SessionLabel {
-  return label.image === null ? { ...label, image: autoImageHash(sessionId, family), imageSource: "auto" } : label;
+  if (label.image !== null || isUsers(label, "image")) return label;
+  return { ...label, image: autoImageHash(sessionId, family), imageSource: "auto" };
 }

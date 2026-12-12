@@ -13,7 +13,7 @@ struct StepsLookTests {
     }
 
     private func item(_ block: FeedBlock) -> FeedItem {
-        FeedItem(block: block, delivered: [], style: FeedRowFixtures.style) { _ in [] }
+        FeedItem(block: block, style: FeedRowFixtures.style) { _ in [] }
     }
 
     @Test func theLookFollowsTheFourStates() {

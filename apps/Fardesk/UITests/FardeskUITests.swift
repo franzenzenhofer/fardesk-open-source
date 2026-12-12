@@ -141,7 +141,7 @@ final class FardeskUITests: XCTestCase {
         XCTAssertTrue(element(app, "pairing-problems-sheet").waitForExistence(timeout: 5), "the report opens as a sheet")
         XCTAssertTrue(app.staticTexts["No pairing problems waiting."].exists, "nothing failed yet, and it says so")
         shot("pairing problems before the first pairing")
-        app.buttons["Done"].tap()
+        app.buttons["sheet-done"].tap()
         XCTAssertTrue(element(app, "onboarding-scan").waitForExistence(timeout: 5), "back on the scanner screen")
     }
 

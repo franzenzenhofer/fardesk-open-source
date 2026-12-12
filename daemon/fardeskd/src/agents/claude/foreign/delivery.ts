@@ -11,13 +11,29 @@ export type WaitForDeliveryOptions = {
 
 type Block = { type?: unknown; text?: unknown };
 
+const WORD_CHAR = /[\p{L}\p{N}_]/u;
+const isWordChar = (char: string | undefined): boolean => char !== undefined && WORD_CHAR.test(char);
+
+/**
+ * True when `text` stands in `haystack` with whole words at both ends: a short message ("ok") is not found inside
+ * "book" (DCB-13). Contained, not equal: Claude Code wraps a message (peer prefix, pasted_content) and joins queued ones.
+ */
+function holdsText(haystack: string, text: string): boolean {
+  for (let at = haystack.indexOf(text); at !== -1; at = haystack.indexOf(text, at + 1)) {
+    const cleanStart = !isWordChar(text[0]) || !isWordChar(haystack[at - 1]);
+    const cleanEnd = !isWordChar(text.at(-1)) || !isWordChar(haystack[at + text.length]);
+    if (cleanStart && cleanEnd) return true;
+  }
+  return false;
+}
+
 function contentContains(content: unknown, text: string): boolean {
-  if (typeof content === "string") return content.includes(text);
+  if (typeof content === "string") return holdsText(content, text);
   if (!Array.isArray(content)) return false;
   return (content as unknown[]).some((block) => {
     if (typeof block !== "object" || block === null) return false;
     const { text: blockText } = block as Block;
-    return typeof blockText === "string" && blockText.includes(text);
+    return typeof blockText === "string" && holdsText(blockText, text);
   });
 }
 
@@ -85,8 +101,4 @@ export async function confirmDelivery(options: ConfirmOptions): Promise<MessageO
 
 export async function waitForOutcome(options: WaitForDeliveryOptions): Promise<MessageOutcome | null> {
   return pollUntil(() => outcomeOf(options.readLines(), options.text), { timeoutMs: options.timeoutMs, pollMs: options.pollMs });
-}
-
-export async function waitForDelivery(options: WaitForDeliveryOptions): Promise<boolean> {
-  return (await waitForOutcome(options)) === "delivered";
 }

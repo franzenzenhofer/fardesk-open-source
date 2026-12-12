@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { LOCAL_NAME, PEER_NAME, UNLINKED_NAME, runTool, linkedPairSuite } from "../../test/support/coordinator.js";
 import { HOOK_SESSION_ID, fireHook, pendingRequestId, seedHookSession } from "../../test/support/hookSession.js";
+import { createCoordinatorBackend } from "./backend.js";
 import { COORDINATOR_DIR, coordinatorSessions } from "./session.js";
 import type { PendingRequest } from "./types.js";
 
@@ -52,6 +53,28 @@ describe("pending_requests and answer_request", () => {
   it("refuse an answer without decision or option, and a sessionId without machine", async () => {
     expect(await runTool(suite.backend, "answer_request", { machine: PEER_NAME, sessionId: "x", requestId: "y" })).toMatchObject({ isError: true });
     expect(await runTool(suite.backend, "pending_requests", { sessionId: "x" })).toMatchObject({ isError: true, text: expect.stringContaining("needs the machine") as string });
+  });
+
+  it("refuse an answer that gives more than one of decision, option and answer, instead of picking one (DSC-21)", async () => {
+    const both = await runTool(suite.backend, "answer_request", { machine: PEER_NAME, sessionId: "x", requestId: "y", decision: "allow", answer: "1" });
+    expect(both).toEqual({ isError: true, text: expect.stringContaining("invalid_request: give only one of") as string });
+  });
+
+  it("still show the open requests of every other chat when one waiting chat cannot be read, and name that chat", async () => {
+    await seedHookSession(suite.pair.peer);
+    const hook = fireHook(suite.pair.peer, "PermissionRequest-bash.json");
+    const requestId = await pendingRequestId(suite.pair.peer, "permission");
+    const { config, services } = suite.pair.local;
+    const listed = services.sessions().find((session) => session.id === suite.pair.localSessionId);
+    if (listed === undefined) throw new Error("the local test session is not listed");
+    // a chat that ended between the list read and the read of its requests: listed as waiting, gone when asked
+    const gone = { ...listed, id: "chat-that-just-ended", status: "waiting" as const };
+    const backend = createCoordinatorBackend(config, { ...services, sessions: () => [...services.sessions(), gone] }, () => null);
+    const found = await backend.pendingRequests({ machine: null, sessionId: null });
+    expect(found.map((request) => request.requestId)).toContain(requestId);
+    expect(found).toContainEqual(expect.objectContaining({ machine: LOCAL_NAME, sessionId: gone.id, kind: "unreadable", what: expect.stringContaining("chat-that-just-ended") as string }) as PendingRequest);
+    await runTool(suite.backend, "answer_request", { machine: PEER_NAME, sessionId: HOOK_SESSION_ID, requestId, decision: "deny" });
+    await hook;
   });
 });
 

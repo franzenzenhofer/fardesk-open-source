@@ -5,6 +5,7 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { z } from "zod";
+import { parseJsonOrNull } from "../core/json.js";
 import { inTestSandbox } from "../core/sandbox.js";
 import { MS_PER_SECOND } from "../core/time.js";
 import { truncate } from "../feed/text.js";
@@ -74,16 +75,8 @@ export function redactReason(text: string, secrets: string[]): string {
   return truncate(withoutSecrets.replace(KEY_LIKE, "[redacted]"), MAX_REASON_CHARS, "");
 }
 
-function parsedJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
-
 function reasonOf(answer: Answer, secrets: string[]): string {
-  const parsed = answerSchema.safeParse(parsedJson(answer.text));
+  const parsed = answerSchema.safeParse(parseJsonOrNull(answer.text));
   if (!parsed.success) return UNPARSEABLE;
   return redactReason(parsed.data.reason === undefined ? parsed.data.error : `${parsed.data.error}: ${parsed.data.reason}`, secrets);
 }

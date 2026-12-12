@@ -65,15 +65,32 @@ struct EncodingNamesTelemetryRelayTests {
         #expect(again == report)
     }
 
+    private static let relayNow = Date(timeIntervalSince1970: 1_795_500_000)
+
+    private func freshRelayRecord() throws -> RelayFreshness {
+        RelayFreshness(defaults: try #require(UserDefaults(suiteName: "fardesk.test.\(UUID().uuidString)")))
+    }
+
+    private func push(_ sentAt: Int) -> RelayPushContent {
+        RelayPushContent(title: "t", body: "b", threadId: "s", category: "DONE", data: [:], sentAt: sentAt)
+    }
+
     @Test func aPushFromTheFarFutureDoesNotPoisonTheNewestSeen() throws {
-        let seen = RelayFreshness(defaults: try #require(UserDefaults(suiteName: "fardesk.test.\(UUID().uuidString)")))
-        let now = Date(timeIntervalSince1970: 1_795_500_000)
-        func push(_ sentAt: Int) -> RelayPushContent {
-            RelayPushContent(title: "t", body: "b", threadId: "s", category: "DONE", data: [:], sentAt: sentAt)
-        }
+        let seen = try freshRelayRecord()
+        let now = Self.relayNow
         #expect(!seen.admit(push(1_795_500_000 + 86_400), relayId: "r", now: now), "a day ahead of the clock is refused")
         #expect(seen.newest(relayId: "r") == nil)
         #expect(seen.admit(push(1_795_500_100), relayId: "r", now: now), "a real push after it still shows")
         #expect(seen.admit(push(1_795_500_200), relayId: "r", now: now))
+    }
+
+    @Test func anOlderPushAfterANewerOneIsRefusedAndTheNewestStays() throws {
+        let seen = try freshRelayRecord()
+        let now = Self.relayNow
+        #expect(seen.admit(push(1_795_499_100), relayId: "r", now: now))
+        #expect(!seen.admit(push(1_795_499_090), relayId: "r", now: now), "older than the newest shown")
+        #expect(!seen.admit(push(1_795_499_095), relayId: "r", now: now), "still older than the newest shown")
+        #expect(seen.newest(relayId: "r") == 1_795_499_100)
+        #expect(seen.admit(push(1_795_499_100), relayId: "r", now: now), "the same send time shows again")
     }
 }

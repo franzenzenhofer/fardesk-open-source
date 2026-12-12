@@ -26,7 +26,7 @@ extension FardeskAPI {
     }
 
     public func logout(apnsToken: String?) async throws {
-        let _: OkResult = try await post(["v1", "auth", "logout"], LogoutRequest(apnsToken: apnsToken))
+        try await postOK(["v1", "auth", "logout"], LogoutRequest(apnsToken: apnsToken))
     }
 
     public func authDevices() async throws -> AuthDeviceList {

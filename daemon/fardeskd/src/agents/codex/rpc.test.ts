@@ -56,6 +56,18 @@ describe("the app-server line protocol", () => {
     ]);
   });
 
+  it("turns a handler that throws into a protocol error, so nothing leaves the process's line handler", () => {
+    const problems: string[] = [];
+    const throwing = (): void => { throw new Error("made-up handler failure"); };
+    const peer = createRpcPeer(() => undefined, { request: throwing, notification: throwing, protocolError: (problem) => { problems.push(problem); } });
+    expect(() => { peer.onLine(JSON.stringify({ method: "turn/completed", params: {} })); }).not.toThrow();
+    expect(() => { peer.onLine(JSON.stringify({ id: 0, method: "item/tool/call", params: {} })); }).not.toThrow();
+    expect(problems).toEqual([
+      "Fardesk could not handle turn/completed from the Codex app-server: made-up handler failure",
+      "Fardesk could not handle item/tool/call from the Codex app-server: made-up handler failure",
+    ]);
+  });
+
   it("answers the server's requests, and rejects what still waits once it closes", async () => {
     const { peer, written } = rig();
     peer.respond(0, { decision: "accept" });

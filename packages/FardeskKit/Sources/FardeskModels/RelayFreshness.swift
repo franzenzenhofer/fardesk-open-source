@@ -26,7 +26,8 @@ public struct RelayFreshness: @unchecked Sendable {
         // A send time far ahead of this clock would become the "newest" and make every real push after it look old.
         guard TimeInterval(sentAt) - now.timeIntervalSince1970 <= Self.maxFutureSkew else { return false }
         if let newest = newest(relayId: relayId), sentAt < newest { return false }
-        defaults.set(max(sentAt, newest(relayId: relayId) ?? sentAt), forKey: Self.keyPrefix + relayId)
+        // Past the check, `sentAt` is the newest.
+        defaults.set(sentAt, forKey: Self.keyPrefix + relayId)
         return true
     }
 

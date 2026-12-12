@@ -9,9 +9,11 @@ public enum ConnectivityBanner: Equatable, Sendable {
     case notOnTailscale
     case tailscaleOnButSilent
 
-    public var text: String {
+    public var text: String { text(on: .current) }
+
+    public func text(on device: PairingDevice) -> String {
         switch self {
-        case .notOnTailscale: "Tailscale is off on this phone."
+        case .notOnTailscale: "\(TailscaleRequirement.offHere(on: device))."
         case .tailscaleOnButSilent:
             "No machine answers. In the Tailscale app, switch Tailscale off and on."
         }

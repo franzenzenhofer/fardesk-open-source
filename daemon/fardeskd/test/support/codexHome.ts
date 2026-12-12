@@ -2,6 +2,7 @@
 import { appendFileSync, copyFileSync, mkdirSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
+import { THREADS_SCHEMA, insertThreadRow } from "./codexIndex.mjs";
 import { fixturePath, makeTempDir } from "./env.js";
 
 export type ThreadSpec = {
@@ -33,7 +34,6 @@ export type CodexTestHome = {
   rolloutPath(id: string): string;
 };
 
-const SCHEMA = `CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT NOT NULL, name TEXT, first_user_message TEXT NOT NULL DEFAULT '', model TEXT, created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL)`;
 
 const record = (type: string, payload: Record<string, unknown>, timestamp: string): string => JSON.stringify({ timestamp, type, payload });
 
@@ -55,16 +55,17 @@ function writeRollout(path: string, rollout: ThreadSpec["rollout"]): void {
 
 function insertThread(database: DatabaseSync, spec: ThreadSpec, path: string, updatedAtMs: number): void {
   const stored = spec.relativePath === true ? join("sessions", `rollout-${spec.id}.jsonl`) : path;
-  database
-    .prepare("INSERT INTO threads (id, rollout_path, cwd, title, name, first_user_message, model, created_at_ms, updated_at_ms, archived, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(spec.id, stored, spec.cwd ?? "/work/project", spec.title ?? "", spec.name ?? null, spec.firstUserMessage ?? "", spec.model ?? null, spec.createdAtMs ?? updatedAtMs - 60_000, updatedAtMs, spec.archived === true ? 1 : 0, spec.source ?? "cli");
+  insertThreadRow(database, {
+    id: spec.id, rolloutPath: stored, cwd: spec.cwd ?? "/work/project", title: spec.title ?? "", name: spec.name ?? null, firstUserMessage: spec.firstUserMessage ?? "",
+    model: spec.model ?? null, createdAtMs: spec.createdAtMs ?? updatedAtMs - 60_000, updatedAtMs, archived: spec.archived === true, source: spec.source ?? "cli",
+  });
 }
 
 export function createCodexHome(): CodexTestHome {
   const dir = makeTempDir("fd-codex-");
   mkdirSync(join(dir, "thread-writer-locks"), { recursive: true });
   const database = new DatabaseSync(join(dir, "state_5.sqlite"));
-  database.exec(SCHEMA);
+  database.exec(THREADS_SCHEMA);
   const rolloutPath = (id: string): string => join(dir, "sessions", `rollout-${id}.jsonl`);
   const lockFile = (id: string): string => join(dir, "thread-writer-locks", `${id}.lock`);
   const lock = (id: string): void => { writeFileSync(lockFile(id), ""); };

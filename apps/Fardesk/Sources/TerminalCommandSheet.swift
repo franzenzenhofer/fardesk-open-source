@@ -6,7 +6,6 @@ import SwiftUI
 struct TerminalCommandSheet: View {
     @Environment(AppModel.self) private var model
     let ref: SessionRef
-    @State private var copied = false
 
     private var session: SessionSummary? {
         try? model.state.machine(id: ref.machineID).sessions.first { $0.id == ref.sessionID }
@@ -22,10 +21,7 @@ struct TerminalCommandSheet: View {
                             Text(command)
                                 .font(.body.monospaced())
                                 .textSelection(.enabled)
-                            Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
-                                Clipboard.copy(command)
-                                copied = true
-                            }
+                            CopyButton(title: "Copy", copiedSymbol: "checkmark") { command }
                         } footer: {
                             Text("Run it in \(presentation.folderLabel) on \(machineName).")
                         }

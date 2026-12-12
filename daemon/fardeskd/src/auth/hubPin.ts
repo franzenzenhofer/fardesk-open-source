@@ -6,6 +6,7 @@
 import { join } from "node:path";
 import { z } from "zod";
 import { readJsonState, writeJsonState } from "../core/jsonState.js";
+import type { Logger } from "../core/log.js";
 import type { NodeBinding } from "./nodeBinding.js";
 
 /** In the state folder, mode 600. */
@@ -27,17 +28,24 @@ export type HubPin = {
   readonly path: string;
 };
 
-export function createHubPin(stateDir: string, now: () => number): HubPin {
+export function createHubPin(stateDir: string, now: () => number, log: Pick<Logger, "warn">): HubPin {
   const path = join(stateDir, HUB_PIN_FILE);
+  // The hub calls all the time: one line per new problem, not one per call.
+  let lastProblem: string | null = null;
   return {
     path,
     pinned(hubAddress): NodeBinding | null {
       let record: z.infer<typeof pinSchema> | null;
       try {
         record = readJsonState(path, pinSchema.nullable(), "the hub pin", null);
-      } catch {
+      } catch (error) {
+        // A missing file is no error (readJsonState answers null); anything else refuses every node until it is fixed.
+        const problem = String(error);
+        if (problem !== lastProblem) log.warn("hub_pin_unreadable", { path, error: problem });
+        lastProblem = problem;
         return UNREADABLE_PIN;
       }
+      lastProblem = null;
       if (record === null || record.hubAddress !== hubAddress) return null;
       return { stableId: record.stableId, tags: [...record.tags].sort() };
     },

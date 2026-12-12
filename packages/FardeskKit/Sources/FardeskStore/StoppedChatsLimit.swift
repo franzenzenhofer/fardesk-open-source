@@ -20,10 +20,7 @@ public enum StoppedChatsLimit {
         let live = sessions.count { $0.status != .ended && !$0.label.pinned && !$0.needsYou }
         let stopped = sessions.filter { $0.status == .ended && !$0.label.pinned }
         guard stopped.count > limit(live: live) else { return [] }
-        let newestFirst = stopped.sorted { lhs, rhs in
-            let (left, right) = (stoppedAt[lhs.id] ?? lhs.updatedAt, stoppedAt[rhs.id] ?? rhs.updatedAt)
-            return left != right ? left > right : lhs.id < rhs.id
-        }
+        let newestFirst = SessionOrdering.newestFirst(stopped, at: stoppedAt)
         return Set(newestFirst.dropFirst(limit(live: live)).map(\.id))
     }
 }

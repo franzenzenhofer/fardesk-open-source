@@ -23,7 +23,7 @@ import { failureIssueRequestSchema } from "../failures/record.js";
 import { DEFAULT_FOLDER_LIMIT, MAX_FOLDER_LIMIT } from "../folders/search.js";
 import type { Logger } from "../core/log.js";
 import type { MessageOutcome } from "../feed/messageOutcome.js";
-import type { Services } from "../service/types.js";
+import type { ActionResult, Services } from "../service/types.js";
 import { createMessageDedupe } from "./messageDedupe.js";
 import type { App } from "./context.js";
 import { registerAuthRoutes } from "./authRoutes.js";
@@ -44,17 +44,21 @@ export type RouteHooks = {
 };
 
 const OK = { ok: true } as const;
-const activityQuerySchema = z.strictObject({
+/** The Coordinator is one conversation per machine: its prompt ids share one dedupe slot. */
+const COORDINATOR_DEDUPE_KEY = "coordinator";
+// Query strings are read tolerantly like the bodies (VERSIONING.md): a key a newer app adds is dropped, not refused (#307).
+// A larger limit is cut to the page maximum by the service, not refused, so an older app keeps working.
+const activityQuerySchema = z.object({
   before: z.string().min(1).optional(),
   limit: z.coerce.number().int().positive().optional(),
 });
 
-const folderSearchQuerySchema = z.strictObject({
+const folderSearchQuerySchema = z.object({
   q: z.string().min(1),
   limit: z.coerce.number().int().min(1).max(MAX_FOLDER_LIMIT).default(DEFAULT_FOLDER_LIMIT),
 });
 
-const sessionListQuerySchema = z.strictObject({ scope: z.enum(["visible", "all"]).default("visible") });
+const sessionListQuerySchema = z.object({ scope: z.enum(["visible", "all"]).default("visible") });
 
 function readRoutes(app: App, services: Services, hooks: RouteHooks): void {
   app.get("/v1/machine", (c) => {
@@ -171,9 +175,21 @@ function screenDialogRoutes(app: App, services: Services): void {
   });
 }
 
+/** The app asks the Coordinator again when the answer was lost (#325): the same `clientMessageId` runs the prompt once. */
+function coordinatorRoute(app: App, services: Services, log: Logger): void {
+  const dedupe = createMessageDedupe<ActionResult>();
+  app.post("/v1/coordinator", async (c) => {
+    const { prompt, clientMessageId } = await parseBody(c, coordinatorRequestSchema);
+    const ask = (): Promise<ActionResult> => services.coordinator(prompt);
+    const result = clientMessageId === undefined
+      ? await ask()
+      : await dedupe.once(COORDINATOR_DEDUPE_KEY, clientMessageId, ask, () => { log.info("coordinator_duplicate_dropped"); });
+    return c.json(result);
+  });
+}
+
 function sessionActionRoutes(app: App, services: Services): void {
   app.post("/v1/sessions/new", async (c) => c.json(await services.newSession(await parseBody(c, newSessionRequestSchema))));
-  app.post("/v1/coordinator", async (c) => c.json(await services.coordinator((await parseBody(c, coordinatorRequestSchema)).prompt)));
   app.post("/v1/sessions/:id/resume", async (c) => c.json(await services.resume(c.req.param("id"))));
   app.post("/v1/sessions/:id/terminal", async (c) => c.json(await services.openInTerminal(c.req.param("id"))));
   app.post("/v1/sessions/:id/takeover", async (c) => c.json(await services.takeover(c.req.param("id"))));
@@ -190,6 +206,7 @@ export function registerRoutes(app: App, services: Services, hooks: RouteHooks, 
   decisionRoutes(app, services, hooks);
   screenDialogRoutes(app, services);
   sessionActionRoutes(app, services);
+  coordinatorRoute(app, services, log);
   registerIntakeRoutes(app, services);
   registerImageRoutes(app, services);
   registerUpdateRoutes(app, services);

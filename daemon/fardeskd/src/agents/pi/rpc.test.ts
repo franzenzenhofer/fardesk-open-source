@@ -13,12 +13,14 @@ import type { AgentHost } from "../types.js";
 import { piConfigSchema } from "./config.js";
 import { PI_READ_ONLY_MESSAGE } from "./descriptor.js";
 import { createPiRpc, startArgs } from "./rpc.js";
-import type { PiRpc, RpcDeps } from "./rpc.js";
+import type { RpcDeps } from "./rpc.js";
+import type { ChatRunner } from "../ownedView.js";
+import { within } from "../codex/turns.js";
 
 type Logged = { type?: string; args?: string[]; cwd?: string; message?: string; streamingBehavior?: string };
-type Rig = { rpc: PiRpc; home: PiTestHome; changed: string[]; lines: string[]; refreshes: number[]; files: Map<string, { file: string; cwd: string }>; commands: () => Logged[] };
+type Rig = { rpc: ChatRunner; home: PiTestHome; changed: string[]; lines: string[]; refreshes: number[]; files: Map<string, { file: string; cwd: string }>; commands: () => Logged[] };
 
-const open: PiRpc[] = [];
+const open: ChatRunner[] = [];
 afterEach(async () => {
   await Promise.all(open.splice(0).map(async (rpc) => rpc.close()));
 });
@@ -106,6 +108,27 @@ describe("a pi that ends before it answers (#217)", () => {
   it("names the exit code when pi wrote nothing, and answers a refused or unanswered command with a conflict", async () => {
     await expect(rig({ FAKE_PI_EXIT: "3" }).rpc.actions.start(request())).rejects.toMatchObject({ code: "conflict", message: "Pi ended while starting (exit code 3) and said nothing" });
     await expect(rig({ FAKE_PI_SILENT: "1" }, { requestTimeoutMs: 150 }).rpc.actions.start(request())).rejects.toMatchObject({ code: "conflict" });
+  });
+});
+
+describe("a pi chat whose pi ended (#217)", () => {
+  const ENDED_WORDS = { code: "conflict", message: "Pi ended before it answered: fake pi: out of memory" };
+
+  it("answers the message it ended on, and every later message and interrupt, with why in words; ending it still works", async () => {
+    const { rpc } = rig({ FAKE_PI_DIE_ON: "prompt:boom", FAKE_PI_STDERR: "fake pi: out of memory\n" });
+    const id = await rpc.actions.start(request());
+    await waitUntil(() => rpc.view.state(id) === "idle");
+    await expect(rpc.actions.message(id, "boom", [])).rejects.toMatchObject(ENDED_WORDS);
+    await expect(rpc.actions.message(id, "again", [])).rejects.toMatchObject(ENDED_WORDS);
+    await expect(rpc.actions.interrupt(id)).rejects.toMatchObject(ENDED_WORDS);
+    await expect(rpc.actions.end(id, false)).resolves.toBe("none");
+    await expect(rpc.actions.message(id, "after the end", [])).rejects.toThrow(PI_READ_ONLY_MESSAGE);
+  });
+
+  it("answers an interrupt it ended on with why in words", async () => {
+    const { rpc } = rig({ FAKE_PI_DIE_ON: "abort", FAKE_PI_STDERR: "fake pi: out of memory\n", FAKE_PI_TURN_MS: "5000" });
+    const id = await rpc.actions.start(request());
+    await expect(rpc.actions.interrupt(id)).rejects.toMatchObject(ENDED_WORDS);
   });
 });
 
@@ -207,5 +230,15 @@ describe("ending and resuming", () => {
     expect(rpc.pids().size).toBe(2);
     await rpc.close();
     expect([rpc.view.state(first), rpc.view.state(second)]).toEqual([null, null]);
+  });
+
+  it("ends a pi that has not said who it is yet, so its start fails at once", async () => {
+    const { rpc, commands } = rig({ FAKE_PI_SILENT: "1" }, { requestTimeoutMs: 20_000 });
+    const started = rpc.actions.start(request());
+    const failed = started.then(() => false, () => true);
+    await waitUntil(() => commands().some((command) => command.type === "get_state"));
+    await rpc.close();
+    expect(await within(failed, 2000)).toBe(true);
+    await expect(started).rejects.toMatchObject({ code: "conflict", message: "Pi ended while starting (exit code 0) and said nothing" });
   });
 });

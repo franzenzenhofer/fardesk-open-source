@@ -8,11 +8,6 @@ import Testing
 /// Opening a chat: the cached rows and the newest page come together, and a chat already in memory skips the disk.
 @MainActor
 struct OpenSessionTests {
-    private func online(_ model: AppModel, _ endpoint: MachineEndpoint) async throws {
-        let up = try await waitUntil { await MainActor.run { (try? model.state.machine(id: endpoint.id))?.isOnline == true } }
-        #expect(up, "machine never came online")
-    }
-
     /// A started model on the test daemon and the seeded chat with edits on it.
     private static func modelWithEditsChat(_ daemon: TestDaemon, _ sandbox: StoreSandbox) async throws -> (AppModel, SessionRef) {
         let (model, endpoint) = try await readyModel(daemon, sandbox)
@@ -47,7 +42,7 @@ struct OpenSessionTests {
                 first.cacheWriter.flush()
                 let second = AppModel(configuration: sandbox.configuration())
                 await second.start()
-                try await online(second, endpoint)
+                try await second.waitUntilOnline(endpoint.id)
                 await second.openSession(ref)
                 #expect(second.feedCacheReads == 1)
                 #expect(second.feeds.feed(for: ref).activities.map(\.id) == expected, "cached rows and the page make one feed")

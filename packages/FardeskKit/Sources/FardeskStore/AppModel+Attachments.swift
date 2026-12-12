@@ -1,8 +1,6 @@
 import Foundation
 
 extension AppModel {
-    /// The bytes of a picture or file the session's machine stored for a message, through the same
-    /// authenticated path as every other call to that machine (also via the hub).
     /// Sends every picture this device uploads to `pictures` under the key of its stored copy, so the chat row
     /// that arrives a moment later draws it from the cache instead of fetching it back from the machine.
     public func keepSentPictures(in pictures: AttachmentPictures) {
@@ -13,6 +11,8 @@ extension AppModel {
         }
     }
 
+    /// The bytes of a picture or file the session's machine stored for a message, through the same
+    /// authenticated path as every other call to that machine (also via the hub).
     public func attachmentData(in ref: SessionRef, path: String) async throws -> Data {
         try await service(forMachine: ref.machineID).attachment(sessionID: ref.sessionID, path: path)
     }

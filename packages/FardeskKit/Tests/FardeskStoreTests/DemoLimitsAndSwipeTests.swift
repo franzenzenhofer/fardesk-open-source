@@ -30,9 +30,7 @@ struct DemoLimitsAndSwipeTests {
     @Test func theDemoIsReadOnly() throws {
         let demo = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
         defer { demo.endDemo() }
-        for feature in AppFeature.allCases {
-            #expect(demo.isAvailable(feature) == !AppFeature.unavailableInDemo.contains(feature))
-        }
+        for feature in AppFeature.allCases { #expect(!demo.isAvailable(feature)) }
         #expect(!demo.isAvailable(.coordinator) && !demo.isAvailable(.logOut) && !demo.isAvailable(.addMachine))
         #expect(!demo.isAvailable(.notificationSettings) && !demo.isAvailable(.liveActivityPin))
         #expect(!demo.isAvailable(.sessionActions) && !demo.isAvailable(.composer) && !demo.isAvailable(.newSession))

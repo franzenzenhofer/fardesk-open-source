@@ -81,6 +81,16 @@ describe("createMessageDedupe", () => {
     expect(delivered).toBe(before + 1);
   });
 
+  it("keeps no entry for a session whose ids all expired or failed", async () => {
+    let clock = 0;
+    const dedupe = createMessageDedupe(() => clock);
+    await dedupe.once("old", "a", deliverOk, () => undefined);
+    await expect(dedupe.once("failed", "b", () => Promise.reject(new Error("no")), () => undefined)).rejects.toThrow("no");
+    clock = DEDUPE_MAX_AGE_MS + 1;
+    await dedupe.once("new", "c", deliverOk, () => undefined);
+    expect(dedupe.sessions()).toBe(1);
+  });
+
   it("does not remember an id whose delivery failed, so the retry delivers", async () => {
     const dedupe = createMessageDedupe();
     await expect(dedupe.once("s", "a", () => Promise.reject(new Error("no")), () => undefined)).rejects.toThrow("no");

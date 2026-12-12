@@ -40,6 +40,13 @@ describe("userRowOf", () => {
     expect(userRowOf(userLine(content))).toBeNull();
   });
 
+  it("keeps a prompt that names a harness tag without closing it", () => {
+    const text = "what does <task-notification> mean in a transcript?\nand <bash-input> too";
+    expect(userRowOf(userLine(text))).toEqual({ kind: "user", text });
+    const after = "<system-reminder>\nnoise\n</system-reminder>\nwhy is <system-reminder> there";
+    expect(userRowOf(userLine(after))).toEqual({ kind: "user", text: "why is <system-reminder> there" });
+  });
+
   it("strips harness blocks out of a prompt and keeps the rest", () => {
     const text = "build it\n\n<system-reminder>\nnoise\n</system-reminder>\nplease";
     expect(userRowOf(userLine(text))).toEqual({ kind: "user", text: "build it\n\n\nplease" });

@@ -2,6 +2,7 @@ import FardeskDemo
 import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
+import FardeskTestDaemon
 import Foundation
 import Testing
 
@@ -234,12 +235,6 @@ struct NoDeadEndTests {
     }
 
     @MainActor
-    private func waitFor(_ condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(10)
-        while !condition(), Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
-    }
-
-    @MainActor
     @Test func theAlertOfAComputerOffersTryAgainAndSaysASecondFailureAgain() async throws {
         let (model, ref) = try await demo()
         defer { model.endDemo() }
@@ -249,7 +244,7 @@ struct NoDeadEndTests {
         #expect(failure.surface == .alert && failure.failureId == nil && model.failureWays(for: failure) == [.tryAgain])
         model.tryAgain(failure)
         #expect(model.lastError == nil)
-        try await waitFor { model.lastError != nil }
+        try await eventually("the second failure is said") { model.lastError != nil }
         #expect(model.lastErrorFailure?.action == "ask the coordinator", "Try again asked again and its failure is said again")
     }
 
@@ -273,7 +268,7 @@ struct NoDeadEndTests {
             #expect(failure.surface == .step && failure.action == "resume the chat" && model.failureWays(for: failure) == [.tryAgain])
             model.tryAgain(failure)
             #expect(model.stepLogs[ref]?.steps.contains { $0.id == step.id } != true, "the failed step makes room for the new attempt")
-            try await waitFor { model.stepLogs[ref]?.steps.contains { $0.failure != nil } == true }
+            try await eventually("the new attempt fails as a step") { model.stepLogs[ref]?.steps.contains { $0.failure != nil } == true }
             #expect(model.stepLogs[ref]?.steps.count == 1)
             model.stop()
         }
@@ -286,7 +281,7 @@ struct NoDeadEndTests {
         let (model, ref) = try await demo(trouble)
         defer { model.endDemo() }
         _ = await model.submit(OutgoingMessage(text: "hello"), to: ref)
-        try await waitFor { model.outbox.pending(for: ref).first?.failure != nil }
+        try await eventually("the refused message carries its failure") { model.outbox.pending(for: ref).first?.failure != nil }
         let message = try #require(model.outbox.pending(for: ref).first)
         let failure = try #require(message.failure)
         #expect(message.canRetry && failure.surface == .message && failure.action == "send the message")

@@ -19,7 +19,7 @@ config_value() {
 
 verify_machine() { # name target
   local name="$1" target="$2" status mode bind port bypass coordinator push
-  if status="$(fardeskd "$target" status 2>&1)" && grep -q "daemon: answers" <<< "$status"; then ok "$name: the daemon answers"; else problem "$name: the daemon does not answer"; return; fi
+  if status="$(fardeskd "$target" status 2>&1)" && fardesk_status_answers "$status"; then ok "$name: the daemon answers"; else problem "$name: the daemon does not answer"; return; fi
   mode="$(on_machine "$target" "stat -c %a $MACHINE_CONFIG 2>/dev/null || stat -f %Lp $MACHINE_CONFIG")" || { problem "$name: could not read the mode of config.json"; return; }
   if [[ "$mode" == "600" ]]; then ok "$name: config.json mode 600"; else problem "$name: config.json mode is $mode, want 600"; fi
   config_value "$name" "$target" '.bind.address' bind || return
@@ -36,8 +36,16 @@ verify_hub() {
   [[ -n "${FARDESK_HUB:-}" ]] || { say "skipped  no FARDESK_HUB"; return; }
   local target answer
   target="$(machine_target "$FARDESK_HUB")" || { problem "FARDESK_HUB is not a machine of FARDESK_MACHINES"; return; }
-  answer="$(on_machine "$target" 'cfg='"$MACHINE_CONFIG"'; addr=$(jq -r .bind.address "$cfg"); port=$(jq -r .bind.port "$cfg"); if [ "$addr" = tailscale ]; then addr=$(tailscale ip -4 | head -1); fi; curl -s -m 8 -H "Authorization: Bearer $(jq -r .token "$cfg")" "http://$addr:$port/v1/hub" | jq -c "{hub, machines: [.machines[].name]}"' 2>&1)"
-  if jq -e '.hub' > /dev/null 2>&1 <<< "$answer"; then ok "hub answers GET /v1/hub: $answer"; else problem "hub does not answer GET /v1/hub: $answer"; fi
+  if answer="$(on_machine "$target" 'cfg='"$MACHINE_CONFIG"'
+    set -o pipefail
+    addr=$(jq -r .bind.address "$cfg") && port=$(jq -r .bind.port "$cfg") && token=$(jq -r .token "$cfg") || exit 1
+    if [ "$addr" = tailscale ]; then addr=$(tailscale ip -4 | head -1) || exit 1; fi
+    curl -fsS -m 8 -H @- "http://$addr:$port/v1/hub" <<< "Authorization: Bearer $token" |
+      jq -c "{hub, machines: [.machines[].name]}"' 2>&1)" && jq -e '.hub' > /dev/null 2>&1 <<< "$answer"; then
+    ok "hub answers GET /v1/hub: $answer"
+  else
+    problem "hub does not answer GET /v1/hub: $answer"
+  fi
 }
 
 while IFS='|' read -r name target _; do verify_machine "$name" "$target"; done < <(fardesk_machines)

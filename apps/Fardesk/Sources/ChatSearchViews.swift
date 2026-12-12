@@ -139,7 +139,7 @@ struct SearchNetRow: View {
                 }
                 .font(.body)
                 .lineLimit(2)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: Metrics.touchTarget, alignment: .leading)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)

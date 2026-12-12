@@ -45,18 +45,15 @@ struct ComposerFile: Identifiable, Sendable {
 /// when "Attach voice recording" is on, the attached pictures and the attached files.
 struct ComposerMessage: Sendable {
     var text: String
-    /// AAC .m4a in the temporary directory; nil when no recording was made or attached.
-    var audio: URL?
-    /// The recording read into memory when the message is made, so the temp file can go as soon as the message is
-    /// accepted, however late the outbox uploads it.
-    var audioData: Data?
+    /// The recording read into memory when it ended (`VoiceClip`): its temporary file is gone already, so nothing waits
+    /// on disk however late the outbox uploads it.
+    var audio: VoiceClip?
     var images: [ComposerImage]
     var files: [ComposerFile]
 
-    init(text: String, audio: URL? = nil, audioData: Data? = nil, images: [ComposerImage] = [], files: [ComposerFile] = []) {
+    init(text: String, audio: VoiceClip? = nil, images: [ComposerImage] = [], files: [ComposerFile] = []) {
         self.text = text
         self.audio = audio
-        self.audioData = audioData
         self.images = images
         self.files = files
     }
@@ -78,18 +75,16 @@ extension ComposerMessage {
             OutgoingAttachment(source: .data($0.data), mediaType: $0.mediaType, filename: $0.name)
         }
         if let audio {
-            let source = audioData.map(OutgoingAttachment.Source.data) ?? .file(audio)
-            attachments.append(OutgoingAttachment(source: source, mediaType: "audio/m4a", filename: audio.lastPathComponent))
+            attachments.append(OutgoingAttachment(source: .data(audio.data), mediaType: VoiceClip.mediaType, filename: audio.name))
         }
         return OutgoingMessage(text: text, attachments: attachments)
     }
 }
 
-extension AppModel {
-    /// Uploads the pictures and the recording to the session's machine, then sends the text with them.
-    @discardableResult
-    func send(_ message: ComposerMessage, to ref: SessionRef) async -> Bool {
-        guard await BiometricGate.confirm(.send) else { return false }
-        return await send(message.outgoing, to: ref)
-    }
+/// What the reply field holds, the restore of its draft that may still run (#414), and the line under it (a refused
+/// file, a file of the draft that could not be read). One value, so the draft keeping and the field share it.
+struct ComposerFieldState {
+    var contents = ComposerContents<ComposerImage, ComposerFile>()
+    var restore = DraftRestoreGate()
+    var notice: String?
 }

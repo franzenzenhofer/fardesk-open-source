@@ -1,5 +1,6 @@
 import { statSync } from "node:fs";
 import type { Options, UserDialogRequest, UserDialogResult } from "@anthropic-ai/claude-agent-sdk";
+import type { AskHandle, BrokerAnswer } from "../../../permissions/broker.js";
 import { dialogChoices } from "../../../permissions/dialogs.js";
 import type { PermissionMode } from "../../../contract/schema.js";
 import { FardeskError } from "../../../core/errors.js";
@@ -41,15 +42,24 @@ function modelOption(model: string | null): Pick<Options, "model"> {
 
 const CANCELLED: UserDialogResult = { behavior: "cancelled" };
 
+/** The answer of a broker request; when Claude Code withdraws the question (an interrupted turn), the phone's card ends too (DCB-14). */
+async function answerUnlessWithdrawn(broker: OwnedRunnerDeps["broker"], sessionId: string, handle: AskHandle, signal: AbortSignal): Promise<BrokerAnswer> {
+  const withdraw = (): void => { broker.cancelRequest(sessionId, handle.requestId); };
+  if (signal.aborted) withdraw();
+  signal.addEventListener("abort", withdraw, { once: true });
+  try {
+    return await handle.answer;
+  } finally {
+    signal.removeEventListener("abort", withdraw);
+  }
+}
+
 /** A dialog of Claude Code goes to the phone as it is. Unknown kind, no answer or a withdrawn dialog: Claude Code applies its own default. */
 async function askDialog(broker: OwnedRunnerDeps["broker"], sessionId: string, request: UserDialogRequest, signal: AbortSignal): Promise<UserDialogResult> {
   const choices = dialogChoices(request.dialogKind, request.payload);
   if (choices === null || signal.aborted) return CANCELLED;
   const handle = broker.askDialog({ sessionId, dialogKind: request.dialogKind, payload: request.payload, choices });
-  const withdraw = (): void => { broker.cancelRequest(sessionId, handle.requestId); };
-  signal.addEventListener("abort", withdraw, { once: true });
-  const answer = await handle.answer;
-  signal.removeEventListener("abort", withdraw);
+  const answer = await answerUnlessWithdrawn(broker, sessionId, handle, signal);
   return answer.state === "answered" ? { behavior: "completed", result: answer.option } : CANCELLED;
 }
 
@@ -86,9 +96,9 @@ function openSession(deps: OwnedRunnerDeps, owned: OwnedSet, request: OpenReques
     ...(request.extra.sessionId === undefined ? {} : { confirmsStart: true as const }),
     log: deps.log,
     options: sessionOptions(deps, request, program),
-    askPermission: async (sessionId, toolName, input, { suggestions, toolUseId }) => {
-      const { answer } = deps.broker.ask({ sessionId, toolName, toolInput: input, cwd, fallback: "none", ...(toolUseId === undefined ? {} : { toolUseId }) });
-      return toSdkResult(await answer, { toolName, toolInput: input, suggestions });
+    askPermission: async (sessionId, toolName, input, { suggestions, toolUseId, signal }) => {
+      const handle = deps.broker.ask({ sessionId, toolName, toolInput: input, cwd, fallback: "none", ...(toolUseId === undefined ? {} : { toolUseId }) });
+      return toSdkResult(await answerUnlessWithdrawn(deps.broker, sessionId, handle, signal), { toolName, toolInput: input, suggestions });
     },
     askDialog: async (sessionId, dialog, signal) => askDialog(deps.broker, sessionId, dialog, signal),
     onReset: (previousId, newId): void => {

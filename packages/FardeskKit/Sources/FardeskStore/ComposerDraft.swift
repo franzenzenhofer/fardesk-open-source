@@ -15,12 +15,15 @@ public enum DraftKey: Hashable, Codable, Sendable {
     }
 }
 
-/// One picture or file the composer held and did not send: the bytes the composer would send (a picture already
-/// downscaled and encoded), never an original from the photo library.
+/// One picture, file or voice recording the composer held and did not send: the bytes the composer would send (a picture
+/// already downscaled and encoded), never an original from the photo library.
 public struct DraftAttachment: Equatable, Sendable, Identifiable {
     public enum Kind: String, Codable, Sendable {
         case picture
         case file
+        /// A voice recording (#415); kept only while "Attach voice recording" is on. Stored apart in the index
+        /// (`DraftEntry`), so an older build that knows only pictures and files still reads it.
+        case audio
     }
 
     public let id: UUID
@@ -42,7 +45,8 @@ public struct DraftAttachment: Equatable, Sendable, Identifiable {
     }
 }
 
-/// What a composer holds and has not sent: its text, pictures and files. A message in the outbox is not a draft.
+/// What a composer holds and has not sent: its text, pictures, files and voice recordings. A message in the outbox is not
+/// a draft.
 public struct ComposerDraft: Equatable, Sendable {
     public var text: String
     public var attachments: [DraftAttachment]

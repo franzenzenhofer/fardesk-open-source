@@ -43,7 +43,7 @@ written down in [DAEMON.md](DAEMON.md)):
 | `sessions`, `feed` | the session store (one list over the sources of every agent, with the overlays the core owns), publishing, paging; helpers every agent shares |
 | `permissions` | holds permission requests until a device answers |
 | `hub` | proxies `/m/<machine>/...` to peers and merges their streams |
-| `coordinator` | the one Claude Code session with tools to read and steer other sessions: on the hub, or on a computer without a hub (on by default, limited tools, no approvals) |
+| `coordinator` | the one Claude Code session with tools to read and steer other sessions: on the hub, or on a computer without a hub (on by default, with full tools, and it may answer permission requests; `coordinator.fullTools: false` and `coordinator.mayApprove: false` narrow it) |
 | `push` | optional Apple push; generic text by default |
 | `attachments`, `folders` | files sent from the phone; folder search for "new session" |
 | `audit`, `telemetry` | local audit log and local diagnostics; nothing leaves the machine |

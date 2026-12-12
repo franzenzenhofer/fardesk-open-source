@@ -10,7 +10,7 @@ import type { Ghostty } from "./ghostty.js";
 
 type Call = { args: string[]; answer(out: string): void; fail(message: string): void };
 
-function rig(timeoutMs = 50): { ghostty: Ghostty; calls: Call[]; inFlight: () => number; clock: { now: number } } {
+function rig(timeoutMs = 50, cacheMs = 0): { ghostty: Ghostty; calls: Call[]; inFlight: () => number; clock: { now: number } } {
   const calls: Call[] = [];
   let open = 0;
   const clock = { now: 1_000_000 };
@@ -27,7 +27,7 @@ function rig(timeoutMs = 50): { ghostty: Ghostty; calls: Call[]; inFlight: () =>
   const dir = makeTempDir("fd-consent-");
   const ghostty = createGhostty({
     stateDir: dir, osascriptBinary: join(dir, "osascript"), run, log: createLogger(() => undefined, () => new Date()),
-    cacheMs: 0, timeoutMs, now: () => clock.now, machineName: "Studio", pendingBackoffMs: 60_000,
+    cacheMs, timeoutMs, now: () => clock.now, machineName: "Studio", pendingBackoffMs: 60_000,
   });
   return { ghostty, calls, inFlight: () => open, clock };
 }
@@ -102,5 +102,24 @@ describe("the consent dialog of macOS (#157)", () => {
     calls[1]?.answer("");
     await second;
     expect(calls.map((call) => call.args.at(-2))).toEqual(["one", "two"]);
+  });
+});
+
+describe("the terminal listing cache", () => {
+  it("does not keep a listing that began before a close (DCB-18)", async () => {
+    const { ghostty, calls } = rig(10_000, 60_000);
+    const finding = ghostty.find(new Map(), 1);
+    await waitUntil(() => calls.length === 1);
+    const closing = ghostty.close("t1");
+    calls[0]?.answer("t1\t/dev/ttys1\t1\t/x\n");
+    await finding;
+    await waitUntil(() => calls.length === 2);
+    calls[1]?.answer("");
+    await closing;
+    // The listing above still showed t1: the next find must ask Ghostty again instead of reusing it.
+    const again = ghostty.find(new Map(), 1);
+    await waitUntil(() => calls.length === 3, 2_000);
+    calls[2]?.answer(NO_TERMINALS);
+    await expect(again).resolves.toBeNull();
   });
 });

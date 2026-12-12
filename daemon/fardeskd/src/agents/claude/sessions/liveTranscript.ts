@@ -36,6 +36,8 @@ type State = {
   nextCutAt: number;
   /** How many lines the last `apply` was given: fewer now means the source started over. */
   appliedLines: number;
+  /** The first line the last `apply` was given. */
+  firstLine: TranscriptLine | undefined;
 };
 
 /** Checking a cut reads everything before it: a few tries per look keep that bounded when a tool runs for very long. */
@@ -68,8 +70,24 @@ function restartState(state: State, nextCutAt: number): void {
   state.nextCutAt = nextCutAt;
 }
 
+/**
+ * The source started over (#287): it gives fewer lines than before (emptied, shrunk), or its first line is another
+ * object. The tailer only ever appends to its list and parses a new object for every line it reads, so a list that
+ * begins with another object holds the lines of a new file, also when they are as many or more than before.
+ */
+function startedOver(state: State, lines: readonly TranscriptLine[]): boolean {
+  return lines.length < state.appliedLines || (state.appliedLines > 0 && lines[0] !== state.firstLine);
+}
+
+/** Notes the lines an `apply` is given; the frozen rows of a source that started over belong to lines that are gone. */
+function takeLines(state: State, lines: readonly TranscriptLine[], tail: TailLimits): void {
+  if (startedOver(state, lines)) restartState(state, tail.max);
+  state.appliedLines = lines.length;
+  state.firstLine = lines[0];
+}
+
 export function createLiveTranscript({ cwd, summaryMaxChars, tail = DEFAULT_TAIL_LIMITS }: LiveTranscriptOptions): LiveTranscript {
-  const state: State = { frozen: [], cut: 0, recent: [], all: [], summary: null, finishedIds: new Set(), nextCutAt: tail.max, appliedLines: 0 };
+  const state: State = { frozen: [], cut: 0, recent: [], all: [], summary: null, finishedIds: new Set(), nextCutAt: tail.max, appliedLines: 0, firstLine: undefined };
   const freezeSettledPart = (recentLines: readonly TranscriptLine[]): void => {
     if (recentLines.length < state.nextCutAt) return;
     const found = findCut(recentLines, state.recent, cwd, tail.keep);
@@ -82,9 +100,7 @@ export function createLiveTranscript({ cwd, summaryMaxChars, tail = DEFAULT_TAIL
   };
   return {
     apply(lines): LiveChange {
-      // The tailer starts over when the file shrinks (replaced or rewritten): the frozen rows then belong to lines that are gone.
-      if (lines.length < state.appliedLines) restartState(state, tail.max);
-      state.appliedLines = lines.length;
+      takeLines(state, lines, tail);
       const recentLines = lines.slice(state.cut);
       const previous = state.recent;
       state.recent = mapActivities(recentLines, { cwd });

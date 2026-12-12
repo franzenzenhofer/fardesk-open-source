@@ -78,9 +78,24 @@ struct Workspace: Sendable {
         do {
             return try await operation((quick ? probeAccess : access).api(for: endpoint))
         } catch {
-            if error.isTokenRevoked || error.isDeviceMoved { try tokens.deleteAll() }
+            if error.isTokenRevoked || error.isDeviceMoved { forgetTokens() }
             throw error
         }
+    }
+
+    /// This CLI was signed out: its tokens go. A wipe that fails is a warning, so the error the user needs (revoked,
+    /// moved) stays the one that is thrown.
+    func forgetTokens() {
+        do {
+            try tokens.deleteAll()
+        } catch {
+            warn("could not delete this device's tokens: \(error.localizedDescription)")
+        }
+    }
+
+    /// One line on stderr about something that went wrong next to the command, which goes on.
+    func warn(_ text: String) {
+        context.output.err("warning: \(text)")
     }
 
     /// Machines and sessions of every endpoint, asked at the same time. An unreachable or refusing

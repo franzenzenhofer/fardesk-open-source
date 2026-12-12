@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FardeskError } from "../core/errors.js";
+import { thrown } from "../../test/support/errors.js";
 import { ask, bash, setupBroker } from "../../test/support/brokerSetup.js";
 
 const SHORT_TIMEOUT_MS = 30;
@@ -9,14 +9,7 @@ const QUESTION_INPUT = {
 
 const setup = (): ReturnType<typeof setupBroker> => setupBroker(SHORT_TIMEOUT_MS);
 
-function codeOf(action: () => unknown): string | null {
-  try {
-    action();
-  } catch (error) {
-    return error instanceof FardeskError ? error.code : "other";
-  }
-  return null;
-}
+const codeOf = (action: () => unknown): string => thrown(action).code;
 
 describe("hand-off to the terminal", () => {
   it("keeps a timed-out request as terminal with its detail and records its reach", async () => {

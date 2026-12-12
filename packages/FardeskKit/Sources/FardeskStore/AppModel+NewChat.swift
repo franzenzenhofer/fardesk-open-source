@@ -19,7 +19,7 @@ public enum NewChatState: Equatable, Sendable {
 extension AppModel {
     /// Whether the machine creates a chat without its first message.
     public func startsEmpty(on machineID: UUID) -> Bool {
-        (try? state.machine(id: machineID))?.machine?.supports(.startEmpty) == true
+        machineAnnounces(.startEmpty, on: machineID)
     }
 
     /// Whether a chat of this agent can be created without its first message: the machine and the agent both can.
@@ -105,8 +105,8 @@ extension AppModel {
             // What went differently than asked (a chat started without its terminal tab) stays in the chat's feed.
             if let notice = result.notice { finishStep(chat, beginStep(chat, notice), as: notice) }
             recordEvent("action", "create the chat: done", machineID: ref.machineID, since: started)
-            await nameNewChat(chat)
-            await refreshAll()
+            // The chat exists now: its messages and its first load go at once, the name and the re-read follow (#323).
+            Task { await self.settleNewChat(chat) }
             return true
         } catch {
             // The login or the machine was forgotten while the chat was being created: nothing of it may come back.
@@ -178,6 +178,15 @@ extension AppModel {
         outbox.markAsked(first.id, session: real)
         outbox.set(first.id, .queued(waitingFor: nil))
         enqueueDelivery(first.id)
+    }
+
+    /// After the machine has the chat: the name typed under Advanced, then a re-read of every computer, so the list shows
+    /// the chat. Nothing of it waits for these: a slow computer elsewhere held the first message (#323). A chat that was
+    /// forgotten meanwhile (its login or its machine went) is neither named nor read.
+    private func settleNewChat(_ chat: SessionRef) async {
+        guard newChats[chat] != nil else { return }
+        await nameNewChat(chat)
+        await refreshAll()
     }
 
     /// The name typed under Advanced, once the machine has the chat.

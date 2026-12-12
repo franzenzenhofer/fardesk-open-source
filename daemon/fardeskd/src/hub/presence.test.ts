@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { describe, expect, it } from "vitest";
 import { closeAfterEach } from "../../test/support/closeAfterEach.js";
-import { freePort, waitUntil } from "../../test/support/env.js";
+import { freePort, sleep, waitUntil } from "../../test/support/env.js";
 import { macosMachine } from "../contract/fixturesSessions.js";
 import { createLogger } from "../core/log.js";
 import { createPeerMonitor } from "./monitor.js";
@@ -105,7 +105,7 @@ describe("the monitor's log for a peer", () => {
     const monitor: PeerMonitor = createPeerMonitor({ name: "Laptop", url: `http://127.0.0.1:${port}`, token: "t", probeMs: 30, log });
     closeLater(() => { monitor.close(); });
     await waitUntil(() => lines.some((line) => line.msg === PEER_AWAY));
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await sleep(150);
     expect(lines.filter((line) => line.msg === PEER_AWAY)).toEqual([expect.objectContaining({ level: "warn", reason: "daemon-not-running" })]);
   });
 });

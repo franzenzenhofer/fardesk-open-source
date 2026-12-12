@@ -41,4 +41,21 @@ struct PushRegistrationTests {
             }
         }
     }
+
+    /// SAM-27: a hub registration that did not reach the hub (the phone was in a tunnel) goes again with the first hub
+    /// answer, not only at the next launch.
+    @Test func aHubRegistrationThatDidNotGetThroughGoesAgainWhenTheHubAnswers() async throws {
+        try await HubRig.with { rig in
+            try await StoreSandbox.with { sandbox in
+                let model = try await sandbox.startedHubModel(for: rig)
+                await rig.hub.stopServer()
+                await model.registerPush(apnsToken: token, environment: .sandbox)
+                #expect(model.pushRegistrationKey == nil, "the hub did not get it")
+                try await rig.hub.launch()
+                await model.pollHub()
+                #expect(model.pushRegistrationKey != nil, "the hub answered: the registration went again and was taken")
+                model.stop()
+            }
+        }
+    }
 }

@@ -73,7 +73,7 @@ struct MachineReasonTests {
         let machine = hubSays(.notReachable)
         let sheet = reason(machine, tailscaleOnHere: false)
         #expect(sheet?.kind == .tailscaleOffHere)
-        #expect(sheet?.text == "Tailscale is off on this phone, and Fardesk needs it. Open the Tailscale app and turn it on.")
+        #expect(sheet?.text == "Tailscale is off on this \(PairingDevice.current.noun), and Fardesk needs it. Open the Tailscale app, turn it on and come back.")
         #expect(MachinePresentation(machine: machine, now: now).headerWord == "Offline")
     }
 

@@ -65,6 +65,8 @@ struct ErrorsCommandTests {
             #expect(await cli.run(["errors", "--limit", "0"]).status == 64)
             #expect(await cli.run(["errors", "--report", "x", "--limit", "3"]).status == 64)
             #expect(await cli.run(["errors", "--since", "2026-11-15"]).status == 0)
+            let relative = await cli.run(["errors", "--since", "2h"])
+            #expect(relative.status == 0, "the same relative times as events (#347): \(relative.errText)")
         }
     }
 

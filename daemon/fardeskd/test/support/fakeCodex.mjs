@@ -11,6 +11,7 @@
 import { appendFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { THREADS_SCHEMA, insertThreadRow } from "./codexIndex.mjs";
 
 const args = process.argv.slice(2);
 if (args.includes("--version")) {
@@ -72,9 +73,9 @@ function writeIndex(id, rollout, cwd) {
   if (process.env.FAKE_CODEX_NO_INDEX) return;
   const { DatabaseSync } = loadSqlite();
   const database = new DatabaseSync(join(codexHome, "state_5.sqlite"));
-  database.exec("CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT NOT NULL, name TEXT, first_user_message TEXT NOT NULL DEFAULT '', model TEXT, created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL)");
+  database.exec(THREADS_SCHEMA);
   const now = Date.now();
-  database.prepare("INSERT INTO threads (id, rollout_path, cwd, title, name, first_user_message, model, created_at_ms, updated_at_ms, archived, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'exec')").run(id, rollout, cwd, "", null, stdin, null, now, now);
+  insertThreadRow(database, { id, rolloutPath: rollout, cwd, title: "", name: null, firstUserMessage: stdin, model: null, createdAtMs: now, updatedAtMs: now, archived: false, source: "exec" });
   database.close();
 }
 

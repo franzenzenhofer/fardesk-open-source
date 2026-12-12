@@ -27,15 +27,23 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ "$(uname -s)" = "Darwin" ] || { echo "check-ats: skipped (macOS only)"; exit 0; }
 command -v xcodegen > /dev/null || { echo "check-ats: xcodegen is not installed (brew install xcodegen)" >&2; exit 1; }
+# shellcheck source=lib/fardesk-env.sh
+. "$ROOT/scripts/lib/fardesk-env.sh"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/fardesk-ats.XXXXXX")"
 DAEMON_PID=""
+# The scratch folder (daemon log, bundles, pairing homes) moves to <repo>/trash when the run ends, also on a failure,
+# so its logs can still be read there.
 cleanup() {
   [ -z "$DAEMON_PID" ] || kill "$DAEMON_PID" 2> /dev/null || true
-  echo "check-ats: scratch folder $WORK (move it to the Trash when done)"
+  if fardesk_trash "$WORK"; then
+    echo "check-ats: scratch folder moved to $ROOT/trash ($(basename "$WORK")-<time>)"
+  else
+    echo "check-ats: could not move the scratch folder $WORK to $ROOT/trash" >&2
+  fi
 }
 trap cleanup EXIT
-fail() { echo "check-ats: FAIL: $*" >&2; exit 1; }
+fail() { fardesk_die 'check-ats: FAIL: ' "$*"; }
 
 # 1. The real ATS dictionary of the app, from project.yml through xcodegen.
 (cd "$ROOT/apps/Fardesk" && xcodegen generate --quiet > /dev/null)
@@ -88,7 +96,10 @@ echo "check-ats: OK ATS is active in a bundle (plain HTTP to a public IP refused
 # 4. A sandbox daemon on loopback (the test seam FARDESK_TEST_SANDBOX, as in the daemon's own tests).
 (cd "$ROOT/daemon/fardeskd" && npm run build --silent > /dev/null)
 TOKEN="$(openssl rand -hex 32)"
-PORT=$((20000 + RANDOM % 20000))
+# A port the kernel calls free right now (listen on port 0), not a random guess: the readiness check below must not
+# reach another service that happens to listen on a guessed port.
+PORT="$(node -e 'const s = require("node:net").createServer(); s.listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });')"
+fardesk_valid_port "$PORT" || fail "no free port for the sandbox daemon: got '$PORT'"
 mkdir -p "$WORK/claude" "$WORK/state"
 printf '{"name":"ats-check","token":"%s","bind":{"address":"127.0.0.1","port":%s},"claudeHomes":["%s"],"stateDir":"%s"}\n' \
   "$TOKEN" "$PORT" "$WORK/claude" "$WORK/state" > "$WORK/config.json"

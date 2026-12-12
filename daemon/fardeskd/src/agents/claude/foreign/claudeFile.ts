@@ -3,12 +3,11 @@
 // behind when it fails. The daemon's own state files use `core/jsonState.ts` instead.
 import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from "../../../config/fileModes.js";
 import { FardeskError } from "../../../core/errors.js";
 import { errorCode } from "../../../core/processes.js";
 
-const NEW_FILE_MODE = 0o600;
 const MODE_MASK = 0o777;
-const DIR_MODE = 0o700;
 /** One retry: a second change between read and rename means someone is editing the file in a loop, which is not ours to fight. */
 const ATTEMPTS = 2;
 
@@ -47,8 +46,8 @@ function attempt(target: string, edit: ClaudeFileEdit): Attempt {
   const before = readBytes(target);
   const next = edit.change(before === null ? null : before.toString("utf8"));
   if (next === null) return { done: { written: false, backupPath: null } };
-  const mode = before === null ? NEW_FILE_MODE : statSync(target).mode & MODE_MASK;
-  mkdirSync(dirname(target), { recursive: true, mode: DIR_MODE });
+  const mode = before === null ? PRIVATE_FILE_MODE : statSync(target).mode & MODE_MASK;
+  mkdirSync(dirname(target), { recursive: true, mode: PRIVATE_DIR_MODE });
   const temp = `${target}.fardesk-tmp-${process.pid}`;
   try {
     writeFileSync(temp, next, { mode });

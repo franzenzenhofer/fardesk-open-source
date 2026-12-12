@@ -1,9 +1,11 @@
 // The safety check in front of every removal of `fardeskd uninstall`: the path is inside the user's home folder (also
 // after resolving the symlinks of its parent folders), it has exactly the expected name, and it is what it should be: a
 // real folder or file (a symlink is never followed), or for a service link a symlink to the expected unit file.
-import { lstatSync, readlinkSync, realpathSync, rmSync, unlinkSync } from "node:fs";
-import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
+import { lstatSync, readFileSync, readlinkSync, realpathSync, rmSync, unlinkSync } from "node:fs";
+import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { FardeskError } from "../core/errors.js";
+import { isInside } from "../core/paths.js";
+import { errorCode } from "../core/processes.js";
 
 export type TargetKind = "folder" | "file" | "link";
 
@@ -18,7 +20,21 @@ export type Target = {
 
 export type TargetState = { state: "present" } | { state: "missing" } | { state: "refused"; why: string };
 
-const inside = (folder: string, path: string): boolean => path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
+// Strict on purpose: the home folder itself is never a thing the uninstall may remove.
+const inside = (folder: string, path: string): boolean => isInside(path, folder);
+
+/**
+ * The text of a file the plan looks into; "" only when there is no such file (also when a folder on its way is a plain
+ * file). Any other failure (no permission) throws, so the plan never says "not Fardesk's" about a file it could not read.
+ */
+export function readTextIfPresent(path: string): string {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") return "";
+    throw error;
+  }
+}
 
 function realOrNull(path: string): string | null {
   try {

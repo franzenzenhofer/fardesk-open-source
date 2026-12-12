@@ -11,6 +11,7 @@ import SwiftUI
 struct ScanPairingPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     /// Set when the panel sits in a sheet: called after a pairing succeeded, and a failure is shown here (onboarding
     /// shows the error in its own line and needs nothing).
     var inSheet: (() -> Void)?
@@ -39,7 +40,7 @@ struct ScanPairingPanel: View {
                         .foregroundStyle(StateColor.broken)
                         .multilineTextAlignment(.center)
                         .accessibilityIdentifier("scanner-failure")
-                } else if access.hasCamera {
+                } else if access.scanInstructionShown {
                     Text(TailscaleRequirement.scanInstruction)
                         .font(.body)
                         .foregroundStyle(.secondary)
@@ -51,10 +52,14 @@ struct ScanPairingPanel: View {
         .haptic(Haptics.succeeded, trigger: pairedCount)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("onboarding-scan")
+        // Back from Settings with a changed permission: the same panel follows it, without a second prompt.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { access = CameraPermission.refreshed(access) }
+        }
         .task {
-            access = await CameraAccess.resolve()
+            access = await CameraPermission.resolve()
             #if DEBUG
-            if let link = UserDefaults.standard.string(forKey: "FardeskScannedLink") { scanned(link) }
+            if let link = DebugFlags.scannedLink { scanned(link) }
             #endif
         }
     }
@@ -92,6 +97,14 @@ struct ScanPairingPanel: View {
                 ) { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
             }
             .frame(width: side)
+        case .restricted:
+            noScanner(line: "The camera is restricted on this device", symbol: "camera.fill") {
+                PairingNextStep(
+                    text: "Run `fardeskd pair` on your computer and paste its link.", buttonTitle: "Pair with a link",
+                    identifier: "scanner-pair-with-link"
+                ) { showsLinkPairing = true }
+            }
+            .frame(width: side)
         case .unsupported:
             noScanner(line: "This device cannot scan codes", symbol: "qrcode.viewfinder") {
                 PairingNextStep(
@@ -127,7 +140,8 @@ struct ScanPairingPanel: View {
 
     @ViewBuilder
     private var photoNote: some View {
-        if let photoMessage {
+        // A camera that did not start says so in the same place (#344): a dead preview with no word is no answer.
+        if let photoMessage = photoMessage ?? handle.startFailure {
             Text(photoMessage)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(.white)
@@ -139,7 +153,14 @@ struct ScanPairingPanel: View {
 
     private func takePhoto() async {
         photoMessage = nil
-        guard let photo = await handle.capturePhoto(), let image = photo.cgImage,
+        let photo: UIImage
+        do {
+            photo = try await handle.capturePhoto()
+        } catch {
+            photoMessage = ScannerNote.photoFailed(ErrorText.detail(error))
+            return
+        }
+        guard let image = photo.cgImage,
               let text = QRPhotoDecoder.text(in: image, orientation: CGImagePropertyOrientation(photo.imageOrientation)) else {
             photoMessage = TailscaleRequirement.noCodeInPhoto
             return
@@ -204,21 +225,28 @@ private struct TargetFrame: View {
     }
 }
 
-/// Whether the camera may be used: asked once, remembered by the system.
-enum CameraAccess {
-    case checking, allowed, refused, unsupported
-
-    /// False on a device with no camera: the screen then never talks about pointing one at a code.
-    var hasCamera: Bool { self != .unsupported }
-
-    @MainActor
-    static func resolve() async -> CameraAccess {
-        guard QRScannerView.isSupported else { return .unsupported }
+/// Reads the system's camera permission. What each answer means is decided in `CameraAccess` (FardeskStore).
+@MainActor
+enum CameraPermission {
+    private static var authorization: CameraAccess.Authorization {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .authorized: return .allowed
-        case .notDetermined: return await AVCaptureDevice.requestAccess(for: .video) ? .allowed : .refused
-        default: return .refused
+        case .authorized: .authorized
+        case .notDetermined: .notDetermined
+        case .restricted: .restricted
+        case .denied: .denied
+        @unknown default: .denied
         }
+    }
+
+    /// Asks once, when the system has not decided yet; the answer is remembered by the system.
+    static func resolve() async -> CameraAccess {
+        if let decided = CameraAccess.decided(supported: QRScannerView.isSupported, authorization: authorization) { return decided }
+        return await AVCaptureDevice.requestAccess(for: .video) ? .allowed : .refused
+    }
+
+    /// Reads the status only; never prompts.
+    static func refreshed(_ current: CameraAccess) -> CameraAccess {
+        CameraAccess.refreshed(current: current, supported: QRScannerView.isSupported, authorization: authorization)
     }
 }
 #endif

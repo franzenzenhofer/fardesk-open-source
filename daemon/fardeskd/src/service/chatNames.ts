@@ -11,7 +11,10 @@ const FIRST_MESSAGE_CHARS = 200;
 const TITLE_CHARS = 80;
 /** One call names at most this many chats: the prompt stays a few hundred tokens. */
 export const BATCH_LIMIT = 12;
+/** A chat the model answered for (also with an answer that could not be used) is asked about again a day later. */
 const RETRY_AFTER_MS = 86_400_000;
+/** A call that failed (offline, rate limit, expired login) says nothing about the chats: they are due again soon (#317). */
+export const FAILED_RETRY_MS = 600_000;
 
 /**
  * The few words per chat the model sees. `shared`: another listed chat shows the same title, so it must get a name.
@@ -161,17 +164,17 @@ export type ChatNamer = { /** Names the chats that need it now; resolves with ho
 export { folderOf };
 
 export function createChatNamer(deps: ChatNamerDeps): ChatNamer {
-  const tried = new Map<string, number>();
+  // When each chat is due again; set once the call ended (one run at a time, so nothing is asked twice meanwhile).
+  const dueAt = new Map<string, number>();
   let running: Promise<number> | null = null;
-  const due = (session: SessionSummary): boolean => deps.now() - (tried.get(session.id) ?? -RETRY_AFTER_MS) >= RETRY_AFTER_MS;
+  const due = (session: SessionSummary): boolean => deps.now() >= (dueAt.get(session.id) ?? 0);
   const nameBatch = async (): Promise<number> => {
     const all = deps.sessions();
     const batch = chatsToName(all).filter(({ session }) => due(session)).slice(0, BATCH_LIMIT);
     if (batch.length === 0) return 0;
-    for (const { session } of batch) tried.set(session.id, deps.now());
     const kin = familyFacts(batch.map(({ session }) => session), all);
     const facts = batch.map(({ session, shared }, index) => ({ title: session.title, shared, folder: folderOf(session.cwd), firstMessage: deps.firstMessage(session.id), latest: session.summary, ...kin[index] }));
-    const verdicts = parseNames(await deps.ask(withFamilyRule(NAMER_SYSTEM_PROMPT, facts), namingPrompt(facts)), batch.length);
+    const verdicts = parseNames(await askFor(deps, dueAt, batch.map(({ session }) => session.id), facts), batch.length);
     if (verdicts === null) {
       deps.log.warn("chat_names_unusable_answer", { chats: batch.length });
       return 0;
@@ -187,6 +190,19 @@ export function createChatNamer(deps: ChatNamerDeps): ChatNamer {
       return running;
     },
   };
+}
+
+/** The model's answer for the chats `ids`: each is due again a day after an answer, soon after a failed call (#317). */
+async function askFor(deps: ChatNamerDeps, dueAt: Map<string, number>, ids: readonly string[], facts: ChatFacts[]): Promise<string> {
+  const retryAfter = (ms: number): void => {
+    for (const id of ids) dueAt.set(id, deps.now() + ms);
+  };
+  const answer = await deps.ask(withFamilyRule(NAMER_SYSTEM_PROMPT, facts), namingPrompt(facts)).catch((error: unknown) => {
+    retryAfter(FAILED_RETRY_MS);
+    throw error;
+  });
+  retryAfter(RETRY_AFTER_MS);
+  return answer;
 }
 
 /** False when the chat could not take the name (the user named it meanwhile, or it is gone): that is not an error. */

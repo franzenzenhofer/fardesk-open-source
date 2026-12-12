@@ -91,14 +91,39 @@ function readLines(path: string): string[] {
   return existsSync(path) ? readFileSync(path, "utf8").split("\n").filter((line) => line !== "") : [];
 }
 
-function readFile(stateDir: string, file: string): AuditEntry[] {
-  const path = join(stateDir, file);
-  return [...readLines(`${path}${ROTATED_SUFFIX}`), ...readLines(path)].map((line) => auditEntrySchema.parse(JSON.parse(line)));
+// Reading is tolerant: a row a newer daemon wrote may carry more fields (they are dropped), and a line that is no row
+// at all (torn by a crash mid-append) is skipped, so one bad line never hides the whole trail.
+const readableEntrySchema = z.object(auditEntrySchema.shape);
+
+/** A torn line is no JSON: it is a line to skip like any other that is no row. */
+function jsonOrUndefined(line: string): unknown {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return undefined;
+  }
 }
 
-/** Both logs merged in time order (each: the rotated file first, then the current one); entries older than `since` are skipped. */
-export function readAudit(stateDir: string, since: Date | null): AuditEntry[] {
-  const entries = [...readFile(stateDir, AUDIT_FILE), ...readFile(stateDir, UNAUTHENTICATED_AUDIT_FILE)]
-    .sort((left, right) => left.time.localeCompare(right.time));
+type Read = { entries: AuditEntry[]; skipped: number; firstProblem: string | null };
+
+function readFile(stateDir: string, file: string, read: Read): void {
+  const path = join(stateDir, file);
+  for (const line of [...readLines(`${path}${ROTATED_SUFFIX}`), ...readLines(path)]) {
+    const entry = readableEntrySchema.safeParse(jsonOrUndefined(line));
+    if (entry.success) read.entries.push(entry.data);
+    else {
+      read.skipped += 1;
+      read.firstProblem ??= `${file}: ${entry.error.issues[0]?.message ?? "not an audit row"}`;
+    }
+  }
+}
+
+/** Both logs merged in time order (each: the rotated file first, then the current one); entries older than `since` are skipped. Lines that are no row are skipped and counted in one log line. */
+export function readAudit(stateDir: string, since: Date | null, log: Logger = createLogger(stderrSink, () => new Date())): AuditEntry[] {
+  const read: Read = { entries: [], skipped: 0, firstProblem: null };
+  readFile(stateDir, AUDIT_FILE, read);
+  readFile(stateDir, UNAUTHENTICATED_AUDIT_FILE, read);
+  if (read.skipped > 0) log.warn("audit_lines_skipped", { skipped: read.skipped, first: read.firstProblem });
+  const entries = read.entries.sort((left, right) => left.time.localeCompare(right.time));
   return since === null ? entries : entries.filter((entry) => new Date(entry.time) >= since);
 }

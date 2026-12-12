@@ -1,6 +1,8 @@
+import FardeskClient
 import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
+import FardeskTestDaemon
 import Foundation
 import Testing
 
@@ -109,6 +111,25 @@ struct EmojiPictureTests {
         #expect(ChatPictureChoice(session: withNone, style: .emoji).emojiPicture != nil, "also on a machine that draws no picture")
         #expect(ChatPictureChoice(session: withNone, style: .abstract) == .agent)
         #expect(DefaultPictureStyle.defaultValue == .emoji)
+    }
+
+    /// #319: a pair the owner asked the Coordinator for replaces the photo on the real daemon, so the app shows the pair.
+    @Test func aRequestedPairReplacesThePhotoOnTheDaemon() async throws {
+        try await TestDaemon.with { daemon in
+            let api = daemon.api()
+            let id = SeedSession.endedSessionID
+            let photo = Data([0xFF, 0xD8, 0xFF, 0xE0] + Array("jpeg picture bytes".utf8))
+            let photoHash = try await api.setImage(sessionID: id, data: photo, mediaType: "image/jpeg").image
+            let pair = SessionLabel.EmojiPair(main: "🐘", companion: "👖")
+            try await api.label(sessionID: id, LabelRequest(name: nil, color: nil, pinned: nil, emoji: .some(pair), by: .autoOnRequest))
+            let chat = try #require(try await api.sessions().first { $0.id == id })
+            // One picture choice: the photo is gone from the label (a daemon that draws pictures names its own, marked auto).
+            #expect(chat.label.image != photoHash)
+            #expect(chat.label.image == nil || chat.label.imageSource == .auto)
+            let drawn = EmojiPicture(sessionID: chat.id, family: chat.family, chosen: (main: "🐘", companion: "👖"))
+            #expect(ChatPictureChoice(session: chat, style: .emoji) == .emoji(drawn))
+            #expect(ChatPictureChoice(session: chat, style: .abstract) == .emoji(drawn))
+        }
     }
 }
 

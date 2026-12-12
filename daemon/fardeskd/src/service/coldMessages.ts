@@ -9,7 +9,7 @@ import type { Logger } from "../core/log.js";
 import type { Broker } from "../permissions/broker.js";
 import type { SessionStore } from "../sessions/store.js";
 import { createColdGate, type ColdChoice, type ColdGate, type ColdGateDeps } from "../permissions/coldGate.js";
-import { coldStateFile } from "../permissions/coldState.js";
+import { coldStateFile, type HeldMessage } from "../permissions/coldState.js";
 
 export type ColdActions = Required<Pick<AgentActions, "message" | "clear" | "compact" | "resume">>;
 /** How the answer reaches the agent: its actions for the chat, and the chat's stored attachments by id. */
@@ -57,15 +57,21 @@ const isRunning = (summary: SessionSummary | undefined): boolean => summary !== 
 export const ARRIVAL_SLACK_MS = 1000;
 
 /**
- * The message is a user row of its chat written since its send began. Contained, not equal: Claude Code joins queued
- * messages into one user turn, and the attachment lines follow the text.
+ * The user rows of a chat that hold the message's words. Contained, not equal: Claude Code joins queued messages into one
+ * user turn, and the attachment lines follow the text.
  */
-function arrivedIn(rows: readonly Activity[], text: string, since: number): boolean {
+function rowsHolding(rows: readonly Activity[], text: string): Activity[] {
   const words = text.trim();
   // A message without words (attachments only) is in every row: nothing tells it apart, so it never counts as arrived.
   // Sent twice is seen by the owner, a message dropped on a guess is not.
-  if (words === "") return false;
-  return rows.some((row) => row.kind === "user" && Date.parse(row.ts) >= since - ARRIVAL_SLACK_MS && row.text.includes(words));
+  if (words === "") return [];
+  return rows.filter((row) => row.kind === "user" && row.text.includes(words));
+}
+
+/** The message is a user row of its chat written since its send began, and not one that held the same words before it (CXG-7). */
+function arrivedIn(rows: readonly Activity[], text: string, sending: NonNullable<HeldMessage["sending"]>): boolean {
+  const before = new Set(sending.seen ?? []);
+  return rowsHolding(rows, text).some((row) => !before.has(row.id) && Date.parse(row.ts) >= sending.since - ARRIVAL_SLACK_MS);
 }
 
 async function carryOut(actions: ColdActions, sessionId: string, choice: ColdChoice): Promise<string> {
@@ -78,7 +84,8 @@ export function coldMessages(broker: Broker, wiring: ColdWiring, release: ColdRe
   const gate = createColdGate({
     broker, log: wiring.log, limits: wiring.limits, now: wiring.now, state: wiring.state,
     facts: (sessionId) => factsOf(wiring.summary(sessionId)),
-    arrived: ({ text, sending }) => sending !== undefined && arrivedIn(wiring.rows(sending.sessionId), text, sending.since),
+    arrived: ({ text, sending }) => sending !== undefined && arrivedIn(wiring.rows(sending.sessionId), text, sending),
+    seen: (sessionId, { text }) => rowsHolding(wiring.rows(sessionId), text).map((row) => row.id),
     async prepare(sessionId, choice) {
       wiring.refresh();
       // The actions are asked for before /clear: the new id is not listed yet, the agent stays the same.

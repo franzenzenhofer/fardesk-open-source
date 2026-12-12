@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one gate for the whole repo. Every step fails the build. Run `scripts/gates.sh --help` for the modes and lanes.
 #   dry            DRY gate: zero clones (TypeScript and Swift, sources and tests)
-#   check-tree, check-internal, cross-version, bats   the private gates (internal/gates.sh) when it exists
+#   check-tree, check-internal, cross-version, bats, relay   the private gates (internal/gates.sh) when it exists
 #   daemon         typecheck, lint, tests with the coverage floor of daemon/fardeskd/vitest.config.ts, build
 #   swift          FardeskKit + CLI tests with the coverage floor of scripts/swift-coverage.sh (lines, functions, regions)
 #   ats            the CLI with the app's App Transport Security dictionary pairs over plain HTTP (macOS only)
@@ -44,6 +44,7 @@ usage() {
   echo "    check-internal  owner values in tracked private files (always part of --quick)"
   echo "    cross-version   today's client against the previous daemon, and the App Store app against today's daemon (cached)"
   echo "    bats            layout, export and commit-gate tests"
+  echo "    relay           the push relay Worker: typecheck, lint, tests, wire check against the daemon"
   echo "    daemon          typecheck, lint, vitest with coverage floor, build"
   echo "    swift           FardeskKit tests with coverage floor"
   echo "    ats             App Transport Security check (macOS)"
@@ -168,13 +169,22 @@ selected() {
 
 record() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$LOGS/timings.tsv"; }
 
+hash_for_stamp() {
+  local hash
+  if hash="$(gate_input_hash "$1")"; then
+    printf '%s\n' "$hash"
+  else
+    echo "warning: could not hash inputs for $1. Running it without a stamp." >&2
+  fi
+}
+
 # run_step <lane> <command...>: one step with its seconds in the timings file. In a quick run a lane with a stamp is
 # skipped (and says why) when its inputs are unchanged; a green step writes the stamp of its inputs as they were at its start.
 run_step() {
   local step="$1" hash="" started=$SECONDS code=0
   shift
   if ! gate_lane_is_always "$step"; then
-    hash="$(gate_input_hash "$step")"
+    hash="$(hash_for_stamp "$step")"
     if [ "$MODE" = "quick" ] && gate_stamp_fresh "$step" "$hash"; then
       local why="its inputs are unchanged since its last green run (trash/gate-stamps/$step)"
       echo "-- skipped $step: $why"
@@ -216,7 +226,7 @@ build_first() {
   daemon_split || return 0
   selected daemon || selected swift || selected ats || selected bats || return 0
   local started=$SECONDS code=0 hash
-  hash="$(gate_input_hash daemon-build)"
+  hash="$(hash_for_stamp daemon-build)"
   if [ "$MODE" = "quick" ] && gate_stamp_fresh daemon-build "$hash" && [ -f "$DAEMON_DIR/dist/main.js" ]; then
     echo "-- skipped daemon-build: its inputs are unchanged since its last green build (trash/gate-stamps/daemon-build)"
     record 0 daemon-build "skipped: its inputs are unchanged since its last green build"
@@ -227,7 +237,7 @@ build_first() {
   echo "-- daemon-build: $((SECONDS - started)) s (exit $code)"
   if [ "$code" = 0 ]; then
     record $((SECONDS - started)) daemon-build ok
-    gate_stamp_write daemon-build "$hash"
+    if [ -n "$hash" ]; then gate_stamp_write daemon-build "$hash"; fi
   else
     record $((SECONDS - started)) daemon-build FAILED
     echo "FAILED: daemon-build (last lines of $LOGS/daemon-build.log):"
@@ -245,7 +255,7 @@ start_lanes() {
   done
   build_first || return 1
   if daemon_split && selected daemon; then lane daemon run_step daemon daemon_gates; fi
-  for step in cross-version bats; do
+  for step in cross-version bats relay; do
     if selected "$step"; then lane "$step" run_step "$step" private_step "$step"; fi
   done
   if ! daemon_split && { selected daemon || selected swift || selected ats; }; then lane code code_gates; fi
@@ -311,7 +321,10 @@ DAEMON_STEPS="$(daemon_steps)"
 # Asked in every mode: a full run that wrote a lane stamp for such a lane put a file where the lane keeps its own stamp
 # folder (trash/gate-stamps/bats), and the next run of that lane failed before its first test (2026-12-02).
 if [ -f "$PRIVATE" ]; then
-  GATE_SELF_STAMPED_LANES="$(bash "$PRIVATE" self-stamped-lanes 2> /dev/null || true)"
+  GATE_SELF_STAMPED_LANES="$(bash "$PRIVATE" self-stamped-lanes)" || {
+    echo "ERROR: $PRIVATE self-stamped-lanes failed" >&2
+    exit 1
+  }
 fi
 rotate_logs
 gate_tool_versions > /dev/null # once, here: every lane inherits the answer instead of asking xcodebuild again

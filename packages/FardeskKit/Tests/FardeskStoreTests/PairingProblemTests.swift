@@ -8,7 +8,6 @@ import Testing
 
 /// #106: a pairing that fails leaves a secret-free report on the device, and the first successful connection delivers it.
 @MainActor
-@Suite(.enabled(if: DaemonCapabilities.hasAuth, DaemonCapabilities.authSkipReason))
 struct PairingProblemTests {
     @Test func aFailedPairingIsQueuedSecretFreeAndDeliveredAfterTheNextSuccessfulPairing() async throws {
         try await TestDaemon.with { daemon in

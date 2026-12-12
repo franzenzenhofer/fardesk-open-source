@@ -663,7 +663,7 @@ extension FlowTourUITests {
         field.tap()
         let keyboard = app.keyboards.firstMatch
         guard keyboard.waitForExistence(timeout: 5) else { fail("222 \(name): the keyboard did not open"); return }
-        let removes = app.buttons.matching(NSPredicate(format: "label == %@", "Remove picture"))
+        let removes = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "remove-picture-"))
         let deadline = Date().addingTimeInterval(6)
         while removes.count < 2, Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
         check(removes.count == 2, "222 \(name): two pictures in the composer, found \(removes.count)")

@@ -18,7 +18,7 @@ enum ExtensionSync {
         return ExtensionWriter(
             store: store,
             onWritten: { WidgetCenter.shared.reloadAllTimelines() },
-            onLiveActivity: { content in await liveActivity.apply(content) }
+            onLiveActivity: { command in await liveActivity.apply(command) }
         )
         #else
         ExtensionWriter(store: nil)
@@ -29,7 +29,7 @@ enum ExtensionSync {
     /// to tell whether the widget and Live Activity work were what blocked the main thread.
     static func install(model: AppModel, writer: ExtensionWriter) {
         #if DEBUG
-        if UserDefaults.standard.bool(forKey: "FardeskNoExtensionSync") { return }
+        if DebugFlags.noExtensionSync { return }
         #endif
         model.onStateChange = { state in
             Task { await writer.submit(state) }
@@ -37,15 +37,18 @@ enum ExtensionSync {
         model.onFeedChange = { ref, feed in
             Task { await writer.submit(feed: feed, of: ref) }
         }
+        model.onLoggedOut = {
+            Task { await writer.submitLoggedOut() }
+        }
     }
 }
 
 /// What the Live Activity controller offers the writer (a type that is not iOS-only, so macOS compiles too).
 protocol LiveActivityApplying: Sendable {
-    func apply(_ content: LiveActivityContent?) async
+    func apply(_ command: LiveActivityCommand) async
 }
 
 /// macOS has no Live Activities.
 struct NoLiveActivity: LiveActivityApplying {
-    func apply(_ content: LiveActivityContent?) async {}
+    func apply(_ command: LiveActivityCommand) async {}
 }

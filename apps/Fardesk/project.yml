@@ -22,6 +22,9 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
+    # Every target signs the same way; set once here.
+    DEVELOPMENT_TEAM: $(FARDESK_TEAM_ID)
+    CODE_SIGN_STYLE: Automatic
 targets:
   Fardesk:
     type: application
@@ -50,8 +53,6 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(FARDESK_BUNDLE_PREFIX).fardesk
-        DEVELOPMENT_TEAM: $(FARDESK_TEAM_ID)
-        CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_ENTITLEMENTS: Resources/Fardesk.entitlements
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Resources/Fardesk-macOS.entitlements
@@ -68,11 +69,12 @@ targets:
       path: Config/Info.plist
       properties:
         UILaunchScreen: {}
-        FardeskAppGroup: group.$(FARDESK_BUNDLE_PREFIX).fardesk
+        # The App Group and the keychain group are the same value in the app and its extensions: written once (anchors).
+        FardeskAppGroup: &appGroup group.$(FARDESK_BUNDLE_PREFIX).fardesk
         # Where the push relay is (empty: this build has none and the app never offers it) and the keychain group the app shares
         # with the notification extension, which holds the keys of the encrypted relay pushes.
         FardeskPushRelayURL: $(FARDESK_PUSH_RELAY_URL)
-        FardeskKeychainGroup: $(AppIdentifierPrefix)$(FARDESK_BUNDLE_PREFIX).fardesk.shared
+        FardeskKeychainGroup: &keychainGroup $(AppIdentifierPrefix)$(FARDESK_BUNDLE_PREFIX).fardesk.shared
         UIBackgroundModes:
           - remote-notification
         NSSupportsLiveActivities: true
@@ -101,7 +103,7 @@ targets:
       path: Config/WidgetsInfo.plist
       properties:
         CFBundleDisplayName: Fardesk Widgets
-        FardeskAppGroup: group.$(FARDESK_BUNDLE_PREFIX).fardesk
+        FardeskAppGroup: *appGroup
         NSAppTransportSecurity: *appTransportSecurity
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
@@ -115,8 +117,6 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(FARDESK_BUNDLE_PREFIX).fardesk.widgets
-        DEVELOPMENT_TEAM: $(FARDESK_TEAM_ID)
-        CODE_SIGN_STYLE: Automatic
         CODE_SIGN_ENTITLEMENTS: Widgets/FardeskWidgets.entitlements
         GENERATE_INFOPLIST_FILE: YES
         SKIP_INSTALL: YES
@@ -131,7 +131,7 @@ targets:
       path: Config/PushExtensionInfo.plist
       properties:
         CFBundleDisplayName: Fardesk Notifications
-        FardeskKeychainGroup: $(AppIdentifierPrefix)$(FARDESK_BUNDLE_PREFIX).fardesk.shared
+        FardeskKeychainGroup: *keychainGroup
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
@@ -141,8 +141,6 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(FARDESK_BUNDLE_PREFIX).fardesk.pushextension
-        DEVELOPMENT_TEAM: $(FARDESK_TEAM_ID)
-        CODE_SIGN_STYLE: Automatic
         CODE_SIGN_ENTITLEMENTS: PushExtension/FardeskPushExtension.entitlements
         GENERATE_INFOPLIST_FILE: YES
         SKIP_INSTALL: YES
@@ -156,8 +154,6 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(FARDESK_BUNDLE_PREFIX).fardesk.uitests
-        DEVELOPMENT_TEAM: $(FARDESK_TEAM_ID)
-        CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Fardesk
 schemes:

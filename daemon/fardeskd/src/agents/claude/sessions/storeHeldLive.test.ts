@@ -1,6 +1,7 @@
 // A live process that is merely missing from one registry poll keeps its tailer and its status until it is confirmed gone.
 import { rmSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { sleep } from "../../../../test/support/env.js";
 import { closeAfterEach } from "../../../../test/support/closeAfterEach.js";
 import { createClaudeHome } from "../../../../test/support/claudeHome.js";
 import { LIVE_ID, quietStoreDeps } from "../../../../test/support/storeDeps.js";
@@ -57,7 +58,7 @@ describe("a live process missing from one poll", () => {
     const output = [{ type: "tool_result", tool_use_id: "held-call", content: "ok" }];
     append({ ...common, type: "user", uuid: "u-held-2", timestamp: "2026-11-25T10:00:01.000Z", message: { role: "user", content: output } });
     source.refresh(false);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await sleep(100);
     expect(source.lines?.(LIVE_ID).length).toBeGreaterThan(before);
     expect(finished).toEqual(["held-call"]);
   });

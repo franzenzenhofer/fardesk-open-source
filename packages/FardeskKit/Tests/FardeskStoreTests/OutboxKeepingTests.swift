@@ -126,6 +126,70 @@ struct OutboxKeepingTests {
         }
     }
 
+    /// #322: a fresh install pairs (the outbox was never loaded on that way to ready); a message that failed after it
+    /// is still on the disk for the next start.
+    @Test func aMessageThatFailedAfterTheFirstPairingIsKeptForTheNextStart() async throws {
+        try await TestDaemon.with { daemon in
+            try await StoreSandbox.with { sandbox in
+                let model = AppModel(configuration: sandbox.configuration())
+                await model.start()
+                #expect(model.phase == .loggedOut, "a fresh install")
+                await model.pair(link: try await PairingLinks.make(for: daemon, name: "box"))
+                #expect(model.phase == .ready)
+                let machine = try #require(model.machines.endpoints.first)
+                let ref = SessionRef(machineID: machine.id, sessionID: "no-such-chat")
+                _ = await model.submit(OutgoingMessage(text: "kept after pairing"), to: ref)
+                let failed = try await waitUntil { await MainActor.run { model.outbox.pending(for: ref).first?.canRetry == true } }
+                #expect(failed, "the computer refused it: Not sent, with Retry")
+                written(model)
+
+                let next = AppModel(configuration: sandbox.configuration())
+                await next.start()
+                let kept = try #require(next.outbox.pending(for: ref).first, "the failed message came back from the disk")
+                #expect(kept.text == "kept after pairing" && kept.canRetry)
+                next.stop()
+            }
+        }
+    }
+
+    /// #324: a reply typed into a notification is a message like every other: it waits in the outbox while the computer
+    /// is away and goes once, under its client message id, when it is back. Before, it was sent once and lost on failure.
+    @Test func aReplyFromANotificationWaitsInTheOutboxAndGoesOnceWhenTheComputerIsBack() async throws {
+        let away = try AwayMachine()
+        defer { away.stop() }
+        try await StoreSandbox.with { sandbox in
+            let box = try await away.start(for: sandbox)
+            let model = AppModel(configuration: sandbox.configuration())
+            await model.start()
+            let chat = SessionRef(machineID: box.id, sessionID: "s1")
+            let opened = await model.handle(.reply("from the lock screen", PushTarget(machine: "box", sessionID: "s1", requestID: nil)))
+            #expect(opened == chat)
+            let waits = try await waitUntil { await MainActor.run { model.outbox.pending(for: chat).first?.state == .queued(waitingFor: "box") } }
+            #expect(waits, "the computer is away: the reply waits in the outbox")
+            let id = try #require(model.outbox.pending(for: chat).first?.clientMessageId)
+            away.comeBack()
+            await model.flushOutbox(on: box.id)
+            #expect(away.taken.map(\.text) == ["from the lock screen"], "it went once")
+            #expect(away.taken.map(\.clientMessageId) == [id])
+            model.stop()
+        }
+    }
+
+    /// The banner's reply action returns to iOS, which may suspend the app: the first try is over by then (#324).
+    @Test func aReplyFromANotificationHasReachedAnAnsweringComputerWhenTheActionReturns() async throws {
+        let machine = try AwayMachine()
+        defer { machine.stop() }
+        machine.comeBack()
+        try await StoreSandbox.with { sandbox in
+            _ = try await machine.start(for: sandbox)
+            let model = AppModel(configuration: sandbox.configuration())
+            await model.start()
+            await model.handle(.reply("typed on the lock screen", PushTarget(machine: "box", sessionID: "s1", requestID: nil)))
+            #expect(machine.taken.map(\.text) == ["typed on the lock screen"], "the computer took it before the action returned")
+            model.stop()
+        }
+    }
+
     @Test func aFactoryResetTakesTheKeptOutboxFromTheDisk() async throws {
         try await StoreSandbox.with { sandbox in
             let (model, machines) = try await sandbox.startedModelWithDeadMachines(["Studio"])

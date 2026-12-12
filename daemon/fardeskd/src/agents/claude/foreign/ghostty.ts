@@ -92,6 +92,9 @@ export function hostedByGhostty(table: ProcessTable, pid: number): boolean {
   return ancestry(table, pid).some((process) => commandName(process) === GHOSTTY_PROCESS);
 }
 
+/** A call that ran out of time while its osascript still runs: what it was asked to do (type, close) may still happen. */
+export class GhosttyStillRunningError extends FardeskError {}
+
 type RunOptions = { force?: boolean };
 type ChannelState = { automation: GhosttyAutomation; pendingUntil: number; queue: Promise<void> };
 
@@ -116,7 +119,8 @@ async function runOnce(options: GhosttyOptions, state: ChannelState, call: { scr
       state.automation = "pending";
       state.pendingUntil = options.now() + (options.pendingBackoffMs ?? DEFAULT_PENDING_BACKOFF_MS);
       options.log.warn("ghostty_automation_pending", { hint: consentHint(options.machineName) });
-      return call.dialogError();
+      const dialog = call.dialogError();
+      return new GhosttyStillRunningError(dialog.code, dialog.message);
     });
   } catch (error) {
     if (DENIED_PATTERN.test((error as Error).message)) options.log.warn("ghostty_automation_denied", { hint: consentHint(options.machineName), error: (error as Error).message });
@@ -159,17 +163,25 @@ async function ghosttyRunning(run: RunCommand): Promise<boolean> {
 
 type Channel = ReturnType<typeof createChannel>;
 
-/** The terminal listing, reused for `cacheMs`; `run` is for scripts that change the terminals, so the listing is dropped. */
+/**
+ * The terminal listing, reused for `cacheMs`; `run` is for scripts that change the terminals, so the listing is dropped.
+ * A listing that began before a drop is not kept: it may still show a closed terminal or miss a new one (DCB-18).
+ */
 function createListing(options: GhosttyOptions, channel: Channel, listScript: string): { terminals: (opts?: RunOptions) => Promise<GhosttyTerminal[]>; reset: () => void } {
   let listing: { at: number; terminals: GhosttyTerminal[] } | null = null;
+  let generation = 0;
   return {
     async terminals(opts?: RunOptions): Promise<GhosttyTerminal[]> {
       if (listing !== null && options.now() - listing.at < options.cacheMs) return listing.terminals;
+      const started = generation;
       const fresh = parseTerminalList(await channel.run(listScript, [], opts));
-      listing = { at: options.now(), terminals: fresh };
+      if (started === generation) listing = { at: options.now(), terminals: fresh };
       return fresh;
     },
-    reset: (): void => { listing = null; },
+    reset: (): void => {
+      generation += 1;
+      listing = null;
+    },
   };
 }
 

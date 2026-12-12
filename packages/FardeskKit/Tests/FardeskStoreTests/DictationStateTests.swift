@@ -72,4 +72,19 @@ struct DictationStateTests {
         #expect(state.volatileText == "how are")
         #expect(state.fieldText == "Hi hello there how are")
     }
+
+    /// A stop while the microphone is still opening (permission prompt, speech asset download) ends that start: when the
+    /// opening returns, its session is not current and is closed at once instead of running with no owner (#334).
+    @Test func aStopWhileOpeningEndsThatStart() {
+        var state = DictationState()
+        let first = state.start(appendingTo: "")
+        #expect(state.isCurrent(first), "nothing stopped it: the opened session is kept")
+        state.stop()
+        #expect(!state.isCurrent(first), "stopped while opening: the session that opens late is closed")
+        let second = state.start(appendingTo: "")
+        #expect(!state.isCurrent(first), "a new start does not bring the stopped one back")
+        #expect(state.isCurrent(second))
+        state.fail("The microphone was disconnected.")
+        #expect(!state.isCurrent(second), "a failure ends the start too")
+    }
 }

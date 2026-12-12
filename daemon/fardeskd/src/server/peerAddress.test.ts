@@ -3,9 +3,9 @@ import { createServer } from "node:http";
 import { connect } from "node:net";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { afterCacheExpiry, networkAddress, pairedTokenFromNetwork, phoneNode, startNetworkRig } from "../../test/support/networkNode.js";
+import { describeOnNetwork, pairedTokenFromNetwork, phoneNode, startNetworkRig } from "../../test/support/networkNode.js";
 import type { NetworkRig } from "../../test/support/networkNode.js";
-import { waitUntil } from "../../test/support/env.js";
+import { sleep, waitUntil } from "../../test/support/env.js";
 import { readAudit } from "../audit/store.js";
 import { peerAddressOf, rememberPeerAddresses } from "./peerAddress.js";
 
@@ -34,7 +34,7 @@ async function sendAndClose(host: string, port: number, request: string): Promis
   });
 }
 
-describe.skipIf(networkAddress === null)("peer address of a connection", () => {
+describeOnNetwork("peer address of a connection", () => {
   afterEach(closeRig);
 
   it("keeps the audit address and the device's known lastIp for a client that sends and resets", async () => {
@@ -42,7 +42,7 @@ describe.skipIf(networkAddress === null)("peer address of a connection", () => {
     rig.tailscale.setDevice(rig.address, phoneNode("node-phone-1"));
     const { token, deviceId } = await pairedTokenFromNetwork(rig);
     // The daemon now waits for Tailscale while the client is already gone: Node no longer knows the address by then.
-    await afterCacheExpiry(CACHE_MS * 2);
+    await sleep(CACHE_MS * 2);
     rig.tailscale.setWhoisDelay(SLOW_WHOIS_SECONDS);
     const body = JSON.stringify({ device: "nobody" });
     const request = `POST /v1/auth/revoke HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${token}\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n${body}`;

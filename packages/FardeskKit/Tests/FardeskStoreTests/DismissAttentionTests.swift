@@ -78,11 +78,12 @@ struct DismissAttentionTests {
         machine.apply(.hello(machine: try Fixtures.machine(), sessions: []))
         let chat = try waiting()
         machine.apply(.session(chat))
-        #expect(machine.dismissNow(true, id: chat.id) == false, "answers the state it had")
+        let shown = machine.showNow(\.attentionDismissed, true, id: chat.id)
+        let undo = try #require(shown, "answers how to undo it")
         #expect(machine.needsYouSessions.isEmpty, "out of the count before any answer")
-        machine.dismissNow(false, id: chat.id)
+        undo(&machine)
         #expect(machine.needsYouSessions.map(\.id) == [chat.id])
-        #expect(machine.dismissNow(true, id: "nope") == nil)
+        #expect(machine.showNow(\.attentionDismissed, true, id: "nope") == nil)
     }
 
     @Test func theDemoAnswersADismissAndRefusesAStaleOne() async throws {

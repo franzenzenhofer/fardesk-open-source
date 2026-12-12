@@ -11,12 +11,14 @@ import { createTestApnsClient, startApnsServer } from "../../test/support/apnsSe
 import type { ApnsTestServer } from "../../test/support/apnsServer.js";
 import { runHook } from "../../test/support/hookRun.js";
 import { BASH_DIALOG } from "../../test/support/ghosttyHandOff.js";
+import { TALL_BASH_COMMAND } from "../../test/support/tallBashCommand.js";
 import { createTmuxSandbox } from "../../test/support/terminals.js";
 import type { TmuxSandbox } from "../../test/support/terminals.js";
 import type { Activity, StreamEvent } from "../contract/schema.js";
 import { createLogger } from "../core/log.js";
 import { buildHookCommand } from "../agents/claude/hooks/command.js";
 import { HAND_OFF_LEAD } from "../push/notifier.js";
+import { CANCEL_FOOTER } from "../permissions/dialogScreen.js";
 
 const DEVICE = { apnsToken: "ef".repeat(32), environment: "sandbox", name: "iPhone", notifications: ["done", "permission", "question"] };
 const QUESTION = "Do you prefer tea or coffee?";
@@ -189,6 +191,20 @@ describe("a permission that timed out", () => {
     expect(typedText()).toBe("");
   });
 
+  // #304: both answers passed the checks before either typed, so the second key went into the chat after the dialog closed.
+  it("types the keys of one answer only when two phones answer at once; the other gets 409 and types nothing", async () => {
+    const request = await handOff("PermissionRequest-bash.json");
+    const path = `/v1/sessions/${HOOK_SESSION_ID}/permission/${request.requestId}`;
+    const answers = [daemon.call("POST", path, { decision: "allow" }), daemon.call("POST", path, { decision: "allow" })];
+    await waitUntil(() => typedText().includes("\n"));
+    setRegistry("busy");
+    const [first, second] = await Promise.all(answers);
+    expect([first?.status, second?.status].toSorted()).toEqual([200, 409]);
+    expect(JSON.stringify([first?.json, second?.json])).toContain("another answer");
+    await sleep(100);
+    expect(typedText()).toBe("1\n");
+  });
+
   it("does not type Always allow: its key depends on the dialog", async () => {
     const request = await handOff("PermissionRequest-bash.json");
     const response = await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/permission/${request.requestId}`, { decision: "allow_always" });
@@ -276,26 +292,25 @@ describe("a dialog no request describes (feature screen-dialogs, #255)", () => {
 // #254: the dialog of a Bash command of 106 lines, as Claude Code 2.1.334 drew it in a pane of 100 x 30
 // (test/fixtures/screens/permission-tall-bash-*.txt): the top frame and the command's first line are above the screen.
 describe("a permission whose dialog is taller than the terminal (#254)", () => {
-  const TALL_COMMAND = ["python3 - <<'PY'", ...Array.from({ length: 104 }, (_, index) => `print("tea report line ${String(index + 1).padStart(3, "0")}: the kettle is warm and the cups are ready")`), "PY"].join("\n");
   const fixtureLines = (name: string): string[] => screenFixture(name).replace(/\n$/u, "").split("\n");
 
   it("is answered from the phone: the screen is read with the lines above it that the dialog reaches into", async () => {
     // The classic renderer: the dialog's top went into the pane's history (from the tool-call line down to the footer).
     const lines = fixtureLines("permission-tall-bash-history.txt");
     const from = lines.findIndex((line) => line.startsWith("⏺ Bash("));
-    const footer = lines.findLastIndex((line) => line.includes("Esc to cancel"));
+    const footer = lines.findLastIndex((line) => CANCEL_FOOTER.test(line));
     showInSmallPane(`${lines.slice(from, footer + 1).join("\n")}\n`);
-    await allowedByKey(await handOff("PermissionRequest-bash.json", (input) => { input["command"] = TALL_COMMAND; }));
+    await allowedByKey(await handOff("PermissionRequest-bash.json", (input) => { input["command"] = TALL_BASH_COMMAND; }));
   });
 
   it("is answered from the phone when the terminal keeps no lines above the screen (fullscreen): by the command's end (#255)", async () => {
     showInSmallPane(fixtureLines("permission-tall-bash-fullscreen.txt").join("\n"));
-    await allowedByKey(await handOff("PermissionRequest-bash.json", (input) => { input["command"] = TALL_COMMAND; }));
+    await allowedByKey(await handOff("PermissionRequest-bash.json", (input) => { input["command"] = TALL_BASH_COMMAND; }));
   });
 
   it("types nothing when the top cannot be read and the end on the screen is another command's, and says why", async () => {
     showInSmallPane(fixtureLines("permission-tall-bash-fullscreen.txt").join("\n"));
-    const other = TALL_COMMAND.replace("line 104: the kettle", "line 104: the teapot");
+    const other = TALL_BASH_COMMAND.replace("line 104: the kettle", "line 104: the teapot");
     const request = await handOff("PermissionRequest-bash.json", (input) => { input["command"] = other; });
     const response = await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/permission/${request.requestId}`, { decision: "allow" });
     expect(response.status).toBe(409);

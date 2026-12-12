@@ -3,19 +3,21 @@ import type { HubReason } from "../contract/schema.js";
 import { readPeerEvent, readPeerSessions } from "./tolerantPeer.js";
 import { MAX_ANSWER_BYTES, readPeerJson } from "../core/boundedRead.js";
 import { FardeskError } from "../core/errors.js";
+import { parseJsonOrNull } from "../core/json.js";
 import type { Logger } from "../core/log.js";
 import { createPeerCache } from "./cache.js";
 import type { PeerCache } from "./cache.js";
 import { callPeer, PROBE_TIMEOUT_MS, probePeer, RECHECK_TIMEOUT_MS } from "./probe.js";
 import type { PeerCall, PeerLink, ProbeResult } from "./probe.js";
 import { NOT_LINKED, NOT_ON_TAILSCALE, SLOW_ANSWER } from "./failure.js";
-import { createPresence, isNoAnswer } from "./presence.js";
+import { createPresence, isNoAnswer, logByAnswer } from "./presence.js";
 import type { TailnetPeers } from "./tailnetPeers.js";
 import { openUpstream } from "./upstream.js";
 
 export type { PeerCall } from "./probe.js";
 
 const RECONCILE_FAILED = "hub_reconcile_failed";
+const PROBE_ROUND_FAILED = "hub_probe_round_failed";
 
 /** `problem`: a sentence for a non-specialist; `detail`: the technical cause, for support. Both null while online. */
 export type PeerStatus = { online: boolean; lastSeen: string | null; latencyMs: number | null; problem: string | null; detail: string | null; reason: HubReason | null };
@@ -47,21 +49,13 @@ export type MonitorOptions = {
   onOnline?: () => void;
 };
 
-function parseJson(raw: string): unknown {
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
 type Listeners = Set<(raw: string) => void>;
 
 export function ingest(cache: PeerCache, listeners: Listeners, log: Logger, name: string): (raw: string) => void {
   return (raw) => {
     // The app reads every event tolerantly (VERSIONING.md), so the raw event always goes on to it; only the hub's own
     // cache skips an event it cannot read, such as a new event type of a newer 4.x peer.
-    const event = readPeerEvent(parseJson(raw), (reason) => { log.warn("hub_unreadable_session", { peer: name, reason }); });
+    const event = readPeerEvent(parseJsonOrNull(raw), (reason) => { log.warn("hub_unreadable_session", { peer: name, reason }); });
     if (event === null) log.warn("hub_unreadable_event", { peer: name });
     else cache.apply(event);
     for (const listener of listeners) listener(raw);
@@ -145,9 +139,7 @@ function statusKeeper({ link, cache, shared, log, onOnline }: ProbeDeps): (resul
 
 /** A session list that failed while the probe answered: info when it got no answer (a weak link), else a warning. */
 function logReconcileFailure(log: Logger, peer: string, failure: Error): void {
-  const fields = { peer, error: String(failure) };
-  if (isNoAnswer(failure)) log.info(RECONCILE_FAILED, fields);
-  else log.warn(RECONCILE_FAILED, fields);
+  logByAnswer(log, RECONCILE_FAILED, { peer, error: String(failure) }, isNoAnswer(failure));
 }
 
 /**
@@ -167,17 +159,30 @@ function lookNow(deps: ProbeDeps, address: string, apply: (result: ProbeResult) 
   };
 }
 
+/** One probe round; a throw (a listener, a log sink) is logged, so it cannot end the watch and freeze the peer's status. */
+async function guarded(round: () => Promise<void>, log: Logger, peer: string): Promise<void> {
+  try {
+    await round();
+  } catch (error) {
+    log.error(PROBE_ROUND_FAILED, { peer, error: String(error) });
+  }
+}
+
 function watchProbe(deps: ProbeDeps, probeMs: number): Watch {
   const { link, cache, listeners, log, tailnet } = deps;
   const address = new URL(link.baseUrl).hostname;
   let timer: NodeJS.Timeout | null = null;
   let closed = false;
   const apply = statusKeeper(deps);
-  const loop = async (): Promise<void> => {
+  const round = async (): Promise<void> => {
     const [probed, reconcileFailure] = await Promise.all([probePeer(link), reconcile(link, cache, listeners, log)]);
     const result = await withTailnetView(probed, address, tailnet);
+    if (closed) return;
     apply(result);
     if (result.online && reconcileFailure !== null) logReconcileFailure(log, link.name, reconcileFailure);
+  };
+  const loop = async (): Promise<void> => {
+    await guarded(round, log, link.name);
     if (!closed) timer = setTimeout(() => { void loop(); }, probeMs);
   };
   void loop();

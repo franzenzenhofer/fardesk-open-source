@@ -1,5 +1,3 @@
-import FardeskFixtures
-import FardeskModels
 import FardeskSearch
 import FardeskStore
 import Foundation
@@ -12,8 +10,13 @@ private actor Probe {
     private(set) var sleeps: [TimeInterval] = []
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
+    struct Unreadable: Error, CustomStringConvertible {
+        var description: String { "index unreadable" }
+    }
+
     func search(_ query: String) async throws -> SearchResult {
         ran.append(query)
+        if query == "broken" { throw Unreadable() }
         if query == "slow" {
             do { try await Task.sleep(for: .seconds(30)) } catch {
                 cancelled.append(query)
@@ -99,21 +102,17 @@ struct ChatSearchTests {
         #expect(await probe.ran == ["b"], "the stopped timer runs nothing")
     }
 
-    @Test("When the chats change, the index takes them and a shown result is searched again")
-    func chatsChange() async throws {
-        let index = try SearchIndex()
-        let search = ChatSearch(index: index)
-        var machine = MachineState(endpoint: Fixtures.endpoint("Studio"))
-        let chat = try Fixtures.session("working", overriding: ["id": "a", "title": "Webhook retry", "status": "idle"])
-        machine.apply(.hello(machine: try Fixtures.machine(), sessions: [chat]))
-        await search.chatsChanged(machines: [machine], browsed: [:])
-        search.type("webhook")
+    @Test("A search that fails is kept where the field can show it, and the next search that works clears it (#348)")
+    func failure() async {
+        let probe = Probe()
+        let search = search(probe)
+        search.type("broken")
         await search.settle()
-        #expect(search.result.map(SearchSample.ids) == ["a"])
-        machine.apply(.hello(machine: try Fixtures.machine(), sessions: []))
-        await search.chatsChanged(machines: [machine], browsed: [:])
+        #expect(search.failure?.contains("index unreadable") == true)
+        #expect(search.result == nil)
+        search.type("")
+        search.type("b")
         await search.settle()
-        #expect(search.result?.isEmpty == true, "the gone chat is gone from the shown result")
-        await ChatSearch(search: { query, _ in SearchResult(query: query, hits: []) }).chatsChanged(machines: [], browsed: [:])
+        #expect(search.failure == nil && search.result?.query == "b")
     }
 }

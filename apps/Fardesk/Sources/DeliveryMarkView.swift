@@ -93,14 +93,11 @@ private struct DottedRingShape: Shape {
     }
 }
 
-/// The dotted ring while the message goes out: one linear turn a second, for as long as it shows.
+/// The dotted ring while the message goes out: one steady turn a second while it is in sight (`SightedLoop`).
 private struct TurningRing: View {
-    @State private var turned = false
-
     var body: some View {
-        DottedRing()
-            .rotationEffect(.degrees(turned ? 360 : 0))
-            .animation(Motion.turn, value: turned)
-            .onAppear { turned = true }
+        SightedLoop { time in
+            DottedRing().rotationEffect(.degrees(Motion.turnAngle(at: time)))
+        }
     }
 }

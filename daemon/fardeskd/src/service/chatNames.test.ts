@@ -4,7 +4,7 @@ import { sessionSummarySchema } from "../contract/schema.js";
 import type { SessionSummary } from "../contract/schema.js";
 import { FardeskError } from "../core/errors.js";
 import { createLogger } from "../core/log.js";
-import { BATCH_LIMIT, NAMER_SYSTEM_PROMPT, NAME_MAX_CHARS, NAME_ONE_SYSTEM_PROMPT, chatsToName, createChatNamer, familyFacts, namingPrompt, parseNames, withFamilyRule } from "./chatNames.js";
+import { BATCH_LIMIT, FAILED_RETRY_MS, NAMER_SYSTEM_PROMPT, NAME_MAX_CHARS, NAME_ONE_SYSTEM_PROMPT, chatsToName, createChatNamer, familyFacts, namingPrompt, parseNames, withFamilyRule } from "./chatNames.js";
 import type { ChatNamerDeps } from "./chatNames.js";
 
 const base = sessionSummarySchema.parse(sessionSummaryFixtures.working);
@@ -92,13 +92,14 @@ describe("the prompt and the answer", () => {
   });
 });
 
-type Rig = { deps: ChatNamerDeps; asked: string[]; names: Map<string, string>; clock: { now: number }; answer: { text: string } };
+/** `failure`: the next ask rejects with it (the model could not be reached), once. */
+type Rig = { deps: ChatNamerDeps; asked: string[]; names: Map<string, string>; clock: { now: number }; answer: { text: string; failure?: Error } };
 
 function rig(sessions: () => SessionSummary[], refused: ReadonlySet<string> = new Set()): Rig {
   const asked: string[] = [];
   const names = new Map<string, string>();
   const clock = { now: Date.parse("2026-11-23T10:00:00.000Z") };
-  const answer = { text: "" };
+  const answer: Rig["answer"] = { text: "" };
   const deps: ChatNamerDeps = {
     sessions,
     firstMessage: (id) => `first words of ${id}`,
@@ -109,7 +110,9 @@ function rig(sessions: () => SessionSummary[], refused: ReadonlySet<string> = ne
     ask: async (system, prompt) => {
       expect(system.startsWith(NAMER_SYSTEM_PROMPT)).toBe(true);
       asked.push(prompt);
-      return Promise.resolve(answer.text);
+      const { failure } = answer;
+      delete answer.failure;
+      return failure === undefined ? Promise.resolve(answer.text) : Promise.reject(failure);
     },
     now: () => clock.now,
     log: createLogger(() => undefined, () => new Date(clock.now)),
@@ -148,6 +151,19 @@ describe("the chat namer", () => {
     expect(await namer.run()).toBe(0);
     expect(asked).toHaveLength(1);
     clock.now += DAY_MS;
+    answer.text = '["One", "Two"]';
+    expect(await namer.run()).toBe(2);
+    expect(asked).toHaveLength(2);
+  });
+
+  it("tries the chats of a failed call again after the short retry time, not a day later (#317)", async () => {
+    const { deps, asked, clock, answer } = rig(twins);
+    const namer = createChatNamer(deps);
+    answer.failure = new Error("the model could not be reached");
+    await expect(namer.run()).rejects.toThrow("could not be reached");
+    expect(await namer.run()).toBe(0);
+    expect(asked).toHaveLength(1);
+    clock.now += FAILED_RETRY_MS;
     answer.text = '["One", "Two"]';
     expect(await namer.run()).toBe(2);
     expect(asked).toHaveLength(2);

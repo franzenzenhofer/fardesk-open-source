@@ -8,9 +8,14 @@ import Testing
 /// A wipe push removes only what belongs to the machine that sent it, never every pairing.
 @MainActor
 struct WipeSenderTests {
+    /// Loopback ports where nothing listens: a started model connects to every listed machine with its token, and a
+    /// tailnet address could belong to a real machine of the person running the tests.
+    private static let studioURL = "http://127.0.0.1:9"
+    private static let laptopURL = "http://127.0.0.1:10"
+
     private static func twoMachines(_ sandbox: StoreSandbox) throws -> (MachineEndpoint, MachineEndpoint) {
-        let studio = MachineEndpoint(name: "Studio", url: try #require(URL(string: "http://100.64.0.5:7749")))
-        let laptop = MachineEndpoint(name: "Laptop", url: try #require(URL(string: "http://100.64.0.6:7749")))
+        let studio = MachineEndpoint(name: "Studio", url: try #require(URL(string: Self.studioURL)))
+        let laptop = MachineEndpoint(name: "Laptop", url: try #require(URL(string: Self.laptopURL)))
         try sandbox.machinesFile.save(MachineList(endpoints: [studio, laptop]))
         try sandbox.keychainTokens.save("a", studio.id)
         try sandbox.keychainTokens.save("b", laptop.id)
@@ -19,7 +24,7 @@ struct WipeSenderTests {
 
     /// A started model with one direct machine, "Studio".
     private static func startedWithOneMachine(_ sandbox: StoreSandbox) async throws -> AppModel {
-        let studio = MachineEndpoint(name: "Studio", url: try #require(URL(string: "http://100.64.0.5:7749")))
+        let studio = MachineEndpoint(name: "Studio", url: try #require(URL(string: Self.studioURL)))
         try sandbox.machinesFile.save(MachineList(endpoints: [studio]))
         try sandbox.keychainTokens.save("a", studio.id)
         let model = AppModel(configuration: sandbox.configuration())

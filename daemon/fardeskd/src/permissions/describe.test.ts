@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { thrown } from "../../test/support/errors.js";
 import { TWO_QUESTIONS_INPUT } from "../../test/support/questions.js";
 import { FardeskError } from "../core/errors.js";
-import { DESTRUCTIVE_PATTERNS, SUMMARY_MAX_LENGTH, describeRequest, parseAskUserQuestion } from "./describe.js";
+import { DESTRUCTIVE_PATTERNS, SUMMARY_MAX_LENGTH, describeRequest, isMcpTool, parseAskUserQuestion } from "./describe.js";
 
 type PatternCase = { positive: string[]; negative: string[] };
 
@@ -122,6 +123,11 @@ describe("describeRequest", () => {
     expect(describeRequest("mcp__only", { a: 1 })).toMatchObject({ title: "Allow mcp__only?", summary: '{"a":1}' });
   });
 
+  it("tells a tool of an MCP server by its prefix", () => {
+    expect(isMcpTool("mcp__my_server__do")).toBe(true);
+    expect(["mcp", "mcpserver__do", "Bash", "my_mcp__x"].map(isMcpTool)).toEqual([false, false, false, false]);
+  });
+
   it("summarises unknown tools as compact JSON and truncates long input", () => {
     expect(describeRequest("Grep", { pattern: "x" })).toMatchObject({ title: "Allow Grep?", summary: '{"pattern":"x"}' });
     const long = describeRequest("Grep", { pattern: "y".repeat(500) });
@@ -204,10 +210,6 @@ describe("describeRequest", () => {
     for (const input of [{}, { questions: [] }, { questions: [{ question: "" }] }, null]) {
       expect(() => describeRequest("AskUserQuestion", input)).toThrow(FardeskError);
     }
-    try {
-      parseAskUserQuestion({});
-    } catch (error) {
-      expect((error as FardeskError).code).toBe("invalid_request");
-    }
+    expect(thrown(() => parseAskUserQuestion({})).code).toBe("invalid_request");
   });
 });

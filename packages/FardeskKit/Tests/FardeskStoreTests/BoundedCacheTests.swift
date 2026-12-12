@@ -48,6 +48,23 @@ struct LRUCacheRemovalTests {
         #expect(cache.set(5, for: "d") == 4, "the replaced value")
         #expect(cache.trim(to: 0) == [3, 5] && cache.count == 0)
     }
+
+    /// A value that left the cache is freed (#330): the bounded cache and the shrink for the background release memory.
+    @Test func aValueThatWentIsNoLongerHeld() {
+        final class Picture: Sendable {}
+        let cache = BoundedCache<Int, Picture>(limit: 4, backgroundLimit: 1)
+        weak var gone: Picture?
+        do {
+            let first = Picture()
+            gone = first
+            cache.set(first, for: 0)
+        }
+        cache.set(Picture(), for: 1)
+        #expect(gone != nil, "still held while it is in the cache")
+        cache.shrinkForBackground()
+        #expect(cache.count == 1)
+        #expect(gone == nil, "the shrink for the background let it go")
+    }
 }
 
 struct AttachmentPicturesMemoryTests {

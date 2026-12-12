@@ -44,6 +44,10 @@ const answerRequest: ToolFactory = (backend) =>
     { machine, sessionId, requestId: z.string().min(1), decision: permissionDecisionSchema.optional(), message: z.string().min(1).optional(), option: z.string().min(1).optional(), answer: z.string().min(1).optional() },
     async (args) =>
       answer(async () => {
+        // One request has one kind: a second field would be dropped without a word (DSC-21).
+        if ([args.decision, args.option, args.answer].filter((given) => given !== undefined).length > 1) {
+          throw new FardeskError("invalid_request", "give only one of decision (permission), option (question) or answer (dialog)");
+        }
         if (args.answer !== undefined) {
           await backend.answerDialog(args.machine, args.sessionId, args.requestId, args.answer);
           return `answered "${args.answer}"`;

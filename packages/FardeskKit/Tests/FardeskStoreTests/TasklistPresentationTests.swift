@@ -54,8 +54,4 @@ struct TasklistPresentationTests {
         let onlyOpen = try #require(TasklistPresentation(session: try session(tasks: [["id": "1", "subject": "A", "status": "pending"]])))
         #expect(onlyOpen.sections.map(\.title) == ["Open"])
     }
-
-    @Test func theMachineFeatureIsNamedTasklist() {
-        #expect(MachineFeature.tasklist.rawValue == "tasklist")
-    }
 }

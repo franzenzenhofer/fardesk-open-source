@@ -34,7 +34,7 @@ struct CoordinatorToolbarButton: View {
         .accessibilityValue(button.showsDot ? "Not available" : "Available")
         .accessibilityIdentifier("coordinator-button")
         .sheet(item: $hubReason) { OfflineReasonSheet(reason: $0) }
-        .sheet(isPresented: Binding(get: { offHub != nil }, set: { if !$0 { offHub = nil } })) {
+        .sheet(isPresented: $offHub.isPresent()) {
             CoordinatorOffSheet(hubName: offHub ?? "")
         }
     }
@@ -118,7 +118,8 @@ private struct EmptyCoordinator: View {
                 } actions: {
                     VStack(spacing: 8) {
                         ForEach(CoordinatorPresentation.suggestions, id: \.self) { suggestion in
-                            Button(suggestion) { _ = ask(OutgoingMessage(text: suggestion)) }.buttonStyle(.fardeskSecondary)
+                            Button(suggestion) { Task { await ask(OutgoingMessage(text: suggestion)) } }
+                                .buttonStyle(.fardeskSecondary)
                         }
                     }
                 }
@@ -133,7 +134,7 @@ private struct EmptyCoordinator: View {
             }
             NoticeRow(scope: .list).padding(.horizontal)
             // The Coordinator keeps one draft: it is there again in its chat once that exists (#194).
-            MessageField(draftKey: .coordinator) { ask($0.outgoing) }
+            MessageField(draftKey: .coordinator) { await ask($0.outgoing) }
                 .padding()
                 .background(.bar)
         }
@@ -145,13 +146,10 @@ private struct EmptyCoordinator: View {
         .navigationSubtitle(CoordinatorPresentation.screenSubtitle(machine: hubName))
     }
 
-    /// The message shows at once as queued; the screen turns into the feed when the session exists.
-    private func ask(_ message: OutgoingMessage) -> Bool {
-        guard let machine = model.hubMachineID else {
-            model.tell("No machine yet - connecting to the hub...", failed: false)
-            return false
-        }
-        model.askCoordinatorQueued(message, on: machine)
-        return true
+    /// The message shows at once as queued; the screen turns into the feed when the session exists. The app lock's send
+    /// gate is asked first, as in every chat (#331).
+    @discardableResult
+    private func ask(_ message: OutgoingMessage) async -> Bool {
+        await model.askCoordinatorComposed(message, gate: BiometricGate.confirm)
     }
 }

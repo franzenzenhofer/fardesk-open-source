@@ -116,6 +116,8 @@ export type Broker = {
   stopKeeping(): void;
   /** Ends every open request. What is kept for a restart stays as it was. */
   close(): void;
+  /** How many chats the broker holds requests of: a daemon that runs for weeks must not keep one per chat it ever asked about (#305). */
+  heldSessions(): number;
 };
 
 export type BrokerActivity = Extract<Activity, { kind: PendingKind }>;
@@ -148,6 +150,8 @@ type Ledger = {
   expire(entries: Entry[]): void;
   /** Sends the entry's current activity to the clients again. */
   republish(entry: Entry): void;
+  /** Lets go of settled entries nothing reads any more; a chat left with none is forgotten (#305). An open one stays. */
+  drop(sessionId: string, done: Entry[]): void;
   all(): Entry[][];
 };
 
@@ -243,6 +247,12 @@ function createKeeper(store: RequestStore | undefined, sessions: Map<string, Ent
   };
 }
 
+function dropDone(sessions: Map<string, Entry[]>, sessionId: string, done: Entry[]): void {
+  const left = (sessions.get(sessionId) ?? []).filter((entry) => !done.includes(entry) || isOpen(entry) || entry.confirming);
+  if (left.length === 0) sessions.delete(sessionId);
+  else sessions.set(sessionId, left);
+}
+
 function createLedger(bus: Bus, store: RequestStore | undefined): Ledger {
   const sessions = new Map<string, Entry[]>();
   const keeper = createKeeper(store, sessions);
@@ -269,6 +279,7 @@ function createLedger(bus: Bus, store: RequestStore | undefined): Ledger {
     findPending: (sessionId, requestId): Entry => findPendingEntry(entriesOf(sessionId), sessionId, requestId),
     expire: (entries): void => { for (const entry of entries.filter(isOpen)) finish(entry, EXPIRED); },
     republish: publish,
+    drop: (sessionId, done): void => { dropDone(sessions, sessionId, done); },
     all: (): Entry[][] => [...sessions.values()],
   };
 }
@@ -381,6 +392,20 @@ function isCallOf(entry: Entry, call: FinishedToolCall): boolean {
   return Math.abs(Date.parse(entry.activity.ts) - Date.parse(call.startedAt)) <= TOOL_START_SLACK_MS && isDeepStrictEqual(entry.toolInput, call.input);
 }
 
+const toolUseIdOf = ({ activity }: Entry): string | undefined => (activity.kind === "dialog" ? undefined : activity.toolUseId);
+
+/**
+ * The requests a finished tool call is for (#303): the one that names this call; among those that name no call, the
+ * one asked for it only when exactly one fits. Two equal calls a few seconds apart fit the same tool, input and time:
+ * then none is ended or named, and each ends another way (its own result by id, the session leaving its wait).
+ */
+function requestsOfCall(entries: Entry[], call: FinishedToolCall): Entry[] {
+  const named = entries.filter((entry) => toolUseIdOf(entry) === call.id);
+  if (named.length > 0) return named;
+  const fitting = entries.filter((entry) => toolUseIdOf(entry) === undefined && isCallOf(entry, call));
+  return fitting.length === 1 ? fitting : [];
+}
+
 /**
  * The request row learns the tool call it was asked for (ticket 249), unless it knows one already: the app keeps one row
  * per request, the transcript row of that call. True when the row changed.
@@ -416,13 +441,17 @@ function endMethods(ledger: Ledger): Pick<Broker, "cancelSession" | "cancelReque
     // The hook connection also closes after a time-out hand-off, so only a pending request is moot here.
     cancelRequest: (sessionId, requestId): void => { expireWhere(ledger, sessionId, (entry) => entry.requestId === requestId, isPending); },
     toolFinished: (sessionId, call): void => {
-      confirm(ledger, sessionId, (entry) => isCallOf(entry, call));
-      for (const entry of ledger.entriesOf(sessionId).filter((e) => isCallOf(e, call))) {
+      const matched = requestsOfCall(ledger.entriesOf(sessionId), call);
+      confirm(ledger, sessionId, (entry) => matched.includes(entry));
+      for (const entry of matched) {
         const named = nameToolCall(entry, call.id);
         // An open request ends (its row says so, with the call named, in one event); a settled one is sent again named.
         if (isOpen(entry)) ledger.finish(entry, EXPIRED);
         else if (named) ledger.republish(entry);
       }
+      // Its transcript row is the record of the call from now on: the activity page shows no settled permission or
+      // question, so nothing reads these entries any more (#305).
+      ledger.drop(sessionId, matched);
     },
     reopenUnconfirmed: (sessionId): BrokerActivity[] => reopenUnconfirmed(ledger, sessionId),
   };
@@ -523,5 +552,6 @@ export function createBroker(options: BrokerOptions): Broker {
       ledger.keep(false);
       for (const entries of ledger.all()) ledger.expire(entries);
     },
+    heldSessions: (): number => ledger.all().length,
   };
 }

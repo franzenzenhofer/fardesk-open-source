@@ -2,10 +2,9 @@
 // lately, plus only the newest ended ones of the last days. Pinned sessions always stay. On 2026-11-16 the three machines reported 436 sessions, 415 of them ended and 269 from test
 // folders; each hub probe re-sent that whole list to the phone. The coordinator still reads the full store.
 import { existsSync } from "node:fs";
-import { sep } from "node:path";
 import type { SessionSummary } from "../contract/schema.js";
-
-const HOUR_MS = 3_600_000;
+import { isInsideOrEqual } from "../core/paths.js";
+import { MS_PER_HOUR } from "../core/time.js";
 
 /** The name the app gives the helper chat that "Fix it" starts ("Fix it: <title>"): once ended it has done its job. */
 export const FIX_IT_NAME_PREFIX = "Fix it: ";
@@ -27,19 +26,20 @@ export type ListRules = {
   folderExists?: (path: string) => boolean;
 };
 
-export const isUnder = (path: string, root: string): boolean => path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+/** A session in a hidden root or in one of its folders. Kept under this name for the files that still import it from here. */
+export const isUnder = isInsideOrEqual;
 
 const ageMs = (session: SessionSummary, rules: ListRules): number => rules.now - Date.parse(session.updatedAt);
 
 /** A live session nobody is waiting on and that has not moved for the quiet limit: a tab left open, not ongoing work. */
 function isQuiet(session: SessionSummary, rules: ListRules): boolean {
-  return session.status === "idle" && session.background === 0 && ageMs(session, rules) >= rules.quietAfterHours * HOUR_MS;
+  return session.status === "idle" && session.background === 0 && ageMs(session, rules) >= rules.quietAfterHours * MS_PER_HOUR;
 }
 
 function worthListing(session: SessionSummary, rules: ListRules): boolean {
-  if (rules.hiddenRoots.some((root) => isUnder(session.cwd, root))) return false;
+  if (rules.hiddenRoots.some((root) => isInsideOrEqual(session.cwd, root))) return false;
   if (session.label.name?.startsWith(FIX_IT_NAME_PREFIX) === true) return false;
-  if (ageMs(session, rules) > rules.endedWithinHours * HOUR_MS) return false;
+  if (ageMs(session, rules) > rules.endedWithinHours * MS_PER_HOUR) return false;
   return (rules.folderExists ?? existsSync)(session.cwd);
 }
 

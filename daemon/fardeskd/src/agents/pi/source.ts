@@ -56,22 +56,29 @@ const newEntry = (file: PiFile): Entry => ({ file, reader: createAppendReader(fi
 
 const isUnder = (path: string, folder: string): boolean => path === folder || path.startsWith(`${folder}${sep}`);
 
+/** The file is a chat Fardesk runs (its pi lives): it stays listed beyond the history limit, so its routes still find it. */
+function ownedFile(parts: Parts, path: string): boolean {
+  const id = parts.entries.get(path)?.fold.facts()?.id;
+  return id !== undefined && parts.deps.owned.state(id) !== null;
+}
+
 /**
- * The files of every home (newest first, at most `maxEnded` per home). A folder or file that cannot be read is logged on
- * its own, a home that cannot be listed at all is logged and the others are still looked at; the chats below whatever
- * failed keep their last known state for this scan (like codex) instead of vanishing with their colours.
+ * The files of every home (newest first, at most `maxEnded` per home, plus the chats Fardesk runs). A folder or file that
+ * cannot be read is logged on its own, a home that cannot be listed at all is logged and the others are still looked at;
+ * the chats below whatever failed keep their last known state for this scan (like codex) instead of vanishing with their colours.
  */
 function scan(parts: Parts): void {
   const listed = new Map<string, PiFile>();
   const unreadable: string[] = [];
   const log = parts.deps.store.log;
+  const keep = (path: string): boolean => ownedFile(parts, path);
   for (const home of parts.deps.homes) {
     const skip = (path: string, error: unknown): void => {
       unreadable.push(path);
       log.error("pi_refresh_failed", { home: home.name, path, error: String(error) });
     };
     try {
-      for (const file of listSessionFiles(home, parts.deps.store.limits.maxEnded, skip)) listed.set(file.path, file);
+      for (const file of listSessionFiles(home, parts.deps.store.limits.maxEnded, skip, keep)) listed.set(file.path, file);
     } catch (error) {
       skip(home.sessionsDir, error);
     }

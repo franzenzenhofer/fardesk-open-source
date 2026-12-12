@@ -17,10 +17,7 @@ struct StartFreshConfirmation: ViewModifier {
     func body(content: Content) -> some View {
         content.confirmationDialog(
             ChatActionWords.startFreshQuestion,
-            isPresented: Binding(
-                get: { coordinator.startFreshTarget != nil },
-                set: { if !$0 { coordinator.startFreshTarget = nil } }
-            ),
+            isPresented: Bindable(coordinator).startFreshTarget.isPresent(),
             titleVisibility: .visible
         ) {
             Button(ChatActionWords.startFresh) { start() }

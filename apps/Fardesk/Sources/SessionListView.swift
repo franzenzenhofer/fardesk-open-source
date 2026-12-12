@@ -53,7 +53,7 @@ struct SessionListView: View {
                         Section { ConnectivityBannerView(banner: banner) }
                     }
                 }
-                if model.notices[.list] != nil { Section { NoticeRow(scope: .list, edge: .top) } }
+                ListNoticeSection()
                 if model.showsUpdateLine { Section { UpdateLine() } }
                 if let text = NeedsYouLabel.text(count: model.needsYou.count) {
                     Section { NeedsYouFilterRow(text: text, scope: $scope).selectionDisabled() }
@@ -205,7 +205,7 @@ private struct NeedsYouFilterRow: View {
         }
         .buttonStyle(.borderless)
         .font(.body.weight(.semibold))
-        .frame(minHeight: 44)
+        .frame(minHeight: Metrics.touchTarget)
         .accessibilityIdentifier("needs-you-filter")
     }
 }

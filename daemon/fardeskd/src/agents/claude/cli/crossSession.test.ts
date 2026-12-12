@@ -8,6 +8,7 @@ import { freePort } from "../../../../test/support/env.js";
 import { createRealOwned } from "../service/ownedFactory.js";
 import { runCli } from "../../../cli/index.js";
 import { homesFardeskAccepted } from "../sessions/crossSessionRecord.js";
+import { withoutCrossSession } from "./crossSession.js";
 
 const homes: ClaudeHome[] = [];
 
@@ -67,6 +68,13 @@ describe("cross-session", () => {
     expect(homesFardeskAccepted(owners.stateDir)).toEqual([]);
   });
 
+  it("does not record a home where accept replaced another value of the owner", async () => {
+    const { configPath, settingsPath, stateDir } = await setup(JSON.stringify({ crossSessionInbound: "reject" }));
+    expect((await run(["cross-session", "accept", "--config", configPath])).out[0]).toContain("changed (accept)");
+    expect(JSON.parse(readFileSync(settingsPath, "utf8"))).toEqual({ crossSessionInbound: "accept" });
+    expect(homesFardeskAccepted(stateDir)).toEqual([]);
+  });
+
   it("needs accept or unset", async () => {
     const { configPath } = await setup(null);
     expect((await run(["cross-session", "--config", configPath])).code).toBe(2);
@@ -78,5 +86,12 @@ describe("cross-session", () => {
     expect((await run(["status", "--config", configPath])).out.join("\n")).toMatch(/crossSessionInbound .*: accept/);
     const none = await setup(null);
     expect((await run(["status", "--config", none.configPath])).out.join("\n")).toMatch(/crossSessionInbound .*: not set/);
+  });
+
+  it("withoutCrossSession drops only that key", () => {
+    const settings = { crossSessionInbound: "accept", hooks: { Stop: [] }, model: "opus" };
+    expect(withoutCrossSession(settings)).toEqual({ hooks: { Stop: [] }, model: "opus" });
+    expect(withoutCrossSession({ model: "opus" })).toEqual({ model: "opus" });
+    expect(settings).toHaveProperty("crossSessionInbound", "accept");
   });
 });

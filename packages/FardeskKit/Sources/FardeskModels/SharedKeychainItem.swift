@@ -32,24 +32,42 @@ public struct SharedKeychainItem: Sendable {
         return query
     }
 
-    public func read() -> Data? {
+    /// The stored data; nil when there is no item. Throws when there is one that cannot be read (the phone was not
+    /// unlocked since it started, a keychain error): the caller decides what an unreadable item means.
+    public func read() throws -> Data? {
         var lookup = query
         lookup[kSecReturnData as String] = true
         var result: CFTypeRef?
-        guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess else { return nil }
-        return result as? Data
+        let status = SecItemCopyMatching(lookup as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw KeychainStatusError(status: status) }
+        guard let data = result as? Data else { throw KeychainStatusError(status: errSecDecode) }
+        return data
     }
 
     public func write(_ data: Data) throws {
-        SecItemDelete(query as CFDictionary)
-        var item = query
-        item[kSecValueData as String] = data
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(item as CFDictionary, nil)
+        let status = KeychainWrite.addOrUpdate(query, data: data)
         guard status == errSecSuccess else { throw KeychainStatusError(status: status) }
     }
 
     public func remove() {
         SecItemDelete(query as CFDictionary)
+    }
+}
+
+/// The one way the app writes a generic password: add it, or update the one already there. Never delete first: between
+/// a delete and the add, and for good when the add fails, the item is missing, so a token is lost or a reader (the
+/// notification extension) takes a missing lock snapshot for "not locked". An update that fails keeps the old value.
+public enum KeychainWrite {
+    /// Stores `data` in the item `match` names (class, service, account, access group), readable after the first unlock
+    /// and never synced or backed up. Returns the keychain's status.
+    public static func addOrUpdate(_ match: [String: Any], data: Data) -> OSStatus {
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let added = SecItemAdd(match.merging(attributes) { _, new in new } as CFDictionary, nil)
+        guard added == errSecDuplicateItem else { return added }
+        return SecItemUpdate(match as CFDictionary, attributes as CFDictionary)
     }
 }

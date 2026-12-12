@@ -2,7 +2,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { FardeskError } from "../core/errors.js";
-import { MAX_IMAGE_BYTES, sniffImageType } from "../service/imageStore.js";
+import { MAX_IMAGE_BYTES, imageSizeWords, sniffImageType } from "../service/imageStore.js";
 import type { ChatImage } from "./types.js";
 
 const SCALE_HINT = "scale it down first, e.g. `sips -Z 512 <file>` on macOS or `convert -resize 512x512 <file> <out>` with ImageMagick";
@@ -18,7 +18,7 @@ export function readImageFile(path: string): ChatImage {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new FardeskError("not_found", `no file at ${path}`);
     throw error;
   }
-  if (size > MAX_IMAGE_BYTES) throw new FardeskError("invalid_request", `the image is ${Math.round(size / 1000)} KB, the limit is ${Math.round(MAX_IMAGE_BYTES / 1000)} KB: ${SCALE_HINT}`);
+  if (size > MAX_IMAGE_BYTES) throw new FardeskError("invalid_request", `the image is ${imageSizeWords(size)}, the limit is ${imageSizeWords(MAX_IMAGE_BYTES)}: ${SCALE_HINT}`);
   const bytes = new Uint8Array(readFileSync(path));
   const mediaType = sniffImageType(bytes);
   if (mediaType === null) throw new FardeskError("invalid_request", `${path} is not a JPEG or a PNG (checked by its first bytes)`);

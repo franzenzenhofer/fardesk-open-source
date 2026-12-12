@@ -1,14 +1,14 @@
 // A Codex chat as the contract SessionSummary. A pending approval is invisible in the files, so only a chat Fardesk runs
 // through the app-server waits for an answer (`pending`, what the phone is asked). A chat is read only unless Fardesk can
 // run Codex here (`writable`): then a chat Fardesk drives (`owned`) is written to, and an ended one can be resumed.
-import { READ_ONLY_CAPABILITIES, WORKING_SUMMARY, folderOf, ownedFacts } from "../chatFacts.js";
+import { READ_ONLY_CAPABILITIES, WORKING_SUMMARY, folderOf, ownedFacts, runnableCapabilities, runnableReplyMode } from "../chatFacts.js";
 import type { Capability, SessionFacts } from "../types.js";
 import type { SessionStatus, SessionSummary } from "../../contract/schema.js";
 import type { PendingKind } from "../../sessions/storeDeps.js";
 import { lastSentence } from "../../feed/lastSentence.js";
 import { cleanForTitle, firstLine, truncate } from "../../feed/text.js";
 import type { CodexView } from "./codexSource.js";
-import type { OwnedState } from "./owned.js";
+import type { OwnedState } from "../ownedView.js";
 
 export type CodexSummaryInput = {
   view: CodexView;
@@ -26,19 +26,13 @@ export type CodexSummaryInput = {
 /** What can be done with this chat right now: every chat is read; one Fardesk drives is also written to and ended (and interrupted while a turn runs), and answered when it runs through the app-server; an ended one can be resumed. */
 export function capabilitiesOf({ owned = null, writable = false, asks = false, view }: Pick<CodexSummaryInput, "owned" | "writable" | "asks" | "view">): Capability[] {
   if (!writable) return [...READ_ONLY_CAPABILITIES];
-  if (owned !== null) return [...READ_ONLY_CAPABILITIES, "message", ...(owned.state === "working" ? (["interrupt"] as const) : []), "end", ...(asks ? (["approve", "answer"] as const) : [])];
-  return view.status === "ended" ? [...READ_ONLY_CAPABILITIES, "resume"] : [...READ_ONLY_CAPABILITIES];
+  return runnableCapabilities({ owned: owned !== null, working: owned?.state === "working", asks, resumable: view.status === "ended" });
 }
 
 /** A chat Fardesk drives shows what Fardesk knows (its own turn, what the phone is asked), not what the lock says: between two turns no process holds it. */
 function statusOf({ view, owned = null, pending = null }: CodexSummaryInput): SessionStatus {
   if (owned === null) return view.status;
   return pending === null ? owned.state : "waiting";
-}
-
-function replyModeOf({ view, owned = null }: CodexSummaryInput): SessionFacts["replyMode"] {
-  if (owned !== null) return "composer";
-  return view.status === "ended" ? "resume" : "takeover";
 }
 
 function titleOf({ view, maxChars }: CodexSummaryInput, cwd: string): string {
@@ -53,12 +47,12 @@ function summaryOf(input: CodexSummaryInput): string {
   return statusOf(input) === "working" ? WORKING_SUMMARY : "";
 }
 
-/** null: the chat has no working folder (it cannot be shown as a session). */
 const timesOf = ({ startedAtMs, updatedAtMs }: CodexView): Pick<SessionSummary, "startedAt" | "updatedAt"> => ({
   startedAt: new Date(Math.min(startedAtMs, updatedAtMs)).toISOString(),
   updatedAt: new Date(updatedAtMs).toISOString(),
 });
 
+/** null: the chat has no working folder (it cannot be shown as a session). */
 export function buildCodexFacts(input: CodexSummaryInput): SessionFacts | null {
   const { view, owned = null } = input;
   const cwd = view.facts?.cwd ?? view.thread.cwd;
@@ -72,7 +66,7 @@ export function buildCodexFacts(input: CodexSummaryInput): SessionFacts | null {
     // a turn that waits for the phone still runs: it can be stopped
     ...ownedFacts(owned, owned?.state ?? status),
     waitingFor: owned === null ? null : (input.pending ?? null),
-    replyMode: replyModeOf(input),
+    replyMode: runnableReplyMode(owned !== null, view.status),
     capabilities: capabilitiesOf(input),
     summary: summaryOf(input),
     model: view.facts?.model ?? view.thread.model,

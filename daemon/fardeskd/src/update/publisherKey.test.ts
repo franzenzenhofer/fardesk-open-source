@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createPrivateKey, createPublicKey, generateKeyPairSync } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { thrown } from "../../test/support/errors.js";
 import { PUBLISHER_KEYS, keyIdOf, makePublisherKeyPair, parsePublicKeyLine, publicKeyLineOf, trustedKeysOf } from "./publisherKey.js";
 
 const SCRIPT = fileURLToPath(new URL("../../scripts/release-key.ts", import.meta.url));
@@ -42,11 +43,8 @@ describe("a key line", () => {
     const malformed = ["", line.slice(0, -1), `${line}A`, line.replace("ed25519:", "ed448:"), ` ${line}`, `${line}\n`, line.replace("ed25519:", ""), rsa, "ed25519:AAAA"];
     for (const entry of malformed) {
       expect(() => parsePublicKeyLine(entry, "update.trustedKeys entry 1"), JSON.stringify(entry)).toThrow("update.trustedKeys entry 1 is not a key line");
-      try {
-        parsePublicKeyLine(entry);
-      } catch (error) {
-        if (entry !== "") expect((error as Error).message).not.toContain(entry);
-      }
+      const { message } = thrown(() => parsePublicKeyLine(entry));
+      if (entry !== "") expect(message, JSON.stringify(entry)).not.toContain(entry);
     }
   });
 

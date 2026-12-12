@@ -15,15 +15,15 @@ struct SessionActionButtons: View {
     @Environment(\.noticeScope) private var noticeScope
     let ref: SessionRef
     let session: SessionSummary
-    /// Counts every chosen item: the one haptic tap of the menu (also used by `move` and `say`).
+    /// Counts every chosen item: the one haptic tap of the menu (also used by `moveButton` and `sayButton`).
     @State private var taps = 0
 
     var body: some View {
         Group {
             Section {
-                if session.isWritable { Button("Fix it", systemImage: "wrench.and.screwdriver") { move("Fix it", model.fixIt) }.accessibilityIdentifier("action-fix-it") }
-                if session.can(.clear) { Button("Clear", systemImage: "eraser") { move("Clear", model.clear) } }
-                if session.can(.compact) { Button("Compact", systemImage: "rectangle.compress.vertical") { move("Compact", model.compact) } }
+                if session.isWritable { moveButton("Fix it", "wrench.and.screwdriver", model.fixIt).accessibilityIdentifier("action-fix-it") }
+                if session.can(.clear) { moveButton("Clear", "eraser", model.clear) }
+                if session.can(.compact) { moveButton("Compact", "rectangle.compress.vertical", model.compact) }
                 if session.can(.end) { EndSessionButton(ref: ref, session: session, didChoose: { taps += 1 }) }
             }
             Section {
@@ -37,13 +37,11 @@ struct SessionActionButtons: View {
             if session.status == .ended { stoppedActions }
             Section {
                 if session.can(.interrupt) {
-                    Button(ChatActionWords.stopTurn, systemImage: FardeskSymbol.stop) { say(ChatActionWords.stopTurn) { await model.stop(ref) } }
+                    sayButton(ChatActionWords.stopTurn, FardeskSymbol.stop) { await model.stop(ref) }
                 }
-                if session.can(.takeover) { Button("Take over", systemImage: "arrow.down.right.and.arrow.up.left") { move("Take over", model.takeover) } }
-                if session.can(.resume) { Button("Resume", systemImage: "play.circle") { move("Resume", model.resume) } }
-                Button(session.muted ? "Unmute" : "Mute", systemImage: session.muted ? "bell" : "bell.slash") {
-                    say(session.muted ? "Unmute" : "Mute") { await model.mute(!session.muted, ref) }
-                }
+                if session.can(.takeover) { moveButton("Take over", "arrow.down.right.and.arrow.up.left", model.takeover) }
+                if session.can(.resume) { moveButton("Resume", "play.circle", model.resume) }
+                sayButton(session.muted ? "Unmute" : "Mute", session.muted ? "bell" : "bell.slash") { await model.mute(!session.muted, ref) }
                 // A chat Fardesk writes to keeps the rarely used actions in "More"; a read only one has only these two, so they stay in the list.
                 if session.isWritable { Menu("More", systemImage: "ellipsis.circle") { moreActions } } else { moreActions }
             }
@@ -57,7 +55,7 @@ struct SessionActionButtons: View {
     private var stoppedActions: some View {
         Section {
             if session.can(.resume) {
-                Button(ChatActionWords.resumeFromSummary, systemImage: "text.badge.checkmark") { move(ChatActionWords.resumeFromSummary, model.compact) }
+                moveButton(ChatActionWords.resumeFromSummary, "text.badge.checkmark", model.compact)
             }
             if session.isWritable {
                 Button(ChatActionWords.startFresh, systemImage: "plus.bubble") { startFresh() }.accessibilityIdentifier("action-start-fresh")
@@ -74,12 +72,12 @@ struct SessionActionButtons: View {
     /// Reload and Copy ID are for every chat; the rest follows what can be done with it.
     @ViewBuilder
     private var moreActions: some View {
-        if session.can(.fork) { Button("Fork", systemImage: "arrow.triangle.branch") { move("Fork", model.fork) } }
+        if session.can(.fork) { moveButton("Fork", "arrow.triangle.branch", model.fork) }
         ChangeModelMenu(ref: ref, session: session) { taps += 1 }
         Button("Reload chat", systemImage: "arrow.clockwise") { taps += 1; Task { await model.reloadChat(ref) } }
             .accessibilityIdentifier("action-reload-chat")
         if session.can(.openTerminal), model.canOpenOnComputer(ref.machineID) {
-            Button("Open on computer", systemImage: "macwindow") { say("Open on computer") { await model.openOnComputer(ref) } }
+            sayButton("Open on computer", "macwindow") { await model.openOnComputer(ref) }
                 .accessibilityIdentifier("action-open-on-computer")
         }
         if session.isWritable {
@@ -94,30 +92,20 @@ struct SessionActionButtons: View {
         if let mode = session.permissionMode { Label("Mode: \(mode.label)", systemImage: "lock.shield") }
     }
 
-    /// An action that ends in another chat (or this one). Tapped on the list, nothing of the chat is on screen, so
-    /// the list says at once what was started and, when it did not work, that it did not. A second tap while it
-    /// runs does nothing.
-    private func move(_ name: String, _ action: @escaping (SessionRef) async -> SessionRef?) {
-        guard coordinator.runningRowActions.insert(ref).inserted else { return }
-        taps += 1
-        let onList = coordinator.selection != ref
-        if onList { model.tell("\(name): \"\(session.displayTitle)\"...", failed: false) }
-        Task {
-            let opened = await action(ref)
-            coordinator.runningRowActions.remove(ref)
-            coordinator.selection = opened ?? coordinator.selection
-            if opened == nil, onList { model.tell("\(name) failed for \"\(session.displayTitle)\". Open the chat to see why.", failed: true) }
-        }
+    private var action: ChatRowAction {
+        ChatRowAction(model: model, coordinator: coordinator, ref: ref, title: session.displayTitle)
     }
 
-    /// An action that stays where it is: the list says it at once and says when it did not work.
-    private func say(_ name: String, _ action: @escaping () async -> Bool) {
-        taps += 1
-        let onList = coordinator.selection != ref
-        if onList { model.tell("\(name): \"\(session.displayTitle)\"...", failed: false) }
-        Task {
-            let done = await action()
-            if !done, onList { model.tell("\(name) failed for \"\(session.displayTitle)\". Open the chat to see why.", failed: true) }
+    /// An item whose action ends in another chat (or this one): its name is its title and the words of its notices.
+    private func moveButton(_ name: String, _ symbol: String, _ run: @escaping (SessionRef) async -> SessionRef?) -> some View {
+        Button(name, systemImage: symbol) { if action.move(name, run) { taps += 1 } }
+    }
+
+    /// An item whose action stays where it is (`ChatRowAction.say`).
+    private func sayButton(_ name: String, _ symbol: String, _ run: @escaping () async -> Bool) -> some View {
+        Button(name, systemImage: symbol) {
+            taps += 1
+            action.say(name, run)
         }
     }
 }
@@ -145,10 +133,7 @@ struct KillConfirmation: ViewModifier {
     func body(content: Content) -> some View {
         content.confirmationDialog(
             ChatActionWords.endChatQuestion,
-            isPresented: Binding(
-                get: { coordinator.killTarget != nil },
-                set: { if !$0 { coordinator.killTarget = nil } }
-            ),
+            isPresented: Bindable(coordinator).killTarget.isPresent(),
             titleVisibility: .visible
         ) {
             Button(ChatActionWords.endChat, role: .destructive) { kill() }

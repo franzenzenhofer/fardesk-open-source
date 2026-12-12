@@ -19,9 +19,8 @@ import type { Admitted, TailnetGate } from "./tailnetCaller.js";
 import { LOOPBACK_NODE, sameNode } from "./nodeBinding.js";
 import type { NodeBinding } from "./nodeBinding.js";
 import { MS_PER_SECOND } from "../core/time.js";
+import { HTTP_OK, HTTP_TOO_MANY_REQUESTS } from "./httpStatus.js";
 
-const LOCKED_STATUS = 429;
-const OK_STATUS = 200;
 const OPEN_ROUTE = "/v1/auth/pair-code";
 const MASTER_NAME = "master token";
 /** A window a member asked the hub for: its `pairedBy` is `member:<name>`, a machine like the master token, not a device that can be revoked. */
@@ -118,7 +117,7 @@ async function admitPairing(guards: PairGuards, deps: AuthDeps, request: PairReq
   }
   limiter.recordFailure(ip);
   if (result === "locked") {
-    deps.audit.record({ event: "pairing_locked", deviceId: null, method: "POST", route: PAIR_PATH, sessionId: null, result: LOCKED_STATUS, ip, ...(device === null ? {} : { peer: device }) });
+    deps.audit.record({ event: "pairing_locked", deviceId: null, method: "POST", route: PAIR_PATH, sessionId: null, result: HTTP_TOO_MANY_REQUESTS, ip, ...(device === null ? {} : { peer: device }) });
     throw new FardeskError("rate_limited", LOCKED_MESSAGE);
   }
   throw new FardeskError("unauthorized", result === "no_window" ? CLOSED_MESSAGE : WRONG_MESSAGE);
@@ -137,7 +136,7 @@ function openerName({ registry }: AuthDeps, callerId: string): string {
 
 function windowOps(window: PairWindow, deps: AuthDeps, onHub: HubWindows | null): Pick<PairOps, "openPairWindow" | "pairWindowStatus" | "closePairWindow"> {
   const auditOpened = (callerId: string, ip: string): void => {
-    deps.audit.record({ event: "pairing_opened", deviceId: callerId, deviceName: openerName(deps, callerId), method: "POST", route: OPEN_ROUTE, sessionId: null, result: OK_STATUS, ip });
+    deps.audit.record({ event: "pairing_opened", deviceId: callerId, deviceName: openerName(deps, callerId), method: "POST", route: OPEN_ROUTE, sessionId: null, result: HTTP_OK, ip });
   };
   return {
     async openPairWindow(callerId, { ip, address }, scope = "hub"): Promise<PairCodeResult> {
@@ -166,12 +165,21 @@ function windowOps(window: PairWindow, deps: AuthDeps, onHub: HubWindows | null)
 
 export function createPairOps({ deps, tailnet, master, issueLogin }: PairParts): PairOps {
   const guards = createGuards(deps, tailnet);
-  const onHub = memberUsesHub(deps.config) ? createHubWindows(createHubPairing(deps.config)) : null;
+  // The master token as it is now: `rotateToken` replaces it, and the hub is asked with the new one from then on.
+  let masterToken = deps.config.token;
+  const onHub = memberUsesHub(deps.config) ? createHubWindows(createHubPairing(deps.config, () => masterToken)) : null;
   return {
     ...windowOps(guards.window, deps, onHub),
     async pair(request, ip): Promise<LoginResult> {
       const { admitted, opener } = await admitPairing(guards, deps, request, ip);
-      const login = issueLogin(request.deviceName, ip, admitted.node, opener);
+      let login: LoginResult;
+      try {
+        login = issueLogin(request.deviceName, ip, admitted.node, opener);
+      } catch (error) {
+        // The phone got no token: the code is not spent and the window is not paired.
+        guards.window.giveBack(request.code);
+        throw error;
+      }
       guards.window.paired({ deviceName: request.deviceName, deviceId: login.deviceId, tailnetDevice: admitted.device });
       return login;
     },
@@ -180,6 +188,7 @@ export function createPairOps({ deps, tailnet, master, issueLogin }: PairParts):
       const token = newMasterToken();
       updateConfigFile(deps.configPath, { token });
       master.replace(token);
+      masterToken = token;
       deps.log.info("master_token_rotated");
     },
   };

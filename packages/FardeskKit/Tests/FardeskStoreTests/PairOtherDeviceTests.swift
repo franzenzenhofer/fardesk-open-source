@@ -54,7 +54,6 @@ private let now = Date(timeIntervalSince1970: 1_000_000)
     }
 }
 
-@Suite(.enabled(if: DaemonCapabilities.hasAuth, DaemonCapabilities.authSkipReason))
 @MainActor
 struct PairOtherDeviceE2ETests {
     private func pairedAPI(_ daemon: TestDaemon, name: String, access: MachineAccess) async throws -> FardeskAPI {

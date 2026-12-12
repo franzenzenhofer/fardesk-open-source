@@ -100,8 +100,11 @@ function assignAutoColours(ctx: Context, merged: ReadonlyMap<string, Listed>): v
 
 /** Remembers `next` and tells the bus when it differs from what was published last. */
 function publishIfChanged(ctx: Context, next: Shown): void {
-  const { summary } = next;
-  ctx.shown.set(summary.id, next);
+  ctx.shown.set(next.summary.id, next);
+  tellIfChanged(ctx, next.summary);
+}
+
+function tellIfChanged(ctx: Context, summary: SessionSummary): void {
   const json = JSON.stringify(summary);
   if (ctx.published.get(summary.id) === json) return;
   ctx.published.set(summary.id, json);
@@ -115,30 +118,43 @@ function summaryOf(ctx: Context, agent: string, facts: SessionFacts): SessionSum
   return decorate(facts, agent, { label: deps.labelOf(facts.id), muted: deps.isMuted(facts.id), autoColor: deps.autoColors.get(facts.id), family, dismissed });
 }
 
+// The new list is built aside and replaces the old one whole (#288): a throw half way (a state file that cannot be
+// written, a summary that fails) leaves the list of before, never a half-filled one.
 function publishAll(ctx: Context): void {
   const merged = mergedFacts(ctx);
   assignAutoColours(ctx, merged);
-  ctx.shown.clear();
-  for (const { agent, source, facts } of merged.values()) publishIfChanged(ctx, { agent, source, summary: summaryOf(ctx, agent, facts) });
-  // A dismissed wait that is over is forgotten (#260): the chat's next wait shows as normal.
-  ctx.deps.dismissals?.keepCurrent(new Map([...merged.values()].map(({ facts }) => [facts.id, facts.attentionId])));
+  const shown = new Map<string, Shown>();
+  for (const { agent, source, facts } of merged.values()) shown.set(facts.id, { agent, source, summary: summaryOf(ctx, agent, facts) });
+  ctx.shown = shown;
+  for (const { summary } of shown.values()) tellIfChanged(ctx, summary);
   const present = new Set(presentIds(ctx, merged));
+  // A dismissed wait that is over is forgotten (#260): the chat's next wait shows as normal. A chat that exists but
+  // could not be read this time keeps its dismissal (DSC-16).
+  ctx.deps.dismissals?.keepCurrent(new Map([...merged.values()].map(({ facts }) => [facts.id, facts.attentionId])), present);
   for (const id of ctx.published.keys()) if (!present.has(id)) ctx.published.delete(id);
 }
 
-/** Refreshes every source; one that fails is logged and never keeps the others from being read. Returns the failures. */
+/** Runs `work`; a throw is logged under `at.msg` and added to `failures`, never thrown on. */
+function collect(ctx: Context, failures: Error[], at: { msg: string; agent?: string }, work: () => void): void {
+  try {
+    work();
+  } catch (error) {
+    const { msg, ...fields } = at;
+    ctx.deps.log.error(msg, { ...fields, error: String(error) });
+    failures.push(error instanceof Error ? error : new Error(String(error)));
+  }
+}
+
+/**
+ * Refreshes every source; one that fails is logged and never keeps the others from being read. Publishing runs from
+ * the poll timer, so its failures (a state file that cannot be written) are collected the same way (#288).
+ * Returns the failures.
+ */
 function refreshSources(ctx: Context, full: boolean): Error[] {
   const failures: Error[] = [];
-  for (const { agent, source } of ctx.sources) {
-    try {
-      source.refresh(full);
-    } catch (error) {
-      ctx.deps.log.error("session_refresh_failed", { agent, error: String(error) });
-      failures.push(error instanceof Error ? error : new Error(String(error)));
-    }
-  }
-  publishAll(ctx);
-  for (const { source } of ctx.sources) source.afterPublish?.();
+  for (const { agent, source } of ctx.sources) collect(ctx, failures, { msg: "session_refresh_failed", agent }, () => { source.refresh(full); });
+  collect(ctx, failures, { msg: "session_publish_failed" }, () => { publishAll(ctx); });
+  for (const { agent, source } of ctx.sources) collect(ctx, failures, { msg: "session_after_publish_failed", agent }, () => source.afterPublish?.());
   return failures;
 }
 

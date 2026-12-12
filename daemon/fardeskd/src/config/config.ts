@@ -15,13 +15,19 @@ import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from "./fileModes.js";
 import { bindAddressProblem, peerAddressProblem } from "./tailnetOnly.js";
 import { isTailnetAddress } from "./tailnetAddress.js";
 import { trustedKeysOf } from "../update/publisherKey.js";
+import { expandHome } from "./homePath.js";
 
 export { resolveBindAddress, runCommand, type RunCommand } from "./bind.js";
+export { expandHome } from "./homePath.js";
 
 const MIN_TOKEN_LENGTH = 32;
-const HOME_PREFIX = "~";
 const CONFIG_ENV_VAR = "FARDESK_CONFIG";
 const DEFAULT_CONFIG_RELATIVE = ".config/fardesk/config.json";
+/**
+ * The longest permission wait: 24 days, the last whole day below Node's timer limit of 2^31-1 ms (a longer timer fires
+ * after 1 ms). Not the 12-hour default: an owner who chose a longer wait keeps it.
+ */
+export const MAX_PERMISSION_TIMEOUT_SECONDS = 24 * 24 * 60 * 60;
 
 export const CONFIG_DEFAULTS = {
   bind: { address: "tailscale", port: 4780 },
@@ -193,6 +199,24 @@ function trustedKeysProblem(lines: readonly string[]): string | null {
   }
 }
 
+/** A positive whole number with its default: every block below loads with any of its fields left out (#306). */
+const positive = (value: number): z.ZodDefault<z.ZodNumber> => z.number().int().positive().default(value);
+
+const intervalsSchema = z.strictObject({
+  registryPollMs: positive(CONFIG_DEFAULTS.intervals.registryPollMs),
+  transcriptPollMs: positive(CONFIG_DEFAULTS.intervals.transcriptPollMs),
+  pingMs: positive(CONFIG_DEFAULTS.intervals.pingMs),
+  typablePollMs: positive(CONFIG_DEFAULTS.intervals.typablePollMs),
+  /** Every project folder is scanned for transcripts this often; in between only the transcripts of live sessions are looked at. */
+  transcriptScanMs: z.number().int().nonnegative().default(CONFIG_DEFAULTS.intervals.transcriptScanMs),
+});
+
+/** default: rows of an activity page when the app names no limit; max: a larger limit is cut to it, not refused. */
+const activityPageLimitSchema = z.strictObject({ default: positive(CONFIG_DEFAULTS.activityPageLimit.default), max: positive(CONFIG_DEFAULTS.activityPageLimit.max) });
+const detailSchema = z.strictObject({ maxOutputLines: positive(CONFIG_DEFAULTS.detail.maxOutputLines), maxDiffLines: positive(CONFIG_DEFAULTS.detail.maxDiffLines) });
+const deliverySchema = z.strictObject({ timeoutMs: positive(CONFIG_DEFAULTS.delivery.timeoutMs), pollMs: positive(CONFIG_DEFAULTS.delivery.pollMs) });
+const killSchema = z.strictObject({ timeoutMs: positive(CONFIG_DEFAULTS.kill.timeoutMs), pollMs: positive(CONFIG_DEFAULTS.kill.pollMs) });
+
 const hubSchema = z.strictObject({
   enabled: z.boolean().default(CONFIG_DEFAULTS.hub.enabled),
   probeMs: z.number().int().positive().default(CONFIG_DEFAULTS.hub.probeMs),
@@ -212,30 +236,18 @@ export const configSchema = z.strictObject({
   claudeBinary: z.string().min(1).default(CONFIG_DEFAULTS.claudeBinary),
   stateDir: z.string().min(1).default(CONFIG_DEFAULTS.stateDir),
   models: z.array(z.string().min(1)).default(CONFIG_DEFAULTS.models),
-  intervals: z
-    .strictObject({
-      registryPollMs: z.number().int().positive(),
-      transcriptPollMs: z.number().int().positive(),
-      pingMs: z.number().int().positive(),
-      typablePollMs: z.number().int().positive().default(CONFIG_DEFAULTS.intervals.typablePollMs),
-      /** Every project folder is scanned for transcripts this often; in between only the transcripts of live sessions are looked at. */
-      transcriptScanMs: z.number().int().nonnegative().default(CONFIG_DEFAULTS.intervals.transcriptScanMs),
-    })
-    .default(CONFIG_DEFAULTS.intervals),
-  permissionTimeoutSeconds: z.number().int().positive().default(CONFIG_DEFAULTS.permissionTimeoutSeconds),
-  activityPageLimit: z
-    .strictObject({ default: z.number().int().positive(), max: z.number().int().positive() })
-    .default(CONFIG_DEFAULTS.activityPageLimit),
-  detail: z
-    .strictObject({ maxOutputLines: z.number().int().positive(), maxDiffLines: z.number().int().positive() })
-    .default(CONFIG_DEFAULTS.detail),
+  intervals: intervalsSchema.default(CONFIG_DEFAULTS.intervals),
+  permissionTimeoutSeconds: z
+    .number()
+    .int()
+    .positive()
+    .max(MAX_PERMISSION_TIMEOUT_SECONDS, `at most ${MAX_PERMISSION_TIMEOUT_SECONDS} seconds (24 days): a longer wait overflows the timer and hands every request to the terminal at once`)
+    .default(CONFIG_DEFAULTS.permissionTimeoutSeconds),
+  activityPageLimit: activityPageLimitSchema.default(CONFIG_DEFAULTS.activityPageLimit),
+  detail: detailSchema.default(CONFIG_DEFAULTS.detail),
   owned: ownedSchema.default(CONFIG_DEFAULTS.owned),
-  delivery: z
-    .strictObject({ timeoutMs: z.number().int().positive(), pollMs: z.number().int().positive() })
-    .default(CONFIG_DEFAULTS.delivery),
-  kill: z
-    .strictObject({ timeoutMs: z.number().int().positive(), pollMs: z.number().int().positive() })
-    .default(CONFIG_DEFAULTS.kill),
+  delivery: deliverySchema.default(CONFIG_DEFAULTS.delivery),
+  kill: killSchema.default(CONFIG_DEFAULTS.kill),
   summaryMaxChars: z.number().int().positive().default(CONFIG_DEFAULTS.summaryMaxChars),
   notifications: z.array(notificationTypeSchema).default(CONFIG_DEFAULTS.notifications),
   apns: z
@@ -274,12 +286,6 @@ export const configSchema = z.strictObject({
 });
 
 export type Config = z.infer<typeof configSchema>;
-
-export function expandHome(p: string): string {
-  if (p === HOME_PREFIX) return homedir();
-  if (p.startsWith(`${HOME_PREFIX}/`)) return join(homedir(), p.slice(HOME_PREFIX.length + 1));
-  return p;
-}
 
 export function defaultConfigPath(): string {
   return process.env[CONFIG_ENV_VAR] ?? join(homedir(), DEFAULT_CONFIG_RELATIVE);

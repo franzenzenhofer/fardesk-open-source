@@ -50,7 +50,7 @@ public struct UpdatePlan: Equatable, Sendable {
     /// "1 machine can be updated" / "3 machines can be updated"; nil when nothing can.
     public var summary: String? {
         guard !targets.isEmpty else { return nil }
-        return targets.count == 1 ? "1 machine can be updated" : "\(targets.count) machines can be updated"
+        return "\(Plural.count(targets.count, "machine")) can be updated"
     }
 
     /// The same with the version it leads to: "2 machines can be updated to 4.6.0".

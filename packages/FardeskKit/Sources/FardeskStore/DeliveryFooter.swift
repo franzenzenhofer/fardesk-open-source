@@ -102,7 +102,7 @@ public struct DeliveryFooter: Equatable, Sendable {
         // "sending", it never flashes as a failure.
         case .queued(PendingMessage.slowLink?), .queued(PendingMessage.tryingAgain?): (.sending, .time(sentAt))
         // The chat is being started on its computer: under way, and said in words, never a ring alone.
-        case .queued(let reason?) where PendingMessage.isStartingChat(reason): (.sending, .words("\(reason)..."))
+        case .queued(let reason?) where PendingMessage.isStartingChat(reason): (.sending, .words(waitWords(reason)))
         case .queued(let reason?): (.queued, .words(waitWords(reason)))
         case .sent, .delivered: (.computerHasIt, .time(sentAt))
         case .held: (.held, .words(waitWords(AppModel.waitingForAnswer)))

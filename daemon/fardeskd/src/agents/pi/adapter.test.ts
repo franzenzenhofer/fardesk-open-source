@@ -6,7 +6,9 @@ import { startWithMain } from "../../../test/support/startedAgents.js";
 import { programsAsNamed, stubHost } from "../../../test/support/agentHost.js";
 import { makeTempDir, waitUntil } from "../../../test/support/env.js";
 import { createPiHome, piLine } from "../../../test/support/piHome.js";
+import { quietStoreDeps } from "../../../test/support/storeDeps.js";
 import { runCommand } from "../../config/bind.js";
+import { createBus } from "../../core/bus.js";
 import type { Config } from "../../config/config.js";
 import { agentServices } from "../../service/agentServices.js";
 import { createProgramFinder } from "../program.js";
@@ -141,6 +143,27 @@ describe("a pi chat started in a terminal", () => {
     expect(await capabilitiesWith({ rpc: false })).toEqual(["list", "read", "live", "name"]);
     expect(await capabilitiesWith({ rpc: true })).toEqual(expect.arrayContaining(["start", "message", "interrupt", "end", "resume"]));
     expect(await capabilitiesWith({})).toEqual(expect.arrayContaining(["start", "message", "interrupt", "end", "resume"]));
+  });
+});
+
+describe("pi chats Fardesk runs beyond the history limit", () => {
+  it("lists every chat whose pi runs, also when newer files pass the limit, and each one can be ended", async () => {
+    const home = createPiHome();
+    const source = { ...quietStoreDeps("/no/such/home", { limits: { maxEnded: 1, maxEndedReadsPerRefresh: 10, maxFolders: 5 } }), bus: createBus(), onToolFinished: (): void => undefined };
+    const { agents, services } = await startWithMain(hostFor({ enabled: true, rpc: true, homes: [home.dir], binary: home.fakePi() }, { source }), piAdapter, closers);
+    const pi = agents.started.find((agent) => agent.descriptor.id === "pi")?.runtime;
+    if (pi === undefined) throw new Error("pi must be started");
+    const idle = async (id: string): Promise<void> => { await waitUntil(() => { pi.source.refresh(true); return pi.source.find(id)?.status === "idle"; }); };
+    const start = async (prompt: string): Promise<string> => (await services.newSession({ cwd: makeTempDir("fd-pi-cwd-"), prompt, worktree: false, model: null, agent: "pi" })).sessionId;
+    const first = await start("first");
+    await idle(first);
+    const second = await start("second");
+    await idle(second);
+    expect(pi.source.list().map((facts) => facts.id).toSorted()).toEqual([first, second].toSorted());
+    await expect(services.kill(first)).resolves.toBe("none");
+    await expect(services.kill(second)).resolves.toBe("none");
+    pi.source.refresh(true);
+    expect(pi.source.list().map((facts) => facts.id)).toEqual([second]);
   });
 });
 

@@ -29,9 +29,9 @@ public struct PendingMessage: Identifiable, Sendable {
     }
 
     public let id: UUID
-    public let ref: SessionRef
+    public internal(set) var ref: SessionRef
     public let message: OutgoingMessage
-    public let kind: Kind
+    public internal(set) var kind: Kind
     public let createdAt: Date
     /// The user rows the feed already had when the message was written: none of them can be this message arriving.
     public let knownRows: Set<String>
@@ -56,6 +56,9 @@ public struct PendingMessage: Identifiable, Sendable {
     public internal(set) var lastFailure: SendFailure?
     /// The computer's failure behind "Not sent", for its Report; nil in every other state.
     public internal(set) var failure: FailureContext?
+    /// The running attempt uploads pictures or files before the text (set when it starts, ended by `textGoes`): until
+    /// then the text has not left this device (#327).
+    var attemptUploadsFiles = false
 
     /// The wait of a message typed into a stopped chat: the chat resumes first, the message goes out after it.
     public static let resumingChat = "Resuming the chat"
@@ -146,6 +149,13 @@ public struct PendingMessage: Identifiable, Sendable {
         case .queued, .failed: false
         }
     }
+
+    /// A transcript row can be this message arriving: it was handed over, and its text is on the way. While the attempt
+    /// still uploads its files the text has not left, so a row with the same words is somebody else's (#327); removed
+    /// then, a failed upload would have nothing left to retry.
+    var canBeTranscriptRow: Bool {
+        wasHandedToDaemon && !(state == .sending && attemptUploadsFiles)
+    }
 }
 
 extension PendingMessage: Equatable {
@@ -223,7 +233,14 @@ public struct Outbox: Sendable {
         messages[index].state = .sending
         messages[index].attempts += 1
         messages[index].lastAttemptAt = date
+        messages[index].attemptUploadsFiles = !messages[index].messageToUpload.attachments.isEmpty
         return messages[index].attempts
+    }
+
+    /// The attempt's files are up and its text goes now: from here on a transcript row can be this message (#327).
+    mutating func textGoes(_ id: UUID) {
+        guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
+        messages[index].attemptUploadsFiles = false
     }
 
     /// An attempt ended without the computer taking the message: kept for its details screen.
@@ -272,13 +289,9 @@ public struct Outbox: Sendable {
     /// computer sent into a new conversation).
     public mutating func move(_ id: UUID, to ref: SessionRef) {
         guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
-        let old = messages[index]
-        messages[index] = PendingMessage(
-            id: old.id, ref: ref, message: old.message, kind: .reply, createdAt: old.createdAt, knownRows: old.knownRows,
-            clientMessageId: old.clientMessageId, state: old.state, notSentOnAnswer: old.notSentOnAnswer,
-            coordinatorAsked: old.coordinatorAsked, attempts: old.attempts,
-            lastAttemptAt: old.lastAttemptAt, computerTookItAt: old.computerTookItAt, lastFailure: old.lastFailure
-        )
+        // Changed in place, so no field of the message can be left behind (its failure context once was).
+        messages[index].ref = ref
+        messages[index].kind = .reply
     }
 
     /// The coordinator took the first message as its prompt: the message belongs to the session that started, and a
@@ -297,7 +310,7 @@ public struct Outbox: Sendable {
     @discardableResult
     public mutating func reconcile(_ ref: SessionRef, rows: [Activity]) -> Set<SessionRef> {
         let moved = applyHeldOutcomes(ref, rows: rows)
-        for pending in pending(for: ref) where pending.wasHandedToDaemon {
+        for pending in pending(for: ref) where pending.canBeTranscriptRow {
             let wanted = pending.text.trimmingCharacters(in: .whitespacesAndNewlines)
             let earliest = pending.createdAt.addingTimeInterval(-Self.clockSkew)
             let match = rows[Self.startIndex(of: rows, notBefore: earliest)...].first { row in
@@ -317,9 +330,10 @@ public struct Outbox: Sendable {
     /// found inside a longer row it is nearly always somebody else's words, so it must equal the row (the row carries no
     /// client message id to tell better). Line breaks do not count (#266): Claude Code cut a long typed message into a
     /// paste chunk and typed keys inside a word, and a daemon before 4.43.2 showed the row with the wrapper's breaks in it.
+    /// The equality leaves out the `Attached ...` lines the row of a message with files ends with (#327).
     private static func rowText(_ row: String, isMessage wanted: String) -> Bool {
         guard wanted.count < shortTextLength else { return withoutLineBreaks(row).contains(withoutLineBreaks(wanted)) }
-        return row.trimmingCharacters(in: .whitespacesAndNewlines) == wanted
+        return AttachedFiles(parsing: row).words.trimmingCharacters(in: .whitespacesAndNewlines) == wanted
     }
 
     private static func withoutLineBreaks(_ text: String) -> String {

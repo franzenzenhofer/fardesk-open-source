@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../../test/support/env.js";
 import { readClaudeRegistry } from "./claudeRegistry.js";
 import type { LiveProcess } from "./claudeRegistry.js";
-import { START_TOLERANCE_MS, createClaudeProcessCheck, fitsRegistryRecord, readProcessFacts } from "./processFit.js";
+import { MAX_VERIFIED_PROCESSES, START_TOLERANCE_MS, createClaudeProcessCheck, fitsRegistryRecord, psStartMs, readProcessFacts } from "./processFit.js";
 import type { ProcessFacts } from "./processFit.js";
 
 const START_MS = Date.parse("2026-11-25T10:00:00.000Z");
@@ -62,7 +62,30 @@ describe("createClaudeProcessCheck", () => {
     expect([check(live), check(live), check(live)]).toEqual([false, true, true]);
     expect(reads).toBe(2);
   });
+
+  it("remembers a bounded number of processes: the one verified longest ago is read again", () => {
+    let reads = 0;
+    const check = createClaudeProcessCheck(() => { reads += 1; return facts("/bin/claude"); });
+    for (let index = 0; index <= MAX_VERIFIED_PROCESSES; index += 1) check({ ...live, pid: 10_000 + index });
+    expect(reads).toBe(MAX_VERIFIED_PROCESSES + 1);
+    check({ ...live, pid: 10_000 + MAX_VERIFIED_PROCESSES });
+    expect(reads).toBe(MAX_VERIFIED_PROCESSES + 1);
+    check({ ...live, pid: 10_000 });
+    expect(reads).toBe(MAX_VERIFIED_PROCESSES + 2);
+  });
 });
+
+/** Runs `work` while this process works in `zone` (Node follows its own TZ variable), then puts the zone back. */
+function inZone<T>(zone: string, work: () => T): T {
+  const before = process.env["TZ"];
+  process.env["TZ"] = zone;
+  try {
+    return work();
+  } finally {
+    if (before === undefined) Reflect.deleteProperty(process.env, "TZ");
+    else process.env["TZ"] = before;
+  }
+}
 
 describe("the real process table", () => {
   const ownStartMs = Date.now() - process.uptime() * 1000;
@@ -92,6 +115,24 @@ describe("the real process table", () => {
         if (value === undefined) Reflect.deleteProperty(process.env, key);
         else process.env[key] = value;
       }
+    }
+  });
+
+  it("reads the start as UTC, whatever time zone this process works in", () => {
+    // 2026-12-12: a computer changed its time zone while the daemon ran. The daemon kept the zone it had started in,
+    // `ps` printed in the new one, so every start was read an hour off: no running chat fit its record, all counted as
+    // ended, none was followed and no row of them reached the phone. `ps` is asked in UTC and its answer read as UTC.
+    for (const zone of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+      expect(inZone(zone, () => psStartMs("Wed Nov 25 10:00:00 2026"))).toBe(START_MS);
+      expect(inZone(zone, () => psStartMs("Tue Dec  1 09:05:07 2026"))).toBe(Date.UTC(2026, 11, 1, 9, 5, 7));
+    }
+    expect(psStartMs("not a date")).toBeNaN();
+  });
+
+  it("tells the start of this very process the same in every time zone", () => {
+    for (const zone of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+      const own = inZone(zone, () => readProcessFacts(process.pid));
+      expect(Math.abs((own?.startedAtMs ?? 0) - ownStartMs)).toBeLessThan(START_TOLERANCE_MS);
     }
   });
 

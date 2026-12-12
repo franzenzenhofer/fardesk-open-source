@@ -110,6 +110,7 @@ function startTailer(ctx: StoreContext, entry: StoreEntry, at: { path: string; c
   const tailer = createTailer({
     path,
     pollMs: ctx.deps.transcriptPollMs,
+    log: ctx.deps.log,
     onLines: () => {
       const { changed, finished } = sync();
       for (const activity of changed) ctx.deps.bus.publish({ type: "activity", sessionId: entry.id, activity });

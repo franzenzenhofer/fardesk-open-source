@@ -11,7 +11,7 @@ import Observation
 public final class FolderFinder {
     /// One question to the computer; nil when it did not answer.
     public typealias Search = @Sendable (_ query: String, _ limit: Int) async -> FolderSearch?
-    public typealias Sleep = @Sendable (_ seconds: TimeInterval) async throws -> Void
+    public typealias Sleep = SearchSleep
 
     /// At most this many folders in the list.
     public nonisolated static let limit = 8
@@ -25,12 +25,8 @@ public final class FolderFinder {
     private(set) var known: [String: String] = [:]
 
     /// The timing rule, its one timer, and the question that runs now.
-    private var schedule = SearchSchedule()
-    private var timer: Task<Void, Never>?
-    private var running: Task<Void, Never>?
+    private let runner: SearchRunner
     private let search: Search
-    private let sleep: Sleep
-    private let now: @Sendable () -> Date
 
     /// `sleep` and `now` are injected for tests; the app uses the defaults. The real sleep is in the body, never a
     /// default argument (why: `ChatSearch.init`).
@@ -39,9 +35,8 @@ public final class FolderFinder {
         sleep: Sleep? = nil,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
+        runner = SearchRunner(sleep: sleep, now: now)
         self.search = search
-        self.sleep = sleep ?? { try await Task.sleep(for: .seconds($0)) }
-        self.now = now
     }
 
     /// What the finder shows now, with the computer's start list.
@@ -52,11 +47,10 @@ public final class FolderFinder {
     /// A key was typed, or the field cleared.
     public func type(_ newText: String) {
         text = newText
-        let at = now()
-        let step = schedule.typed(newText, at: at)
-        if step == .clear { return stop() }
-        if step == .runNow { return ask() }
-        if case .wait(let until) = step { ask(after: until.timeIntervalSince(at)) }
+        if !runner.typed(newText, search: { [weak self] in self?.ask() }) {
+            answer = nil
+            unanswered = nil
+        }
     }
 
     /// A tap on a listed folder. The row chooses it: its path is returned and the field stays as it is. The arrow walks
@@ -79,31 +73,12 @@ public final class FolderFinder {
 
     /// Waits until the timer and the running search are done (tests).
     public func settle() async {
-        await timer?.value
-        await running?.value
-    }
-
-    private func stop() {
-        timer?.cancel()
-        running?.cancel()
-        answer = nil
-        unanswered = nil
-    }
-
-    /// The one timer of the schedule: when it fires, the newest text is asked.
-    private func ask(after delay: TimeInterval) {
-        let sleep = self.sleep
-        timer = Task { [weak self] in
-            guard (try? await sleep(delay)) != nil, !Task.isCancelled, let self else { return }
-            schedule.timerFired()
-            ask()
-        }
+        await runner.settle()
     }
 
     private func ask() {
-        running?.cancel()
         let (asked, search, known) = (text, search, Set(known.keys))
-        running = Task { [weak self] in
+        runner.run { [weak self] in
             let found = await Self.lookUp(asked, search: search, known: known)
             guard !Task.isCancelled, let self else { return }
             guard let found else {
@@ -112,7 +87,7 @@ public final class FolderFinder {
             }
             answer = found
             unanswered = nil
-            schedule.showedResult()
+            runner.showedResult()
         }
     }
 

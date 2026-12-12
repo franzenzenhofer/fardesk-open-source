@@ -23,12 +23,46 @@ struct SendReconcileTests {
         #expect(outbox.message(id) == nil && outbox.isDelivered(rowID: "second") && !outbox.isDelivered(rowID: "first-prompt"))
     }
 
+    private static let ref = SessionRef(machineID: UUID(), sessionID: "s")
+    private static let sentAt = Date()
+
+    /// An outbox with one message of `text` and a picture, written at `sentAt`.
+    private static func withPicture(_ text: String) -> (Outbox, UUID) {
+        let picture = OutgoingAttachment(source: .data(Data([1, 2, 3])), mediaType: "image/png", filename: "a.png")
+        var outbox = Outbox()
+        let id = outbox.add(OutgoingMessage(text: text, attachments: [picture]), to: ref, kind: .reply, at: sentAt)
+        return (outbox, id)
+    }
+
+    /// #327: while the pictures upload the text has not left this device, so a row with the same words (typed on another
+    /// device) is not this message. Once the text goes, its row is it.
+    @Test func aMatchingRowWhileThePicturesUploadKeepsTheMessage() throws {
+        var (outbox, id) = Self.withPicture("the same words from two devices")
+        _ = outbox.startAttempt(id, at: Self.sentAt)
+        let other = try Fixtures.userRow("the same words from two devices", id: "other-device", at: Self.sentAt.addingTimeInterval(1))
+        outbox.reconcile(Self.ref, rows: [other])
+        #expect(outbox.message(id) != nil && !outbox.isDelivered(rowID: "other-device"), "uploading: the row is somebody else's")
+        outbox.textGoes(id)
+        let ours = try Fixtures.userRow("the same words from two devices\nAttached image: /tmp/a.png", id: "ours", at: Self.sentAt.addingTimeInterval(2))
+        outbox.reconcile(Self.ref, rows: [ours])
+        #expect(outbox.message(id) == nil && outbox.isDelivered(rowID: "ours"))
+    }
+
+    /// #327: the row of a message with files carries their `Attached ...` lines; a short text is compared without them.
+    @Test func aShortTextWithAPictureReconcilesWithItsRow() throws {
+        var (outbox, id) = Self.withPicture("look")
+        outbox.set(id, .delivered)
+        let row = try Fixtures.userRow("look\nAttached image: /tmp/a.png", id: "u1", at: Self.sentAt.addingTimeInterval(1))
+        outbox.reconcile(Self.ref, rows: [row])
+        #expect(outbox.message(id) == nil && outbox.isDelivered(rowID: "u1"))
+    }
+
     @Test func theSameWordsSentTwiceThroughARealHubMarkTheNewRowOnly() async throws {
         try await HubRig.with { rig in
             try await StoreSandbox.with { sandbox in
                 let model = try await sandbox.startedHubModel(for: rig)
                 let peer = HubIdentity.machineID(name: HubRig.peerName)
-                _ = try await waitUntil { await MainActor.run { (try? model.state.machine(id: peer))?.isOnline == true } }
+                try await model.waitUntilOnline(peer)
                 let ref = SessionRef(machineID: peer, sessionID: SeedSession.hookSessionID)
                 await model.openSession(ref)
                 let existing = model.feeds.feed(for: SessionRef(machineID: peer, sessionID: ref.sessionID)).activities.compactMap { row -> (String, String)? in

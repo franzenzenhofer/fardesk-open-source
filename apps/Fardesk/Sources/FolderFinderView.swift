@@ -140,7 +140,7 @@ private struct FolderFinderRow: View {
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 44, height: 44)
+                    .frame(width: Metrics.touchTarget, height: Metrics.touchTarget)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

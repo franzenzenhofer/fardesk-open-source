@@ -1,5 +1,6 @@
 // The Codex chats Fardesk runs, against a fake `codex exec` that does one turn per process and writes a real Codex home:
 // the thread index, the rollout file and the writer lock.
+import { renameSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { codexLine, createCodexHome } from "../../../test/support/codexHome.js";
 import type { CodexTestHome } from "../../../test/support/codexHome.js";
@@ -14,11 +15,13 @@ import type { NewSessionRequest } from "../../contract/schema.js";
 import { FardeskError } from "../../core/errors.js";
 import { createLogger } from "../../core/log.js";
 import type { ProgramSpec } from "../program.js";
+import { createMessageDedupe } from "../../server/messageDedupe.js";
 import type { AgentHost, SessionSource } from "../types.js";
 import { CODEX_HELD_MESSAGE } from "./descriptor.js";
 import { createCodexRuns } from "./runs.js";
 import type { CodexRuns, RunsDeps } from "./runs.js";
 import { createCodexSessionSource } from "./source.js";
+import { within } from "./turns.js";
 
 type Rig = { runs: CodexRuns; codex: CodexTestHome; fake: FakeCodex; source: SessionSource; changed: string[]; lines: string[] };
 
@@ -179,7 +182,7 @@ describe("talking to a Codex chat Fardesk runs", () => {
     await expect(runs.actions.message(id, "x", [])).rejects.toThrow(CODEX_HELD_MESSAGE);
   });
 
-  it("logs a turn that failed with what codex said, and stays ready for the next message", async () => {
+  it("logs a turn that failed with what codex said, says so in the chat, and stays ready for the next message", async () => {
     const { runs, codex, source, lines } = rig({ FAKE_CODEX_FAIL: "1" });
     addEnded(codex, makeTempDir("fd-codex-cwd-"));
     source.refresh(true);
@@ -187,6 +190,26 @@ describe("talking to a Codex chat Fardesk runs", () => {
     await expect(runs.actions.message(ID, "again", [])).resolves.toBe("delivered");
     await waitUntil(() => lines.some((line) => line.includes("codex_turn_exited") && line.includes("not logged in")));
     expect(runs.view.state(ID)).toBe("idle");
+    expect(runs.notices(ID)).toMatchObject([{ kind: "system", text: expect.stringContaining("fake codex: not logged in") as string }]);
+  });
+
+  it("refuses a message whose turn cannot start with the folder error, and takes the same client message id again once the folder is back", async () => {
+    const { runs, codex, source, fake } = rig();
+    const cwd = makeTempDir("fd-codex-cwd-");
+    addEnded(codex, cwd);
+    source.refresh(true);
+    await runs.actions.resume(ID);
+    const dedupe = createMessageDedupe();
+    const send = async (): Promise<string> => dedupe.once(ID, "client-1", async () => runs.actions.message(ID, "next", []), () => undefined);
+    renameSync(cwd, `${cwd}-renamed`);
+    await expect(send()).rejects.toMatchObject({ code: "invalid_request", message: expect.stringContaining(`The folder ${cwd} does not exist`) as string });
+    await idle(runs, ID);
+    expect(runs.notices(ID)).toEqual([]);
+    renameSync(`${cwd}-renamed`, cwd);
+    await expect(send()).resolves.toBe("delivered");
+    await idle(runs, ID);
+    await expect(send()).resolves.toBe("delivered");
+    expect(fake.runs()).toMatchObject([{ cwd, stdin: "next" }]);
   });
 });
 
@@ -242,5 +265,16 @@ describe("closing", () => {
     expect(runs.pids().size).toBe(2);
     await runs.close();
     expect([runs.view.state(first), runs.view.state(second), runs.pids().size]).toEqual([null, null, 0]);
+  });
+
+  it("ends a first turn that has not named its chat yet, so its start fails at once", async () => {
+    const { runs, fake } = rig({ FAKE_CODEX_HANG: "1" }, { startWaitMs: 20_000 });
+    const started = runs.actions.start(request());
+    const failed = started.then(() => false, () => true);
+    await waitUntil(() => fake.runs().length === 1);
+    await runs.close();
+    expect(await within(failed, 2000)).toBe(true);
+    await expect(started).rejects.toThrow("Codex did not start a chat (it was stopped)");
+    expect(fake.runs()).toHaveLength(1);
   });
 });

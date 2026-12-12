@@ -33,17 +33,25 @@ describe("the pi rpc client", () => {
     expect(client.pid).toBeGreaterThan(0);
     client.closeInput();
     expect(await client.exited).toBe(0);
-    await expect(client.request({ type: "late" })).rejects.toThrow("pi ended before it answered");
+    await expect(client.request({ type: "late" })).rejects.toThrow("Pi ended before it answered");
   });
 
   it("fails the commands still waiting when the process ends, and ends a process that does not leave", async () => {
     const waiting = clientFor("process.stdin.once('data', () => process.exit(7))");
-    await expect(waiting.request({ type: "never" })).rejects.toThrow("pi ended before it answered");
+    await expect(waiting.request({ type: "never" })).rejects.toThrow("Pi ended before it answered");
     expect(await waiting.exited).toBe(7);
     const ready: Rec[] = [];
     const stuck = clientFor("process.on('SIGTERM', () => undefined); process.stdout.write('{\"type\":\"ready\"}\\n'); setInterval(() => undefined, 1000)", ready);
     await waitUntil(() => ready.length > 0);
     stuck.terminate(100);
     expect(await stuck.exited).toBeNull();
+  });
+
+  it("says what a pi that ends wrote as plain text on stdout when it wrote nothing on stderr", async () => {
+    const plain = clientFor("process.stdout.write('{\"type\":\"ready\"}\\nerror: unknown option --mode\\n'); process.stdin.once('data', () => process.exit(1))");
+    await expect(plain.request({ type: "get_state" })).rejects.toMatchObject({ output: "error: unknown option --mode\n", message: "Pi ended before it answered: error: unknown option --mode" });
+    const both = clientFor("process.stdout.write('plain words\\n'); process.stderr.write('real reason\\n', () => process.exit(2))");
+    expect(await both.exited).toBe(2);
+    await expect(both.request({ type: "late" })).rejects.toMatchObject({ output: "real reason\n" });
   });
 });

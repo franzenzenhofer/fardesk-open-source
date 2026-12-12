@@ -12,7 +12,8 @@ umask 077
 # shellcheck source=lib/fardesk-env.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/fardesk-env.sh"
 
-die() { printf '[check-app-tailnet] ERROR: %s\n' "$*" >&2; exit 2; }
+# Exit 2, not 1: 1 means "a tailnet address was found", 2 that the check itself could not run.
+die() { fardesk_die '[check-app-tailnet] ERROR: ' "$*" 2; }
 
 OUT=
 if [ "${1:-}" = "--strings-out" ]; then

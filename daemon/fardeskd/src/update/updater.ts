@@ -2,12 +2,14 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { UpdateStatus } from "../contract/schema.js";
+import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from "../config/fileModes.js";
 import { FardeskError } from "../core/errors.js";
 import { isOlder } from "../core/semver.js";
 import { releaseInstaller, startInstaller, unpackRelease } from "./installer.js";
 import type { InstallerFactory } from "./installer.js";
 import { sha256Hex } from "../auth/tokenCrypto.js";
 import { createOwnPackage } from "./ownPackage.js";
+import { removeUnpacked } from "./packageCheck.js";
 import { INSTALL_DIR, RELEASE_SIGNATURE_FILE, updatePaths } from "./paths.js";
 import type { UpdatePaths } from "./paths.js";
 import { trustedKeysOf } from "./publisherKey.js";
@@ -23,7 +25,7 @@ export { MAX_UPDATE_PACKAGE_BYTES } from "./releaseFiles.mjs";
 export type UpdaterOptions = {
   stateDir: string;
   machineName: string;
-  /** This daemon's own version: a running update to exactly this version is done once a daemon of it starts. */
+  /** This daemon's own version: a running update to exactly this version is done once a daemon of it runs and the installer has exited. */
   ownVersion: string;
   /** The folder this daemon is installed in (default: the parent of its dist/). */
   installDir?: string;
@@ -76,20 +78,39 @@ type Staging = {
   verifyPackage: Updater["verifyPackage"];
 };
 
+/** A refused package leaves nothing behind: neither the package as received nor its unpacked tree (#353). */
+function discardStaged(paths: UpdatePaths): void {
+  removeUnpacked(paths.unpackedDir);
+  rmSync(paths.stagedPackage, { force: true });
+}
+
+/** Writes and unpacks the package and checks what it says it is; on any refusal (also the check's) the staged files are removed again. */
+async function stageChecked<T>(paths: UpdatePaths, bytes: Uint8Array, check: (version: string) => T): Promise<{ version: string; checked: T }> {
+  mkdirSync(paths.dir, { recursive: true, mode: PRIVATE_DIR_MODE });
+  writeFileSync(paths.stagedPackage, bytes, { mode: PRIVATE_FILE_MODE });
+  try {
+    const version = await unpackRelease(paths);
+    return { version, checked: check(version) };
+  } catch (error) {
+    discardStaged(paths);
+    throw error;
+  }
+}
+
 async function stageAndInstall(context: Staging, bytes: Uint8Array, sha256: string, request: UpdateRequest): Promise<void> {
   const { paths, tracker, options } = context;
   // Stops a package changed on the way (or a wrong body); the signature check below covers who made it.
   if (sha256Hex(bytes) !== sha256.toLowerCase()) throw new FardeskError("invalid_request", "the package does not match its X-Fardesk-Package-Sha256 header");
   // Checked before a byte of the package is written or unpacked.
   const signed = context.verifyPackage(bytes, request.signature);
-  mkdirSync(paths.dir, { recursive: true, mode: 0o700 });
-  writeFileSync(paths.stagedPackage, bytes, { mode: 0o600 });
-  const version = await unpackRelease(paths);
-  checkVersion(version, signed, options.ownVersion, request.force);
   // Kept when it was checked, or (no key trusted here) when it at least belongs to these bytes: this machine can then pass it on.
   const belongs = signed !== null || readSignature(request.signature ?? "")?.sha256 === sha256Hex(bytes);
-  keepSignature(paths, belongs ? request.signature : null);
-  const install = context.installer({ packagePath: paths.stagedPackage, packageDir: paths.unpackedDir, installDir: context.installDir, machineName: options.machineName });
+  // The order of the refusals is what apps see (hash, signature, version, installer); each one removes the staged files.
+  const { version, checked: install } = await stageChecked(paths, bytes, (unpacked) => {
+    checkVersion(unpacked, signed, options.ownVersion, request.force);
+    keepSignature(paths, belongs ? request.signature : null);
+    return context.installer({ packagePath: paths.stagedPackage, packageDir: paths.unpackedDir, installDir: context.installDir, machineName: options.machineName });
+  });
   tracker.begin(version);
   startInstaller(install, paths, (error) => { tracker.fail(`the installer could not start: ${error.message}`); });
 }

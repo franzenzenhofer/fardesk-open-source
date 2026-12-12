@@ -3,14 +3,10 @@ import SwiftUI
 
 /// Long press on a machine's header in the list: the same order list as Settings > Order in list, as a sheet.
 struct MachineOrderSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
     var body: some View {
         NavigationStack {
             MachineOrderList()
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-                }
+                .doneSheetBar("Order in list")
         }
         .accessibilityIdentifier("machine-order-sheet")
     }

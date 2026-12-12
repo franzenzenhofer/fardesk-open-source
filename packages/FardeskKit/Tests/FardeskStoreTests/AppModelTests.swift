@@ -13,8 +13,7 @@ func readyModel(_ daemon: TestDaemon, _ sandbox: StoreSandbox) async throws -> (
     let endpoint = try sandbox.pair(daemon)
     let model = AppModel(configuration: sandbox.configuration())
     await model.start()
-    let online = try await waitUntil { await MainActor.run { (try? model.state.machine(id: endpoint.id))?.isOnline == true } }
-    #expect(online, "machine never came online")
+    try await model.waitUntilOnline(endpoint.id)
     return (model, endpoint)
 }
 

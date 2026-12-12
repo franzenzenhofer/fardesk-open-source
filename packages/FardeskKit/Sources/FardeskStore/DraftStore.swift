@@ -60,6 +60,12 @@ public final class DraftStore {
 
     /// The whole draft; files kept from an earlier run are read off the main thread. A file that is gone is left out.
     public func draft(_ key: DraftKey) async -> ComposerDraft? {
+        await restore(key)?.draft
+    }
+
+    /// The whole draft, and the kept files that could not be read back (gone from disk, unreadable): the composer names
+    /// them (#414) instead of leaving them out without a word.
+    public func restore(_ key: DraftKey) async -> RestoredDraft? {
         guard let entry = index.entry(key) else { return nil }
         let missing = entry.files.map(\.id).filter { fileBytes[$0] == nil }
         if !missing.isEmpty {
@@ -71,7 +77,8 @@ public final class DraftStore {
         }
         guard let current = index.entry(key) else { return nil }
         let attachments = current.files.compactMap { record in fileBytes[record.id].map { DraftAttachment(record, data: $0) } }
-        return ComposerDraft(text: current.text, attachments: attachments)
+        let unread = current.files.filter { fileBytes[$0.id] == nil }
+        return RestoredDraft(draft: ComposerDraft(text: current.text, attachments: attachments), unreadable: unread)
     }
 
     public func banner(_ key: DraftKey) -> ComposerBanner? { banners[key] }
@@ -79,7 +86,10 @@ public final class DraftStore {
     // MARK: Changing
 
     /// What the composer holds now. An empty composer has no draft. Unchanged content changes nothing (not its age).
-    public func keep(_ draft: ComposerDraft, for key: DraftKey, at now: Date = Date()) {
+    /// Voice recordings are kept only with `keepsAudio` ("Attach voice recording" is on, #415); without it none is written.
+    public func keep(_ held: ComposerDraft, for key: DraftKey, at now: Date = Date(), keepsAudio: Bool = false) {
+        var draft = held
+        if !keepsAudio { draft.attachments.removeAll { $0.kind == .audio } }
         touched.insert(key)
         guard !draft.isEmpty else {
             guard index.contains(key) else { return }
@@ -104,18 +114,41 @@ public final class DraftStore {
         changed(writeNow: true)
     }
 
+    /// The outbox took this draft's message: the draft leaves memory now and the disk only once `commit` says the message
+    /// is on disk. Written in any other order, an app killed in between has lost the words from both (CXA-7).
+    func clear(_ key: DraftKey, after commit: (@escaping @Sendable () -> Void) -> Void) {
+        let hold = writer.hold()
+        clear(key)
+        commit { [writer] in writer.release(hold) }
+    }
+
     /// A text put into a composer from elsewhere (the Coordinator asked to find something): it replaces the draft's text,
     /// its pictures and files stay, and it is written at once. A composer on screen takes it in place of its own text
     /// (`fills`), and the next composer that shows `key` takes the focus once (`takeFocusRequest`).
     public func setText(_ text: String, for key: DraftKey, at now: Date = Date()) {
+        fill(key, text: text, adding: nil, at: now)
+        focusRequests.insert(key)
+    }
+
+    /// A dictation that finished after its chat was left (#416): its words join the draft's text (after what is there
+    /// now, so nothing typed since is replaced) and its recording joins the draft, in that draft only, written at once.
+    /// No focus moves: the owner is elsewhere now.
+    public func placeLateDictation(_ words: String, recording: DraftAttachment?, for key: DraftKey, at now: Date = Date()) {
+        fill(key, text: DictationState.join(text(key), words), adding: recording, at: now)
+    }
+
+    private func fill(_ key: DraftKey, text: String, adding attachment: DraftAttachment?, at now: Date) {
         touched.insert(key)
         var entry = index.entry(key) ?? DraftEntry(key: key, text: "", files: [], updated: now)
         entry.text = text
         entry.updated = now
+        if let attachment {
+            fileBytes[attachment.id] = attachment.data
+            entry.files.append(attachment.record)
+        }
         if ComposerDraft(text: text).isEmpty, entry.files.isEmpty { index.remove(key) } else { index.put(entry) }
         index.trim(limit: limit)
         fills[key, default: 0] += 1
-        focusRequests.insert(key)
         changed(writeNow: true)
     }
 
@@ -212,4 +245,10 @@ extension DraftAttachment {
     init(_ record: DraftFileRecord, data: Data) {
         self.init(id: record.id, kind: record.kind, name: record.name, mediaType: record.mediaType, data: data)
     }
+}
+
+/// A draft read back (`DraftStore.restore`): what came back, and the kept files that could not be read.
+public struct RestoredDraft: Equatable, Sendable {
+    public let draft: ComposerDraft
+    public let unreadable: [DraftFileRecord]
 }

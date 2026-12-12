@@ -67,7 +67,7 @@ struct DemoMachineService: FardeskService {
     /// The demo machines pretend nothing: Ghostty control is simply there.
     func probeGhostty() async throws -> GhosttyProbeResult { try DemoJSON.decode(from: ["ghosttyAutomation": "ok"]) }
 
-    func askCoordinator(prompt: String) async throws -> ActionResult {
+    func askCoordinator(prompt: String, clientMessageId: String?) async throws -> ActionResult {
         throw FardeskAPIError.server(
             status: 501,
             response: ErrorResponse(error: ErrorBody(code: .unsupported, message: "The coordinator is not part of the demo."))

@@ -63,12 +63,14 @@ public struct OfflineReason: Equatable, Sendable, Identifiable {
         }
     }
 
-    static func text(_ kind: Kind, machine: String, lastAnswer: Date?, timeZone: TimeZone, now: Date) -> String {
+    static func text(
+        _ kind: Kind, machine: String, lastAnswer: Date?, timeZone: TimeZone, now: Date, device: PairingDevice = .current
+    ) -> String {
         switch kind {
         case .slow:
             "\(machine) answers slowly. It may be busy or on a weak network. Fardesk keeps trying."
         case .tailscaleOffHere:
-            "Tailscale is off on this phone, and Fardesk needs it. Open the Tailscale app and turn it on."
+            TailscaleRequirement.offMessage(on: device)
         case .notReachable:
             "\(machine) does not answer. It may be asleep, off or without Tailscale."
         case .notOnTailscale:

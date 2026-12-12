@@ -40,6 +40,8 @@ export type PairWindow = {
   redeem: (code: string) => RedeemResult;
   /** `redeem` already closed the window on success; this records which device paired. */
   paired: (device: PairedDevice) => void;
+  /** The device of a redeemed code could not be written: the same code counts again in its window (time and wrong codes as they were). */
+  giveBack: (code: string) => void;
   /** Where the window stands now; asking while it is open keeps it open (the heartbeat of `fardeskd pair`). */
   status: (windowId: string) => PairWindowStatus;
   close: (windowId: string) => void;
@@ -69,6 +71,11 @@ function judge(window: Current, code: string): RedeemResult {
   return "locked";
 }
 
+/** Undoes the success of `judge` when the device of that code could not be written. */
+function giveBackTo(window: Current | null, code: string): void {
+  if (window?.ended === "paired" && window.device === null && timingSafeEqual(window.hash, sha256(code))) window.ended = null;
+}
+
 function newWindow(code: string, owner: string, now: number): Current {
   return { id: windowIdOf(code), owner, hash: sha256(code), expiresAt: now + PAIR_CODE_TTL_MS, lastBeat: now, wrong: 0, ended: null, device: null };
 }
@@ -95,14 +102,13 @@ export function createPairWindow(now: () => number): PairWindow {
     paired(device): void {
       if (current?.ended === "paired") current.device = device;
     },
+    giveBack: (code): void => { giveBackTo(current, code); },
     status(windowId): PairWindowStatus {
       if (current === null || current.id !== windowId) return { state: windowId === replaced?.id ? "cancelled" : "none", expiresAt: null, paired: null };
       const state = stateOf(current, now());
       if (state === "open") current.lastBeat = now();
       return { state, expiresAt: new Date(current.expiresAt).toISOString(), paired: current.device };
     },
-    close(windowId): void {
-      if (current !== null && current.id === windowId && current.ended === null) current.ended = "closed";
-    },
+    close: (windowId): void => { if (current?.id === windowId && current.ended === null) current.ended = "closed"; },
   };
 }

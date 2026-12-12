@@ -3,14 +3,13 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSy
 import { join } from "node:path";
 import { telemetryReportSchema } from "../contract/schema.js";
 import type { TelemetryReport } from "../contract/schema.js";
+import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from "../config/fileModes.js";
 
 export const TELEMETRY_FILE = "telemetry.jsonl";
 export const TELEMETRY_ROTATED_FILE = "telemetry.1.jsonl";
 export const TELEMETRY_MAX_BYTES = 20_000_000;
 export const DEFAULT_TELEMETRY_LIMIT = 100;
 export const MAX_TELEMETRY_LIMIT = 1000;
-const DIR_MODE = 0o700;
-const FILE_MODE = 0o600;
 
 export type TelemetryStore = {
   /** Stores the reports whose id is new; resolves to how many were stored and how many were already known. */
@@ -49,12 +48,12 @@ export function createTelemetryStore(options: TelemetryStoreOptions): TelemetryS
 
   return {
     append(reports): { accepted: number; duplicates: number } {
-      mkdirSync(dir, { recursive: true, mode: DIR_MODE });
+      mkdirSync(dir, { recursive: true, mode: PRIVATE_DIR_MODE });
       let accepted = 0;
       for (const report of reports) {
         if (known.has(report.id)) continue;
         rotateWhenFull(current, rotated, maxBytes);
-        appendFileSync(current, `${JSON.stringify(report)}\n`, { mode: FILE_MODE });
+        appendFileSync(current, `${JSON.stringify(report)}\n`, { mode: PRIVATE_FILE_MODE });
         known.add(report.id);
         accepted += 1;
       }

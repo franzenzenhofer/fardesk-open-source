@@ -13,9 +13,8 @@ extension FardeskAPI {
 
     /// The reports a machine holds, newest first.
     public func telemetry(since: Date? = nil, limit: Int? = nil, kind: TelemetryKind? = nil) async throws -> TelemetryList {
-        let sinceText = since.map { $0.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
-        let query = [("since", sinceText), ("limit", limit.map(String.init)), ("kind", kind?.rawValue)]
-            .compactMap { name, value in value.map { URLQueryItem(name: name, value: $0) } }
+        let sinceText = since.map(FardeskJSON.format)
+        let query = URLQueryItem.list([("since", sinceText), ("limit", limit.map(String.init)), ("kind", kind?.rawValue)])
         return try await send(APIRequest(method: .get, segments: ["v1", "telemetry"], query: query))
     }
 
@@ -52,17 +51,18 @@ extension FardeskAPI {
     }
 
     /// Sends a prompt to the coordinator session, starting it when none runs. The result holds its id.
-    public func askCoordinator(prompt: String) async throws -> ActionResult {
-        try await post(["v1", "coordinator"], CoordinatorRequest(prompt: prompt))
+    /// `clientMessageId`: the outbox id, the same on a resend, so a prompt whose answer was lost runs once (#325).
+    public func askCoordinator(prompt: String, clientMessageId: String?) async throws -> ActionResult {
+        try await post(["v1", "coordinator"], CoordinatorRequest(prompt: prompt, clientMessageId: clientMessageId))
     }
 
     public func registerDevice(_ request: DeviceRequest) async throws {
-        let _: OkResult = try await post(["v1", "devices"], request)
+        try await postOK(["v1", "devices"], request)
     }
 
     /// Hands the machine this phone's relay registration and key (feature `pushRelay`; the machine must be in relay mode).
     public func registerPushRelay(_ request: PushRelayRequest) async throws {
-        let _: OkResult = try await post(["v1", "push", "relay"], request)
+        try await postOK(["v1", "push", "relay"], request)
     }
 
     /// Ends that registration on the machine, which unregisters it at the relay.

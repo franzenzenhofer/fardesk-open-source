@@ -47,21 +47,15 @@ struct ComposerBar: View {
         }
     }
 
-    /// The message goes where the chat is: as the own answer of the open card, into a resumed chat, or as a reply.
+    /// The message goes where the chat is: as the own answer of the open card, into a resumed chat, or as a reply. The
+    /// app lock's send gate is asked on every path (`sendComposed`, #331).
     private func send(_ message: ComposerMessage, ownAnswer: OwnAnswer?) async -> Bool {
         voice.stop()
-        let outgoing = message.outgoing
-        if let ownAnswer, outgoing.attachments.isEmpty {
-            guard await BiometricGate.confirm(.send) else { return false }
-            return await model.sendOwnAnswer(ownAnswer, text: outgoing.text.trimmingCharacters(in: .whitespacesAndNewlines), in: ref)
-        }
-        // The Coordinator's own chat is never resumed as a plain chat (that copy would lack its tools): the message is
-        // queued like a reply, and its delivery asks the Coordinator, which continues the conversation, once it ended.
-        let onCoordinator = model.isCoordinator(ref)
-        let resumes = if case .resume = mode { !onCoordinator } else { false }
-        let result = resumes ? await model.resumeAndSend(outgoing, in: ref) : await model.submit(outgoing, to: ref)
+        let stopped = if case .resume = mode { true } else { false }
+        let target = ComposerTarget(ref: ref, stopped: stopped, ownAnswer: ownAnswer)
+        let result = await model.sendComposed(message.outgoing, to: target, gate: BiometricGate.confirm)
         // The Coordinator's screen stays: it shows the Coordinator's chat, also under the id a /clear gave it (#246).
-        if case .cleared(let fresh) = result, !onCoordinator { coordinator.selection = fresh }
+        if case .cleared(let fresh) = result, !model.isCoordinator(ref) { coordinator.selection = fresh }
         return result != .failed
     }
 

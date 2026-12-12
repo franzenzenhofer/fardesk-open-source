@@ -23,15 +23,24 @@ public struct RelaySetup: Sendable {
 public struct RelayReport: Equatable, Sendable {
     /// The computers that now push to this phone through the relay.
     public var registered: [String] = []
-    /// One line per computer that could not be set up, with the reason.
+    /// One line per computer that could not be set up, or per step of a turn-off that failed, with the reason.
     public var failures: [String] = []
+    /// A turn-off did not end everything yet: Retry finishes it (R09). The wish stays off either way.
+    public var cleanupPending = false
 
-    public init(registered: [String] = [], failures: [String] = []) {
+    public init(registered: [String] = [], failures: [String] = [], cleanupPending: Bool = false) {
         self.registered = registered
         self.failures = failures
+        self.cleanupPending = cleanupPending
     }
 
     public var succeeded: Bool { failures.isEmpty && !registered.isEmpty }
+
+    /// Takes in what retiring the registration of computer `name` did.
+    public mutating func add(_ outcome: RelayRetireOutcome, for name: String) {
+        failures += outcome.failureLines(for: name)
+        if !outcome.isComplete { cleanupPending = true }
+    }
 }
 
 public enum RelayPushPlan {

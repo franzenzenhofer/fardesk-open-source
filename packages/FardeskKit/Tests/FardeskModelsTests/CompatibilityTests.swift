@@ -15,8 +15,17 @@ struct CompatibilityTests {
 
     private static let futureValue = "from-the-future"
 
-    private static let allFixtures: [Fixture] = (try? FixtureCatalog.allFixtures()) ?? []
-    private static let decodableFixtures: [Fixture] = allFixtures.filter { !strictContracts.contains($0.contractName) }
+    /// No `try?`: a fixture folder that cannot be read fails the run instead of leaving both tests with zero cases.
+    private static func decodableFixtures() throws -> [Fixture] {
+        try FixtureCatalog.allFixtures().filter { !strictContracts.contains($0.contractName) }
+    }
+
+    /// The two tests below only say "does not throw", so they prove nothing when they get no cases.
+    @Test func theTolerantReadingTestsRunOnEveryContract() throws {
+        let fixtures = try Self.decodableFixtures()
+        #expect(fixtures.count >= 70, "the tolerant reading tests got \(fixtures.count) fixtures")
+        #expect(Set(fixtures.map(\.contractName)) == Set(FixtureCatalog.registry.keys).subtracting(Self.strictContracts))
+    }
 
     private func mutated(_ value: Any, _ change: (inout [String: Any]) -> Void) -> Any {
         if var object = value as? [String: Any] {
@@ -35,12 +44,12 @@ struct CompatibilityTests {
         _ = try codec(data)
     }
 
-    @Test(arguments: allFixtures)
+    @Test(arguments: try FixtureCatalog.allFixtures())
     func everyFixtureDecodesWithAnUnknownKeyAtEveryObjectLevel(fixture: Fixture) throws {
         try decode(fixture) { $0["addedByANewerDaemon"] = ["nested": 1, "list": [1, 2]] as [String: Any] }
     }
 
-    @Test(arguments: decodableFixtures)
+    @Test(arguments: try decodableFixtures())
     func everyFixtureDecodesWithUnknownEnumValues(fixture: Fixture) throws {
         try decode(fixture) { object in
             for key in Self.enumKeys where object[key] is String && !(key == "type" && fixture.contractName == "StreamEvent") { object[key] = Self.futureValue }
@@ -66,7 +75,7 @@ struct CompatibilityTests {
         let extra = #","features":["chat-image","something-new"],"update":{"state":"failed","message":"disk full","version":"4.3.0"}"#
         let machine = try JSONDecoder().decode(Machine.self, from: machineJSON(extra))
         #expect(machine.supports(.chatImage))
-        #expect(!machine.supports(.selfUpdate))
+        #expect(!machine.supports(.pushRelay))
         #expect(machine.features.contains("something-new"))
         #expect(machine.update?.state == .failed)
         #expect(machine.update?.message == "disk full")

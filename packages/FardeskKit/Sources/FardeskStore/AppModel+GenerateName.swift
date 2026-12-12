@@ -5,7 +5,7 @@ extension AppModel {
     /// Whether the Session sheet offers "Generate" next to the name: only a machine that announces "generate-name"
     /// (an unknown machine gets no button, a refused call is worse than a missing button).
     public func canGenerateName(on machineID: UUID) -> Bool {
-        (try? state.machine(id: machineID))?.machine?.supports(.generateName) == true
+        machineAnnounces(.generateName, on: machineID)
     }
 
     /// The Generate button: the machine names the chat "project: current task" and stores it for the user, then the

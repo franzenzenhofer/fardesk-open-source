@@ -27,22 +27,38 @@ final class Dictation {
         guard !isListening else { return }
         if let unclaimed = rescued { try? FileManager.default.removeItem(at: unclaimed) }
         rescued = nil
-        state.start(appendingTo: existing)
+        let attempt = state.start(appendingTo: existing)
         startedAt = Date()
         do {
-            session = try await Session.open(
+            let opened = try await Session.open(
                 recordsAudio: recordAudio,
-                onText: { [weak self] text, isFinal in self?.state.hear(text, isFinal: isFinal) },
+                onText: { [weak self] text, isFinal in self?.hear(text, isFinal: isFinal, attempt: attempt) },
                 onLevel: { [weak self] rms in self?.show(level: LevelHistory.level(rms: rms)) },
                 onFailure: { [weak self] message in
-                    Task { await self?.end(because: message) }
+                    Task { await self?.end(because: message, attempt: attempt) }
                 }
             )
+            guard state.isCurrent(attempt) else { return await discard(opened) }
+            session = opened
             watchAudioSession()
         } catch {
+            // Stopped while opening: the owner cancelled, the failure to open is not his to read.
+            guard state.isCurrent(attempt) else { return }
             startedAt = nil
             state.fail(Self.message(for: error))
         }
+    }
+
+    /// A stop came while the microphone was opening (#334): nothing owns this session, so the microphone, the audio
+    /// session and the transcriber end now instead of running with no recording on screen.
+    private func discard(_ opened: Session) async {
+        if let file = await opened.close() { try? FileManager.default.removeItem(at: file) }
+    }
+
+    /// Words of a session that is not the current start any more are not this recording's.
+    private func hear(_ text: String, isFinal: Bool, attempt: Int) {
+        guard state.isCurrent(attempt) else { return }
+        state.hear(text, isFinal: isFinal)
     }
 
     /// The meter samples the level every 40 ms (`LevelHistory`), so every buffer's level is kept as it is.
@@ -70,8 +86,8 @@ final class Dictation {
 
     /// The session ends on its own: the recording is closed and kept if it is usable, the words heard stay in the field,
     /// and the failure text shows. A late error after a normal stop finds nothing listening and changes nothing.
-    private func end(because message: String) async {
-        guard isListening else { return }
+    private func end(because message: String, attempt: Int? = nil) async {
+        guard isListening, attempt.map(state.isCurrent) ?? true else { return }
         let file = await stop()
         rescued = file
         state.fail(message)
@@ -190,15 +206,24 @@ private final class Session: @unchecked Sendable {
         return session
     }
 
-    /// Stops the microphone, lets the analyzer finish what it heard, and returns the recorded file.
+    /// Stops the microphone, lets the analyzer finish what it heard, and returns the recorded file. A finalizer that does
+    /// not end within `DictationDeadline.finishing` is cancelled (#416): the words heard so far stand.
     func close() async -> URL? {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         input.finish()
-        try? await analyzer.finalizeAndFinishThroughEndOfInput()
-        await results.value
+        let finished = await DictationDeadline.run(within: DictationDeadline.finishing) { await self.finalize() }
+        if !finished {
+            await analyzer.cancelAndFinishNow()
+            results.cancel()
+        }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         return sink?.finish()
+    }
+
+    private func finalize() async {
+        try? await analyzer.finalizeAndFinishThroughEndOfInput()
+        await results.value
     }
 
     private func startMicrophone(format: AVAudioFormat) throws {

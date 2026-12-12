@@ -16,6 +16,7 @@ struct NewSessionView: View {
     /// computer cannot list its folders.
     @State private var finder: FolderFinder?
     @State private var isCreating = false
+    @State private var creating: Task<Void, Never>?
     /// "Also open on the computer" (owner, 2026-11-24): on by default and remembered for the next new chat.
     @AppStorage("newSession.openOnComputer") private var openOnComputer = true
     /// The last choices per computer (`NewChatMemory`).
@@ -73,6 +74,7 @@ struct NewSessionView: View {
             .onChange(of: onlineMachines.map(\.id)) { selectMachine() }
             .task(id: draft.machineID) { await loadFolders() }
         }
+        .onDisappear { creating?.cancel() }
         #if os(macOS)
         .frame(minWidth: 480, idealWidth: 540, minHeight: 520, idealHeight: 640)
         #endif
@@ -112,8 +114,11 @@ struct NewSessionView: View {
     private func create() {
         guard let machineID = draft.machineID else { return }
         isCreating = true
-        Task {
-            guard await BiometricGate.confirm(.newSession) else {
+        // Kept so that closing the sheet while Face ID is up cancels it: no chat is created for a sheet that is gone.
+        creating = Task {
+            let confirmed = await BiometricGate.confirm(.newSession)
+            guard !Task.isCancelled else { return }
+            guard confirmed else {
                 isCreating = false
                 return
             }

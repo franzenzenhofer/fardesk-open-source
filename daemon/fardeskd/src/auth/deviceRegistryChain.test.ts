@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../test/support/env.js";
-import { MASTER_DEVICE_ID, createDeviceRegistry, pairingChain } from "./deviceRegistry.js";
+import { MASTER_DEVICE_ID, TOMBSTONE_RETENTION_MS, createDeviceRegistry, pairingChain } from "./deviceRegistry.js";
 import type { DeviceEntry, DeviceRegistry } from "./deviceRegistry.js";
 
 const NODE = { stableId: "node-p", tags: [] };
@@ -104,6 +104,26 @@ describe("revoking the chain (SEC-04)", () => {
     const { phone } = family(registry);
     registry.logout(phone.id);
     expect(activeNames(registry)).toEqual(["Laptop", "Tablet", "Watch", "Studio"]);
+  });
+});
+
+describe("old tombstones at start", () => {
+  it("keeps signed-out devices past the retention time while a device they paired is active, so revoking the root still reaches it", () => {
+    const { path } = rig();
+    let now = new Date("2026-12-01T10:00:00.000Z");
+    const open = (): DeviceRegistry => createDeviceRegistry({ path, now: () => now });
+    const first = open();
+    const phone = first.issue("Phone", "100.64.0.2", NODE, MASTER_DEVICE_ID).device;
+    const laptop = first.issue("Laptop", "100.64.0.3", NODE, phone.id).device;
+    const tablet = first.issue("Tablet", "100.64.0.4", NODE, laptop.id).device;
+    first.issue("Watch", "100.64.0.5", NODE, tablet.id);
+    const studio = first.issue("Studio", "100.64.0.6", NODE, MASTER_DEVICE_ID).device;
+    for (const id of [laptop.id, tablet.id, studio.id]) first.logout(id);
+    now = new Date(now.getTime() + TOMBSTONE_RETENTION_MS + 1000);
+    const reopened = open();
+    expect(fileEntries(path).map((entry) => entry.name)).toEqual(["Phone", "Laptop", "Tablet", "Watch"]);
+    expect(reopened.revoke(phone.id, null).chained.map((entry) => entry.name)).toEqual(["Watch"]);
+    expect(activeNames(open())).toEqual([]);
   });
 });
 

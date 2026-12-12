@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_TAILNET_TIMING, pauseUnless, untilAddressLost, waitForAddress } from "./addressWatch.js";
+import { DEFAULT_TAILNET_TIMING, LOST_AFTER_FAILED_PROBES, pauseUnless, untilAddressLost, waitForAddress } from "./addressWatch.js";
 import type { AddressWatch } from "./addressWatch.js";
 import type { TailscaleState } from "./tailscale.js";
 
@@ -76,6 +76,21 @@ describe("untilAddressLost", () => {
     const { watch, lines } = rig((call) => (call < 2 ? running("100.64.0.4") : { kind: "stopped" }));
     await untilAddressLost("100.64.0.4", watch);
     expect(lines).toEqual(["tailnet address 100.64.0.4 is gone: stopped"]);
+  });
+
+  it("keeps waiting when single failed probes fall between good ones", async () => {
+    const answers: TailscaleState[] = [{ kind: "unreachable" }, running("100.64.0.4"), { kind: "no-address", backend: "Starting" }, running("100.64.0.4"), running("100.64.0.5")];
+    const { watch, lines } = rig((call) => answers[call] ?? running("100.64.0.5"));
+    await untilAddressLost("100.64.0.4", watch);
+    expect(lines).toEqual(["tailnet address changed from 100.64.0.4 to 100.64.0.5"]);
+  });
+
+  it(`reports the address lost after ${LOST_AFTER_FAILED_PROBES} failed probes in a row, asking again sooner than the recheck`, async () => {
+    const { watch, lines, pauses } = rig((call) => (call === 0 ? running("100.64.0.4") : { kind: "unreachable" }), { ...DEFAULT_TAILNET_TIMING });
+    await untilAddressLost("100.64.0.4", watch);
+    expect(lines).toEqual(["tailnet address 100.64.0.4 is gone: stopped"]);
+    const retries = Array.from({ length: LOST_AFTER_FAILED_PROBES - 1 }, () => DEFAULT_TAILNET_TIMING.initialMs);
+    expect(pauses).toEqual([DEFAULT_TAILNET_TIMING.recheckMs, DEFAULT_TAILNET_TIMING.recheckMs, ...retries]);
   });
 
   it("returns without a line when told to stop", async () => {

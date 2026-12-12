@@ -15,8 +15,8 @@ export const coordinatorStateSchema = z.object({ sessionId: z.string().min(1).nu
 
 /** `attachments`: ids from `POST /v1/sessions/:id/attachments` on that same session; their paths are appended to the text. `clientMessageId`: kept by the app on a resend; the daemon delivers a repeated id once and answers the repeat like the first time. */
 export const messageRequestSchema = z.object({ text: z.string().min(1), attachments: z.array(z.string().min(1)).optional(), clientMessageId: z.string().min(1).max(100).optional() });
-/** `closeTab: true` also closes the terminal pane or tab the session runs in. The whole body may be left out (= false). */
 export const ghosttyProbeResultSchema = z.object({ ghosttyAutomation: ghosttyAutomationSchema });
+/** `closeTab: true` also closes the terminal pane or tab the session runs in. The whole body may be left out (= false). */
 export const killRequestSchema = z.object({ closeTab: z.boolean() });
 export const closedTargetSchema = z.enum(["pane", "tab", "none"]);
 export const killResultSchema = z.object({ ok: z.literal(true), closed: closedTargetSchema });
@@ -76,7 +76,8 @@ export const newSessionRequestSchema = z.object({
   /** The id of the agent that runs the chat (one of the machine's agents with the capability "start"). Omitted = the machine's default agent, Claude. */
   agent: agentSchema.optional(),
 });
-export const coordinatorRequestSchema =z.object({ prompt: z.string().min(1) });
+/** `clientMessageId` (optional, #325): the app's outbox id, the same on a resend; a repeated id runs the prompt once and answers like the first time. */
+export const coordinatorRequestSchema = z.object({ prompt: z.string().min(1), clientMessageId: z.string().min(1).max(100).optional() });
 export const deviceRequestSchema = z.object({
   apnsToken: z.string().regex(/^[0-9a-f]{64,200}$/),
   environment: apnsEnvironmentSchema,

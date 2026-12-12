@@ -54,18 +54,14 @@ export async function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function waitUntilAsync(check: () => Promise<boolean>, timeoutMs = DEFAULT_WAIT_MS): Promise<void> {
+/** The one wait loop of the tests: polls `check` (sync or async) until it is true; throws when `timeoutMs` passes first. */
+export async function waitUntil(check: () => boolean | Promise<boolean>, timeoutMs = DEFAULT_WAIT_MS): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!(await check())) {
-    if (Date.now() > deadline) throw new Error(`waitUntilAsync timed out after ${timeoutMs} ms`);
-    await sleep(WAIT_STEP_MS);
-  }
-}
-
-export async function waitUntil(check: () => boolean, timeoutMs = DEFAULT_WAIT_MS): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
     if (Date.now() > deadline) throw new Error(`waitUntil timed out after ${timeoutMs} ms`);
     await sleep(WAIT_STEP_MS);
   }
 }
+
+/** `waitUntil` for an async check (the name many suites import). */
+export const waitUntilAsync = async (check: () => Promise<boolean>, timeoutMs = DEFAULT_WAIT_MS): Promise<void> => waitUntil(check, timeoutMs);

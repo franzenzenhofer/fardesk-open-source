@@ -75,6 +75,13 @@ extension Outbox {
         set(id, waitsForTurn ? .sent : .delivered, at: date)
     }
 
+    /// True while attempt `attempt` of the message still owns it: it is sending and nothing over the stream settled it
+    /// (held, not sent on the owner's answer, sent, its row arrived). Only then may that attempt's failure change it (#326).
+    func attemptRuns(_ id: UUID, attempt: Int) -> Bool {
+        guard let message = messages.first(where: { $0.id == id }) else { return false }
+        return message.attempts == attempt && message.state == .sending && !message.notSentOnAnswer
+    }
+
     /// A message the computer did not send on the owner's answer goes again as a new message (a new client message id):
     /// for the computer it is not a repeat of the one it already settled, so it asks again while the chat is still idle.
     mutating func prepareResend(_ id: UUID) {

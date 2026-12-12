@@ -24,8 +24,11 @@ const fileSchema = z.strictObject({
 export type AttentionDismissals = {
   isDismissed(sessionId: string, attentionId: string): boolean;
   dismiss(sessionId: string, attentionId: string): void;
-  /** Keeps only the dismissals whose wait goes on: `current` gives each listed chat's attention id now (undefined: none). */
-  keepCurrent(current: ReadonlyMap<string, string | undefined>): void;
+  /**
+   * Keeps only the dismissals whose wait goes on: `current` gives each listed chat's attention id now (undefined: none).
+   * A chat in `present` that is missing from `current` exists but could not be read this time: its dismissal stays.
+   */
+  keepCurrent(current: ReadonlyMap<string, string | undefined>, present: ReadonlySet<string>): void;
 };
 
 export function createAttentionDismissals(path: string): AttentionDismissals {
@@ -45,8 +48,9 @@ export function createAttentionDismissals(path: string): AttentionDismissals {
       while (next.size > MAX_DISMISSALS) next.delete(next.keys().next().value ?? "");
       save(next);
     },
-    keepCurrent(current): void {
-      const next = new Map([...byChat].filter(([sessionId, attentionId]) => current.get(sessionId) === attentionId));
+    keepCurrent(current, present): void {
+      const goesOn = (sessionId: string, attentionId: string): boolean => (current.has(sessionId) ? current.get(sessionId) === attentionId : present.has(sessionId));
+      const next = new Map([...byChat].filter(([sessionId, attentionId]) => goesOn(sessionId, attentionId)));
       if (next.size !== byChat.size) save(next);
     },
   };

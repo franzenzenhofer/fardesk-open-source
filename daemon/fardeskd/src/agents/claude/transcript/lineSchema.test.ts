@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { at, parseObject, readFixture } from "../../../../test/support/transcriptLines.js";
 import { createParseStats, parseLine } from "./lineSchema.js";
+import type { InvalidLine } from "./lineSchema.js";
 
 const BASE = { uuid: "u1", timestamp: at(1), cwd: "/w" };
 
@@ -122,6 +123,12 @@ describe("parseLine", () => {
     expect(parseObject({ type: "permission-mode", permissionMode: "plan" })).toEqual({ type: "permission-mode", permissionMode: "plan" });
   });
 
+  it("reads a timestamp with a UTC offset and keeps it as the UTC time the contract carries", () => {
+    const line = parseObject({ type: "assistant", uuid: "a", timestamp: "2026-12-10T10:00:00+01:00", message: { content: "hi" } });
+    expect(line).toMatchObject({ type: "assistant", timestamp: "2026-12-10T09:00:00.000Z" });
+    expect(parseObject({ type: "assistant", uuid: "a", timestamp: at(1), message: { content: "hi" } })).toMatchObject({ timestamp: at(1) });
+  });
+
   describe("returns null and counts", () => {
     it("blank lines", () => {
       const stats = createParseStats();
@@ -152,6 +159,19 @@ describe("parseLine", () => {
         expect(stats).toEqual({ parsed: 0, blank: 0, invalid: 0, skipped: 1 });
       },
     );
+  });
+
+  it("says for each invalid line its type and the first problem, so a dropped line can be logged", () => {
+    const reports: InvalidLine[] = [];
+    const report = (line: InvalidLine): void => { reports.push(line); };
+    parseLine('{"type":"user","uuid":"u"', createParseStats(), report);
+    parseLine('{"type":"ai-title","aiTitle":""}', createParseStats(), report);
+    parseLine(JSON.stringify({ type: "ai-title", aiTitle: "t" }), createParseStats(), report);
+    parseLine(JSON.stringify({ type: "mode", uuid: "x" }), createParseStats(), report);
+    expect(reports).toEqual([
+      { type: null, problem: "not a JSON object with a type" },
+      { type: "ai-title", problem: expect.stringContaining("aiTitle") as string },
+    ]);
   });
 
   it("counts parsed lines and works without a stats object", () => {

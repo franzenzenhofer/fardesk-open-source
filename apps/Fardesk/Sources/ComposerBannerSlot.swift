@@ -27,7 +27,7 @@ struct ComposerBannerSlot: View {
                 .font(.title3)
                 .foregroundStyle(.secondary)
                 .buttonStyle(.plain)
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: Metrics.touchTarget, minHeight: Metrics.touchTarget)
                 .contentShape(.rect)
                 .accessibilityIdentifier("composer-banner-close")
         }

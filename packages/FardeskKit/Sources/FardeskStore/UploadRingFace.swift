@@ -3,7 +3,7 @@ import Foundation
 /// What the upload ring of a picture draws (chat feel spec 5.2): one arc on a faint track, from the first frame to the
 /// last, so nothing is swapped and nothing jumps.
 ///
-/// While the total is unknown the arc has a fixed length and turns, one turn a second (the speed of `Motion.turn`).
+/// While the total is unknown the arc has a fixed length and turns, one turn a second (the speed of `Motion.turnAngle`).
 /// Once the total is known the arc runs on at that speed to the top of the ring and stops there, never turning back,
 /// while its length moves from what it shows to the share sent. The app moves the length with the progress preset
 /// (0.2 s), which always starts from the value drawn now, so quick updates never jump.

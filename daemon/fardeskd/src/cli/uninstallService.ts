@@ -100,16 +100,40 @@ const positivePid = (text: string | null | undefined): number | null => {
 };
 
 const LIVE_STATES = ["active", "activating", "deactivating", "reloading"];
+/** What launchctl print writes (exit 113) for a label that is not loaded; every other failure says nothing about the agent. */
+const LAUNCHD_GONE = "Could not find service";
+
+/**
+ * launchctl print of the agent; null only when launchd says the label is not loaded. A timeout, an unreachable domain or
+ * a refused call throws: taken for "stopped", it let the uninstall remove the program under a running daemon (DSC-9).
+ */
+async function launchdPrint(deps: RealServiceDeps, unit: ServiceUnit): Promise<string | null> {
+  try {
+    return await deps.run("launchctl", ["print", `gui/${deps.uid}/${unit.name}`]);
+  } catch (error) {
+    if ((error as Error).message.includes(LAUNCHD_GONE)) return null;
+    throw new FardeskError("internal", `launchctl cannot say whether ${unit.name} runs: ${(error as Error).message}`);
+  }
+}
+
+/**
+ * One property of the systemd unit. systemctl show answers a unit that is not loaded with exit 0 ("inactive", MainPID 0),
+ * so every failure (no user bus, a timeout, a refused call) says nothing about the unit and throws, like launchdPrint (DSC-9).
+ */
+async function systemdShow(deps: RealServiceDeps, unit: ServiceUnit, property: string): Promise<string> {
+  try {
+    return (await deps.run("systemctl", ["--user", "show", `--property=${property}`, "--value", unit.name])).trim();
+  } catch (error) {
+    throw new FardeskError("internal", `systemctl cannot say whether ${unit.name} runs: ${(error as Error).message}`);
+  }
+}
 
 /** What launchctl or systemctl says about one unit: its process id and whether it is stopped. */
 function unitQueries(deps: RealServiceDeps): { pid: (unit: ServiceUnit) => Promise<number | null>; stopped: (unit: ServiceUnit) => Promise<boolean> } {
-  const launchdPrint = async (unit: ServiceUnit): Promise<string | null> => answer(deps.run, "launchctl", ["print", `gui/${deps.uid}/${unit.name}`]);
-  const systemdShow = async (unit: ServiceUnit, property: string): Promise<string> =>
-    ((await answer(deps.run, "systemctl", ["--user", "show", `--property=${property}`, "--value", unit.name])) ?? "").trim();
   return {
     pid: async (unit) =>
-      unit.manager === "launchd" ? positivePid(/^\s*pid = (\d+)/m.exec((await launchdPrint(unit)) ?? "")?.[1]) : positivePid(await systemdShow(unit, "MainPID")),
-    stopped: async (unit) => (unit.manager === "launchd" ? (await launchdPrint(unit)) === null : !LIVE_STATES.includes(await systemdShow(unit, "ActiveState"))),
+      unit.manager === "launchd" ? positivePid(/^\s*pid = (\d+)/m.exec((await launchdPrint(deps, unit)) ?? "")?.[1]) : positivePid(await systemdShow(deps, unit, "MainPID")),
+    stopped: async (unit) => (unit.manager === "launchd" ? (await launchdPrint(deps, unit)) === null : !LIVE_STATES.includes(await systemdShow(deps, unit, "ActiveState"))),
   };
 }
 

@@ -2,6 +2,7 @@
 // to the agent that owns it, and puts the capability gate in front of the service actions. Nothing here names an agent.
 import type { Services } from "../service/types.js";
 import type { ACTION_CAPABILITY } from "./capabilities.js";
+import { errorMessage } from "../core/errors.js";
 import { gate } from "./gate.js";
 import { AGENT_ADAPTERS, agentForStart } from "./registry.js";
 import type { AgentAdapter, AgentDescriptor, AgentHost, AgentHostRuntime, AgentRuntime, AgentSource, ModelAsk } from "./types.js";
@@ -45,7 +46,7 @@ async function startOne(host: AgentHost, adapter: AgentAdapter): Promise<Started
 async function closeAll(started: readonly StartedAgent[], host: AgentHost): Promise<void> {
   for (const agent of started.toReversed()) {
     await agent.runtime.close().catch((error: unknown) => {
-      host.log.error("agent_close_failed", { agent: agent.descriptor.id, error: error instanceof Error ? error.message : String(error) });
+      host.log.error("agent_close_failed", { agent: agent.descriptor.id, error: errorMessage(error) });
     });
   }
 }
@@ -58,20 +59,22 @@ async function startOptional(host: AgentHost, adapter: AgentAdapter): Promise<St
   try {
     return await startOne(host, adapter);
   } catch (error) {
-    host.log.error("agent_start_failed", { agent: adapter.descriptor.id, error: error instanceof Error ? error.message : String(error) });
+    host.log.error("agent_start_failed", { agent: adapter.descriptor.id, error: errorMessage(error) });
     return [];
   }
 }
 
 /** Creates the runtime of every adapter. One that finds nothing here (null) is skipped. The default agent failing (a config that cannot work) stops the start: what was built is closed and the error reaches the caller, never a daemon that runs without the agent it was set up for. Any other agent that fails is logged (`agent_start_failed`) and skipped. */
 export async function startAgents(host: AgentHost, adapters: readonly AgentAdapter[] = AGENT_ADAPTERS): Promise<Agents> {
-  const started: StartedAgent[] = [];
   const main = defaultAdapterOf(adapters);
-  try {
-    for (const adapter of adapters) started.push(...(await (adapter === main ? startOne(host, adapter) : startOptional(host, adapter))));
-  } catch (error) {
+  // side by side, kept in registry order: an adapter asks its program's version (up to the command deadline) before
+  // its runtime exists, and one that hangs must not hold up the others and the daemon's start once more each
+  const results = await Promise.allSettled(adapters.map(async (adapter) => (adapter === main ? startOne(host, adapter) : startOptional(host, adapter))));
+  const started = results.flatMap((result) => (result.status === "fulfilled" ? result.value : []));
+  const failed = results.find((result) => result.status === "rejected");
+  if (failed !== undefined) {
     await closeAll(started, host);
-    throw error;
+    throw failed.reason;
   }
   const hostRuntime = (): AgentHostRuntime | undefined => started.find((agent) => agent.runtime.host !== undefined)?.runtime.host;
   const owner = (sessionId: string): StartedAgent | undefined => started.find((agent) => agent.runtime.source.find(sessionId) !== undefined);

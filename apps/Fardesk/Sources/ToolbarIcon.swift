@@ -8,7 +8,7 @@ struct ToolbarIcon: View {
 
     var body: some View {
         Image(systemName: systemName)
-            .frame(width: 44, height: 44)
+            .frame(width: Metrics.touchTarget, height: Metrics.touchTarget)
             .contentShape(.rect)
     }
 }

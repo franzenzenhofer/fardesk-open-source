@@ -72,7 +72,9 @@ private struct OkLiteral: Encodable {
     let ok = true
 }
 
-/// Any failure as the contract error body: the daemon's own for server errors, `internal` otherwise.
+/// Any failure as the contract error body: the daemon's code for server errors, `machine_offline` for a machine that
+/// could not be reached, `internal` otherwise. The words are the app's (`ErrorText.detail`), so the CLI says what the app
+/// says, the Tailscale notice included.
 extension ErrorRenderer {
     public static func render(_ error: any Error, machine: String?, options: RenderOptions) throws -> String {
         let prefix = machine.map { "\($0): " } ?? ""
@@ -81,11 +83,14 @@ extension ErrorRenderer {
             if options.format == .human { return "error: " + prefix + error.localizedDescription }
             return try render(ErrorResponse(error: ErrorBody(code: code, message: prefix + error.localizedDescription)), options: options)
         }
-        var body = ErrorBody(code: .internal, message: error.localizedDescription)
-        if case .server(_, let response)? = error as? FardeskAPIError { body = response.error }
-        return try render(
-            ErrorResponse(error: ErrorBody(code: body.code, message: prefix + body.message)),
-            options: options
-        )
+        return try render(ErrorResponse(error: ErrorBody(code: code(of: error), message: prefix + ErrorText.detail(error))), options: options)
+    }
+
+    private static func code(of error: any Error) -> ErrorCode {
+        switch error as? FardeskAPIError {
+        case .server(_, let response)?: response.error.code
+        case .transport?: .machineOffline
+        case .insecureAddress?, .decoding?, nil: .internal
+        }
     }
 }

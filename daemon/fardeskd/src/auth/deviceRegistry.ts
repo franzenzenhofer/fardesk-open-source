@@ -77,10 +77,24 @@ const isActive = (entry: DeviceEntry): boolean => entry.revokedAt === null;
 
 type Store = { all: () => DeviceEntry[]; add: (entry: DeviceEntry) => void; update: (entry: DeviceEntry) => void; persist: () => void };
 
+/**
+ * The ids an active device descends from through `pairedBy`: a revoke of one of them must still reach it, so these
+ * tombstones stay however old they are. A visited set ends a corrupt file whose `pairedBy` ids form a loop.
+ */
+function ancestorsOfActive(entries: readonly DeviceEntry[]): Set<string> {
+  const parentOf = new Map(entries.map((entry) => [entry.id, entry.pairedBy]));
+  const ancestors = new Set<string>();
+  for (const entry of entries.filter(isActive)) {
+    for (let parent = entry.pairedBy; parent !== undefined && !ancestors.has(parent); parent = parentOf.get(parent)) ancestors.add(parent);
+  }
+  return ancestors;
+}
+
 function openStore({ path, now }: DeviceRegistryOptions): Store {
   const loaded = readJsonState(path, fileSchema, "device registry", { devices: [] }).devices;
   const cutoff = now().getTime() - TOMBSTONE_RETENTION_MS;
-  let devices = loaded.filter((entry) => entry.revokedAt === null || Date.parse(entry.revokedAt) > cutoff);
+  const ancestors = ancestorsOfActive(loaded);
+  let devices = loaded.filter((entry) => entry.revokedAt === null || Date.parse(entry.revokedAt) > cutoff || ancestors.has(entry.id));
   const persist = (): void => {
     writeJsonState(path, { devices });
   };
@@ -88,8 +102,10 @@ function openStore({ path, now }: DeviceRegistryOptions): Store {
   return {
     all: () => devices,
     add(entry): void {
-      devices = [...devices, entry];
-      persist();
+      // Written first: a device whose write failed must not be active in memory with a token nobody holds.
+      const next = [...devices, entry];
+      writeJsonState(path, { devices: next });
+      devices = next;
     },
     update(entry): void {
       devices = devices.map((existing) => (existing.id === entry.id ? entry : existing));

@@ -6,7 +6,7 @@ import { mkdirSync, readdirSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { makeTempDir } from "../../../../test/support/env.js";
+import { makeTempDir, sleep } from "../../../../test/support/env.js";
 import { removeDeadTestSockets } from "../../../../test/support/staleTestSockets.js";
 import { writeWrapper } from "../../../../test/support/terminals.js";
 import { listAllPanes } from "./tmux.js";
@@ -50,7 +50,7 @@ describe("the scan for tmux servers", () => {
     const accepts = async (path: string): Promise<boolean> => {
       inFlight += 1;
       most = Math.max(most, inFlight);
-      await new Promise((resolve) => setTimeout(resolve, 1));
+      await sleep(1);
       inFlight -= 1;
       return path.endsWith("0");
     };

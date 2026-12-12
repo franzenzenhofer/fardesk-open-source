@@ -1,4 +1,6 @@
 import type { StreamEvent } from "../contract/schema.js";
+import { createLogger, stderrSink } from "./log.js";
+import type { Logger } from "./log.js";
 
 export type BusListener = (event: StreamEvent) => void;
 
@@ -7,11 +9,19 @@ export type Bus = {
   subscribe(listener: BusListener): () => void;
 };
 
-export function createBus(): Bus {
+/** `log`: where a listener that throws is reported; absent, the process's standard error. */
+export function createBus(log: Logger = createLogger(stderrSink, () => new Date())): Bus {
   const listeners = new Set<BusListener>();
   return {
     publish(event): void {
-      for (const listener of listeners) listener(event);
+      // One broken listener must neither keep the event from the others nor fail the code that published it (#291).
+      for (const listener of listeners) {
+        try {
+          listener(event);
+        } catch (error) {
+          log.error("bus_listener_failed", { event: event.type, error: String(error) });
+        }
+      }
     },
     subscribe(listener): () => void {
       listeners.add(listener);

@@ -80,17 +80,19 @@ struct EventsCommand: AsyncParsableCommand {
     func run(context: CLIContext) async throws {
         let workspace = try await Workspace.open(context: context, format: output.format)
         let start = try SinceOption.parse(since, now: context.now())
-        var shown = visible(try await workspace.collectReports(machine: target.machine, since: start, limit: limit, kind: nil))
+        let first = try await workspace.collectReports(machine: target.machine, since: start, limit: limit, kind: nil)
+        var shown = visible(first.found)
         let initial = Array(shown.reversed())
-        if !initial.isEmpty || !follow { workspace.print(try EventsRenderer.render(initial, options: workspace.options)) }
-        guard follow else { return }
+        guard follow else { return try first.asked.finish { workspace.print(try EventsRenderer.render(initial, options: workspace.options)) } }
+        if !initial.isEmpty { workspace.print(try EventsRenderer.render(initial, options: workspace.options)) }
+        // A follow outlives a machine that sleeps for a while: its failures are reported on stderr and it goes on.
         var seen = Set(shown.map(\.report.id))
         let deadline = timeout.map { ContinuousClock.now + .seconds($0) }
         while deadline.map({ ContinuousClock.now < $0 }) ?? true {
             try await Task.sleep(for: Self.pollInterval)
             // Always from the start time: a report an app queued while offline arrives long after its `at`, and a
             // moving "newest" cursor would have skipped it. `seen` keeps what was printed from printing twice.
-            shown = visible(try await workspace.collectReports(machine: target.machine, since: start, limit: limit, kind: nil))
+            shown = visible(try await workspace.collectReports(machine: target.machine, since: start, limit: limit, kind: nil).found)
             let fresh = shown.filter { seen.insert($0.report.id).inserted }.reversed() as [FoundReport]
             if !fresh.isEmpty { workspace.print(try EventsRenderer.renderFollowed(fresh, options: workspace.options)) }
         }

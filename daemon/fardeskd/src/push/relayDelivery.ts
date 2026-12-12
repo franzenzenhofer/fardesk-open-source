@@ -28,6 +28,8 @@ export type ForbiddenStreaks = {
   record(relayId: string, nowMs: number): boolean;
   /** Ends the streak (the relay accepted a push, or the registration is gone). */
   clear(relayId: string): void;
+  /** Ends the streaks of every registration not in `relayIds` (the ones still registered). */
+  retain(relayIds: readonly string[]): void;
 };
 
 export function createForbiddenStreaks(): ForbiddenStreaks {
@@ -39,6 +41,9 @@ export function createForbiddenStreaks(): ForbiddenStreaks {
       return streak.count + 1 >= FORBIDDEN_STREAK_LIMIT && nowMs - streak.firstAtMs > FORBIDDEN_STREAK_MIN_MS;
     },
     clear: (relayId): void => { streaks.delete(relayId); },
+    retain(relayIds): void {
+      for (const relayId of streaks.keys()) if (!relayIds.includes(relayId)) streaks.delete(relayId);
+    },
   };
 }
 
@@ -94,10 +99,16 @@ async function deliverToRelay(channel: RelayChannel, log: Logger, device: RelayD
   }
 }
 
+/** The one rule of who gets a push, direct or through the relay: a device that wants its type; every device when `type` is null. */
+export const wantsType = (device: { notifications: readonly NotificationType[] }, type: NotificationType | null): boolean =>
+  type === null || device.notifications.includes(type);
+
 /** The deliveries of one notification to the relay phones that want its type (every phone when `type` is null). */
 export function relayDeliveries(channel: RelayChannel, log: Logger, type: NotificationType | null, notification: ApnsNotification): Delivery[] {
-  return channel.devices
-    .list()
-    .filter((device) => type === null || device.notifications.includes(type))
+  const devices = channel.devices.list();
+  // A registration removed anywhere (a revoke, a 410) takes its 403 streak with it.
+  streaksFor(channel).retain(devices.map((device) => device.relayId));
+  return devices
+    .filter((device) => wantsType(device, type))
     .map((device) => async (): Promise<boolean> => deliverToRelay(channel, log, device, notification));
 }

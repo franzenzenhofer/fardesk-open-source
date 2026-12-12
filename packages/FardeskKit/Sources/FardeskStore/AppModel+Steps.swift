@@ -2,6 +2,46 @@ import FardeskClient
 import FardeskModels
 import Foundation
 
+/// The starts that act on one chat and answer with the session to open: the words of each step and its call.
+enum ChatStart: Hashable, Sendable {
+    case resume, takeover, clear, fork, compact
+
+    struct Key: Hashable, Sendable {
+        let ref: SessionRef
+        let kind: ChatStart
+    }
+
+    var action: String {
+        switch self {
+        case .resume: "resume the chat"
+        case .takeover: "take over the chat"
+        case .clear: "clear the chat"
+        case .fork: "fork the chat"
+        case .compact: "compact the chat"
+        }
+    }
+
+    var intro: String {
+        switch self {
+        case .resume: "Resuming the chat"
+        case .takeover: "Taking over the chat"
+        case .clear: "Clearing the context"
+        case .fork: "Forking the chat"
+        case .compact: "Writing a summary"
+        }
+    }
+
+    func call(on service: any FardeskService, sessionID: String) async throws -> ActionResult {
+        switch self {
+        case .resume: try await service.resume(sessionID: sessionID)
+        case .takeover: try await service.takeover(sessionID: sessionID)
+        case .clear: try await service.clear(sessionID: sessionID)
+        case .fork: try await service.fork(sessionID: sessionID)
+        case .compact: try await service.compact(sessionID: sessionID)
+        }
+    }
+}
+
 /// Actions that start or move a session, with the visible step list in that session's feed.
 extension AppModel {
     /// The first request for a feed asks for this many rows only; older rows come when the user scrolls up.
@@ -43,25 +83,24 @@ extension AppModel {
     // MARK: Starting and moving sessions
 
     /// "Resume" and the like: the steps show on the session you are in, then the new session opens.
-    public func resume(_ ref: SessionRef) async -> SessionRef? {
-        let id = ref.sessionID
-        return try? await runStart(origin: ref, action: "resume the chat", intro: "Resuming the chat") { try await $0.resume(sessionID: id) }.get()
-    }
+    public func resume(_ ref: SessionRef) async -> SessionRef? { await start(.resume, ref) }
 
-    public func takeover(_ ref: SessionRef) async -> SessionRef? {
-        let id = ref.sessionID
-        return try? await runStart(origin: ref, action: "take over the chat", intro: "Taking over the chat") { try await $0.takeover(sessionID: id) }.get()
-    }
+    public func takeover(_ ref: SessionRef) async -> SessionRef? { await start(.takeover, ref) }
 
     /// Starts a fresh conversation (`/clear`); the result is the session to open.
-    public func clear(_ ref: SessionRef) async -> SessionRef? {
-        let id = ref.sessionID
-        return try? await runStart(origin: ref, action: "clear the chat", intro: "Clearing the context") { try await $0.clear(sessionID: id) }.get()
-    }
+    public func clear(_ ref: SessionRef) async -> SessionRef? { await start(.clear, ref) }
 
-    public func fork(_ ref: SessionRef) async -> SessionRef? {
+    public func fork(_ ref: SessionRef) async -> SessionRef? { await start(.fork, ref) }
+
+    /// Starts `kind` on the chat `ref` and returns the session to open. Nil when it failed: `runStart` already shows the
+    /// failed step with Try again, so nothing is lost here. Nil too while the same start of the same chat still runs (a
+    /// double tap sends one request).
+    func start(_ kind: ChatStart, _ ref: SessionRef) async -> SessionRef? {
+        let key = ChatStart.Key(ref: ref, kind: kind)
+        guard chatStarts.begin(key) else { return nil }
+        defer { chatStarts.end(key) }
         let id = ref.sessionID
-        return try? await runStart(origin: ref, action: "fork the chat", intro: "Forking the chat") { try await $0.fork(sessionID: id) }.get()
+        return try? await runStart(origin: ref, action: kind.action, intro: kind.intro) { try await kind.call(on: $0, sessionID: id) }.get()
     }
 
     public func newSession(_ request: NewSessionRequest, on machineID: UUID) async -> SessionRef? {

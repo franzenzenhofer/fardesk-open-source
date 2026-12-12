@@ -102,6 +102,7 @@ export function createHub(config: Config, services: Services, log?: Logger, tail
     machineNames: () => [config.name, ...monitors.keys()],
     close(): void {
       messages.close();
+      fanOut.close();
       for (const monitor of monitors.values()) monitor.close();
     },
   };

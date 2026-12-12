@@ -7,7 +7,7 @@ struct PauseMenu: View {
     @Environment(SharedClock.self) private var clock
 
     var body: some View {
-        let paused = PausePresentation.label(pausedUntil: model.pausedUntil, now: clock.now)
+        let paused = PausePresentation.label(in: model.state, now: clock.now)
         Menu {
             if let paused { Text(paused) }
             Button(PausePresentation.oneHourTitle, systemImage: "bell.slash") { pause(PausePresentation.oneHour) }

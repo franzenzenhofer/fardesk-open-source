@@ -46,13 +46,30 @@ export async function waitForAddress(watch: AddressWatch): Promise<string | null
   return null;
 }
 
-/** Returns when `address` is no longer the tailnet address (one log line says how), or when told to stop. */
+/**
+ * A probe fails now and then (a slow CLI that hits its deadline, a short restart of Tailscale). Closing the listener
+ * cuts every stream, so the address counts as gone only after this many failed probes in a row.
+ */
+export const LOST_AFTER_FAILED_PROBES = 3;
+
+/**
+ * Returns when `address` is no longer the tailnet address (one log line says how), or when told to stop. Another
+ * running address counts at once; a failed probe is asked again after `initialMs` until the limit is reached.
+ */
 export async function untilAddressLost(address: string, watch: AddressWatch): Promise<void> {
+  let failed = 0;
   for (;;) {
-    await watch.pause(watch.timing.recheckMs);
+    await watch.pause(failed === 0 ? watch.timing.recheckMs : watch.timing.initialMs);
     if (watch.stopped()) return;
     const state = await watch.probe();
-    if (state.kind === "running" && state.address === address) continue;
+    if (state.kind === "running" && state.address === address) {
+      failed = 0;
+      continue;
+    }
+    if (state.kind !== "running") {
+      failed += 1;
+      if (failed < LOST_AFTER_FAILED_PROBES) continue;
+    }
     watch.log(state.kind === "running" ? `tailnet address changed from ${address} to ${state.address}` : `tailnet address ${address} is gone: ${stateLabel(state)}`);
     return;
   }

@@ -38,12 +38,18 @@ public enum PairOtherDevicePhase: Equatable, Sendable {
         case .open: .showing(link: link, expiresAt: status.expiresAt ?? expiresAt)
         case .paired: .paired(deviceName: status.paired?.deviceName ?? "A device")
         case .locked: .ended("5 wrong codes were sent. The code is closed. Open it again.")
-        case .expired: .ended("The 2 minutes are over. Open it again.")
+        case .expired: .ended("The \(window) are over. Open it again.")
         case .abandoned: .ended("This device stopped answering the computer, so the code was closed. Open it again.")
         case .closed, .cancelled, .none: .ended("The code was closed. Open it again.")
         case .unknown: .ended(unknownStateText)
         }
     }
+
+    /// How long a pairing code works, in words: the computer's window (`fardeskd pair` and "Pair another device").
+    public static let window = "2 minutes"
+
+    /// The line under the code that "Pair another device" shows.
+    public static let scanHint = "On the new device, open Fardesk and scan this code. It works once, for \(window)."
 
     public static let needsUpdate = PairOtherDevicePhase.ended("This computer cannot show a pairing code from here yet. Update it first.")
 }
@@ -101,11 +107,24 @@ public final class PairOtherDeviceSession {
         }
     }
 
+    /// Failed polls in a row after which the window counts as lost. One dropped poll (a Wi-Fi handover, one timeout)
+    /// must not close a code the other device may be scanning; the computer keeps an asked-for window open for 10 s.
+    static let failedPollLimit = 3
+
     private func follow(windowID: String, link: String, expiresAt: Date) async throws {
+        var failedPolls = 0
         while !phase.isFinished {
             try await Task.sleep(for: pollInterval)
-            let status = try await api.pairWindowStatus(windowID: windowID)
-            phase = .after(status, link: link, expiresAt: expiresAt)
+            do {
+                let status = try await api.pairWindowStatus(windowID: windowID)
+                failedPolls = 0
+                phase = .after(status, link: link, expiresAt: expiresAt)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                failedPolls += 1
+                if failedPolls >= Self.failedPollLimit || Task.isCancelled { throw error }
+            }
         }
     }
 }

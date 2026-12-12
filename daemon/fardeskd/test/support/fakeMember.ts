@@ -11,9 +11,22 @@ import { createPeerMonitor } from "../../src/hub/monitor.js";
 import type { PeerMonitor } from "../../src/hub/monitor.js";
 import { freePort } from "./env.js";
 
-export type Received = { path: string; body: string; header: string | undefined };
+/** `status`: what the member answered to this POST. */
+export type Received = { path: string; body: string; header: string | undefined; status: number };
 export type FakeMember = { url: string; received: Received[]; listen(): Promise<void> };
-export type MemberOptions = { status: number; /** Answers each POST this late (a slow member). */ delayMs?: number; /** Listens only on `listen()`. */ away?: boolean; /** The error message of a 4xx/5xx answer. */ refusal?: string };
+/** One answer of a member that answers its first POSTs differently. */
+export type Answer = { status: number; delayMs?: number };
+export type MemberOptions = {
+  status: number;
+  /** Answers each POST this late (a slow member). */
+  delayMs?: number;
+  /** Listens only on `listen()`. */
+  away?: boolean;
+  /** The error message of a 4xx/5xx answer. */
+  refusal?: string;
+  /** The answers to the first POSTs, in turn; the ones after them get `status` and `delayMs`. */
+  answers?: Answer[];
+};
 
 const open: { servers: Server[]; monitors: PeerMonitor[] } = { servers: [], monitors: [] };
 
@@ -24,9 +37,10 @@ afterEach(async () => {
 
 const answerOf = (status: number, refusal: string): string => (status < 300 ? "{\"ok\":true}" : JSON.stringify({ error: { code: "not_found", message: refusal } }));
 
-export async function fakeMember({ status, delayMs = 0, away = false, refusal = "refused" }: MemberOptions): Promise<FakeMember> {
+export async function fakeMember({ status, delayMs = 0, away = false, refusal = "refused", answers = [] }: MemberOptions): Promise<FakeMember> {
   const port = await freePort();
   const received: Received[] = [];
+  const turns = [...answers];
   const server = createServer((request, response) => {
     response.setHeader("content-type", "application/json");
     if (request.method !== "POST") {
@@ -36,8 +50,9 @@ export async function fakeMember({ status, delayMs = 0, away = false, refusal = 
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
-      received.push({ path: request.url ?? "", body: Buffer.concat(chunks).toString("utf8"), header: request.headers["x-test"] as string | undefined });
-      setTimeout(() => { response.writeHead(status).end(answerOf(status, refusal)); }, delayMs);
+      const turn = turns.shift() ?? { status, delayMs };
+      received.push({ path: request.url ?? "", body: Buffer.concat(chunks).toString("utf8"), header: request.headers["x-test"] as string | undefined, status: turn.status });
+      setTimeout(() => { response.writeHead(turn.status).end(answerOf(turn.status, refusal)); }, turn.delayMs ?? 0);
     });
   });
   open.servers.push(server);

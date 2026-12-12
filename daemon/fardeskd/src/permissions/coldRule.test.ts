@@ -1,6 +1,16 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { fixturePath } from "../../test/support/env.js";
 import { CONFIG_DEFAULTS } from "../config/config.js";
+import { wholeMinutes } from "../core/elapsed.js";
+import { MS_PER_SECOND } from "../core/time.js";
 import { coldVerdict, idleWords, tokenWords } from "./coldRule.js";
+
+const wordsTable = z.object({
+  elapsed: z.array(z.object({ seconds: z.number(), long: z.string(), minutes: z.number() })),
+  tokens: z.array(z.object({ count: z.number(), words: z.string() })),
+});
 
 const NOW = Date.parse("2026-11-15T10:00:00.000Z");
 const LIMITS = CONFIG_DEFAULTS.coldResume;
@@ -33,5 +43,14 @@ describe("the cold rule (#237)", () => {
   it("says idle time and size in short words", () => {
     expect([0.2, 45, 180, 4 * 24 * 60].map((minutes) => idleWords(NOW - minutes * 60_000, NOW))).toEqual(["1 min", "45 min", "3 h", "4 d"]);
     expect([950, 150_000, 1_234_567].map(tokenWords)).toEqual(["950", "150k", "1.2M"]);
+  });
+
+  it("#381: words idle time, stall minutes and size by the app's rule, from the table the app's tests read too", () => {
+    const { elapsed, tokens } = wordsTable.parse(JSON.parse(readFileSync(fixturePath("words", "elapsed-and-tokens.json"), "utf8")));
+    for (const row of elapsed) {
+      const ms = row.seconds * MS_PER_SECOND;
+      expect({ seconds: row.seconds, long: idleWords(NOW - ms, NOW), minutes: wholeMinutes(ms) }).toEqual({ seconds: row.seconds, long: row.long, minutes: row.minutes });
+    }
+    for (const row of tokens) expect({ count: row.count, words: tokenWords(row.count) }).toEqual(row);
   });
 });

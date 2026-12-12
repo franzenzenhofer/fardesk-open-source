@@ -4,12 +4,13 @@ import type { z } from "zod";
 import { resolveBindAddress } from "../config/bind.js";
 import { loadConfig } from "../config/config.js";
 import { errorResponseSchema } from "../contract/schema.js";
-import { FardeskError } from "../core/errors.js";
+import { FardeskError, errorMessage } from "../core/errors.js";
+import { MS_PER_SECOND } from "../core/time.js";
 import { daemonUrl } from "../pairing/index.js";
 import type { CommandContext } from "./types.js";
 
-const REQUEST_TIMEOUT_MS = 15_000;
-const RESTART_WAIT_MS = 4_000;
+const REQUEST_TIMEOUT_MS = 15 * MS_PER_SECOND;
+const RESTART_WAIT_MS = 4 * MS_PER_SECOND;
 const RESTART_RETRY_MS = 250;
 const NO_DAEMON = "no daemon answers";
 
@@ -34,18 +35,22 @@ async function lookupUrl(context: CommandContext): Promise<{ url: string } | Unr
     return { url: daemonUrl(config, await resolveBindAddress(config, context.run, context.tailscaleCommands)) };
   } catch (error) {
     if (error instanceof FardeskError && error.code === "invalid_request") throw error;
-    return { reason: `${NO_DAEMON}: the tailnet address of this computer could not be found, is Tailscale running? (${(error as Error).message})`, notRunning: false };
+    return { reason: `${NO_DAEMON}: the tailnet address of this computer could not be found, is Tailscale running? (${errorMessage(error)})`, notRunning: false };
   }
 }
 
-async function send(context: CommandContext, url: string, request: DaemonRequest): Promise<Response> {
-  const timeoutMs = context.deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
+/** One request to the daemon at `url` with the master token, given up after `timeoutMs`. `fardeskd status` sends it with its own short deadline. */
+export async function requestDaemon(url: string, token: string, request: DaemonRequest, timeoutMs: number): Promise<Response> {
   return fetch(`${url}${request.path}`, {
     method: request.method,
-    headers: { authorization: `Bearer ${loadConfig(context.configPath).token}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     signal: AbortSignal.timeout(timeoutMs),
     ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
   });
+}
+
+async function send(context: CommandContext, url: string, request: DaemonRequest): Promise<Response> {
+  return requestDaemon(url, loadConfig(context.configPath).token, request, context.deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS);
 }
 
 /** A refused connection right after a restart is retried for a few seconds, and says so. */
@@ -59,12 +64,12 @@ async function sendWaitingForRestart(context: CommandContext, url: string, reque
     } catch (error) {
       const name = (error as Error).name;
       if (name === "TimeoutError" || name === "AbortError") {
-        throw new FardeskError("machine_offline", `the daemon at ${url} did not answer within ${(context.deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS) / 1000} s: it is busy or restarting`);
+        throw new FardeskError("machine_offline", `the daemon at ${url} did not answer within ${(context.deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS) / MS_PER_SECOND} s: it is busy or restarting`);
       }
       const cause = causeOf(error);
-      if (cause.code !== "ECONNREFUSED") throw new FardeskError("machine_offline", `could not reach the daemon at ${url}: ${cause.message ?? (error as Error).message}`);
+      if (cause.code !== "ECONNREFUSED") throw new FardeskError("machine_offline", `could not reach the daemon at ${url}: ${cause.message ?? errorMessage(error)}`);
       if (Date.now() >= giveUpAt) return { reason: `${NO_DAEMON}: fardeskd is not running (connection refused at ${url}), start it with fardeskd`, notRunning: true };
-      if (!announced) context.io.stderr(`connection refused at ${url}: the daemon may be restarting, waiting up to ${waitMs / 1000} s`);
+      if (!announced) context.io.stderr(`connection refused at ${url}: the daemon may be restarting, waiting up to ${waitMs / MS_PER_SECOND} s`);
       announced = true;
       await sleep(RESTART_RETRY_MS);
     }

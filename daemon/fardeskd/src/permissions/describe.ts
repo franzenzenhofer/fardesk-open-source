@@ -4,11 +4,19 @@ import { FardeskError } from "../core/errors.js";
 
 export const SUMMARY_MAX_LENGTH = 200;
 const ELLIPSIS = "...";
-const MCP_PREFIX = "mcp";
-const MCP_SEPARATOR = "__";
+// Claude Code's tool names, in one place for every permission file: a renamed tool is changed here once.
+export const MCP_PREFIX = "mcp";
+export const MCP_SEPARATOR = "__";
 const MCP_MIN_PARTS = 3;
-const ASK_USER_QUESTION = "AskUserQuestion";
-const EDIT_TOOLS: readonly string[] = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
+export const ASK_USER_QUESTION = "AskUserQuestion";
+export const BASH = "Bash";
+export const WEB_FETCH = "WebFetch";
+export const EDIT_TOOLS: readonly string[] = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
+
+/** True for a tool of an MCP server: "mcp__<server>__<tool>". */
+export function isMcpTool(toolName: string): boolean {
+  return toolName.startsWith(`${MCP_PREFIX}${MCP_SEPARATOR}`);
+}
 
 export const DESTRUCTIVE_PATTERNS = {
   rm: /\brm\s+(?:\S+\s+)*?(?:-[a-zA-Z]*[rRf][a-zA-Z]*|--recursive|--force)(?:\s|$)/,
@@ -90,9 +98,13 @@ function serialize(input: unknown): string {
   return JSON.stringify(input);
 }
 
+/** At most SUMMARY_MAX_LENGTH characters of the text, then the ellipsis. */
+function cut(text: string): string {
+  return text.length > SUMMARY_MAX_LENGTH ? `${text.slice(0, SUMMARY_MAX_LENGTH)}${ELLIPSIS}` : text;
+}
+
 function compactJson(input: unknown): string {
-  const json = serialize(input);
-  return json.length > SUMMARY_MAX_LENGTH ? `${json.slice(0, SUMMARY_MAX_LENGTH)}${ELLIPSIS}` : json;
+  return cut(serialize(input));
 }
 
 type PermissionDescription = Extract<RequestDescription, { kind: "permission" }>;
@@ -116,8 +128,7 @@ function describeMcp(toolName: string, input: unknown): RequestDescription | nul
 
 function firstLine(text: string): string {
   const line = text.split("\n").map((l) => l.trim()).find((l) => l !== "") ?? "";
-  const plain = line.replace(HEADING_MARKS, "");
-  return plain.length > SUMMARY_MAX_LENGTH ? `${plain.slice(0, SUMMARY_MAX_LENGTH)}${ELLIPSIS}` : plain;
+  return cut(line.replace(HEADING_MARKS, ""));
 }
 
 /** The plan request of ExitPlanMode: the whole plan travels in `plan`, the summary is only its first line. Null when the input holds no plan text. */
@@ -136,11 +147,11 @@ export function describeRequest(toolName: string, toolInput: unknown): RequestDe
     const { text, options, parts } = parseAskUserQuestion(toolInput);
     return { kind: "question", text, options, questions: parts };
   }
-  if (toolName === "Bash") return describeBash(toolInput);
+  if (toolName === BASH) return describeBash(toolInput);
   if (EDIT_TOOLS.includes(toolName)) {
     const path = stringField(toolInput, "file_path") ?? stringField(toolInput, "notebook_path");
     return permission("Allow edit?", path, toolInput);
   }
-  if (toolName === "WebFetch") return permission("Allow fetch?", stringField(toolInput, "url"), toolInput);
+  if (toolName === WEB_FETCH) return permission("Allow fetch?", stringField(toolInput, "url"), toolInput);
   return describeMcp(toolName, toolInput) ?? permission(`Allow ${toolName}?`, undefined, toolInput);
 }

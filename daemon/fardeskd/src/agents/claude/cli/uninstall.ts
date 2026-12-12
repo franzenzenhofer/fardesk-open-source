@@ -13,6 +13,7 @@ import { readSettings, rewriteSettings, uninstallHooks } from "../hooks/installe
 import { settingsPathOf } from "../hooks/state.js";
 import { CROSS_SESSION_KEY, readCrossSessionInbound } from "../sessions/crossSession.js";
 import { homesFardeskAccepted } from "../sessions/crossSessionRecord.js";
+import { withoutCrossSession } from "./crossSession.js";
 import { describeResult } from "./hooks.js";
 
 const DEFAULT_HOME = ".claude";
@@ -47,8 +48,7 @@ function crossSessionItems(scope: UninstallScope, home: string, recorded: string
   if (recorded === null) return [{ verb: "left alone", text: `${setting}: the record of who set it cannot be read` }];
   if (!recorded.includes(home)) return [{ verb: "left alone", text: `${setting}: no record that Fardesk set it (remove the line by hand if you set it for Fardesk)` }];
   if (!realInside(scope.home, path)) return [{ verb: "left alone", text: `${setting}: the file is outside the home folder` }];
-  const unset = (settings: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(settings).filter(([key]) => key !== CROSS_SESSION_KEY));
-  return [{ verb: "edit", text: `${setting} (Fardesk set it)`, run: () => `${path}: ${rewriteSettings(path, unset, scope.now()).changed ? `${CROSS_SESSION_KEY} removed` : "unchanged"}` }];
+  return [{ verb: "edit", text: `${setting} (Fardesk set it)`, run: () => `${path}: ${rewriteSettings(path, withoutCrossSession, scope.now()).changed ? `${CROSS_SESSION_KEY} removed` : "unchanged"}` }];
 }
 
 function carriesFardeskHook(home: string): boolean {

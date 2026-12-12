@@ -11,7 +11,20 @@ public struct OfflineCache: Sendable {
     }
 
     public func save(_ snapshot: MachineSnapshot) throws {
-        try AtomicFile.write(try FardeskJSON.makeEncoder().encode(snapshot), to: file(for: snapshot.machineID))
+        try write(try Self.encoded(snapshot), snapshotOf: snapshot.machineID)
+    }
+
+    /// The bytes a cache file holds for `value`; the writer compares them with what it wrote last.
+    static func encoded(_ value: some Encodable) throws -> Data {
+        try FardeskJSON.makeEncoder().encode(value)
+    }
+
+    func write(_ data: Data, snapshotOf machineID: UUID) throws {
+        try AtomicFile.write(data, to: file(for: machineID))
+    }
+
+    func write(_ data: Data, feedOf machineID: UUID, sessionID: String) throws {
+        try AtomicFile.write(data, to: feedFile(machineID: machineID, sessionID: sessionID))
     }
 
     /// A missing or unreadable snapshot is simply not cached: the live stream replaces it anyway.
@@ -22,14 +35,37 @@ public struct OfflineCache: Sendable {
 
     /// The newest rows of one session, so opening it shows content before the machine answers.
     public func saveFeed(_ feed: FeedSnapshot, machineID: UUID, sessionID: String) throws {
-        try AtomicFile.write(try FardeskJSON.makeEncoder().encode(feed), to: feedFile(machineID: machineID, sessionID: sessionID))
+        try write(try Self.encoded(feed), feedOf: machineID, sessionID: sessionID)
     }
 
-    /// Deletes one session's cached rows (Reload chat); a missing file is fine.
+    /// Deletes one session's cached rows; a missing file is fine. The app goes through `CacheWriter.removeFeed`, so a
+    /// queued write cannot bring the rows back.
     public func removeFeed(machineID: UUID, sessionID: String) throws {
         let file = feedFile(machineID: machineID, sessionID: sessionID)
         guard FileManager.default.fileExists(atPath: file.path) else { return }
         try FileManager.default.removeItem(at: file)
+    }
+
+    /// The cached chats together on disk: past it the chats written longest ago go (memory has `FeedStore`'s limit, the
+    /// pictures `AttachmentDiskCache.byteLimit`).
+    public static let feedByteLimit = 50_000_000
+
+    /// Every cached chat file, named by its path below the feeds folder ("<machine>/<session>.json").
+    func feedFiles() -> [DiskFile] {
+        let folders = (try? FileManager.default.contentsOfDirectory(at: feedsRoot, includingPropertiesForKeys: nil)) ?? []
+        return folders.flatMap { folder in
+            ImageDiskStore(folder: folder).files().map { file in
+                DiskFile(name: "\(folder.lastPathComponent)/\(file.name)", modified: file.modified, size: file.size)
+            }
+        }
+    }
+
+    /// Removes the chats written longest ago until the rest fits `limit`; the result: the paths of the removed files.
+    @discardableResult
+    func trimFeeds(limit: Int = feedByteLimit) throws -> Set<String> {
+        let removed = AttachmentDiskCache.victims(in: feedFiles(), limit: limit).map { feedsRoot.appending(path: $0) }
+        for file in removed { try FileManager.default.removeItem(at: file) }
+        return Set(removed.map(\.path))
     }
 
     /// A missing or unreadable file is no cache: the refresh fills the feed anyway.
@@ -39,13 +75,14 @@ public struct OfflineCache: Sendable {
     }
 
     /// The coordinator session id of the hub machine, so the Coordinator screen opens on its feed at once.
-    public func saveCoordinatorID(_ id: String?) {
+    /// A file that cannot be written throws: the caller reports it. A missing file to remove is fine.
+    public func saveCoordinatorID(_ id: String?) throws {
         let file = directory.appending(path: "coordinator-id.txt")
         guard let id else {
-            try? FileManager.default.removeItem(at: file)
-            return
+            guard FileManager.default.fileExists(atPath: file.path) else { return }
+            return try FileManager.default.removeItem(at: file)
         }
-        try? AtomicFile.write(Data(id.utf8), to: file)
+        try AtomicFile.write(Data(id.utf8), to: file)
     }
 
     public func loadCoordinatorID() -> String? {
@@ -53,8 +90,8 @@ public struct OfflineCache: Sendable {
     }
 
     /// The time of the newest Coordinator answer the owner has seen (the Coordinator screen was open with it).
-    public func saveCoordinatorSeen(_ seen: Date) {
-        try? AtomicFile.write(Data(String(seen.timeIntervalSince1970).utf8), to: directory.appending(path: "coordinator-seen.txt"))
+    public func saveCoordinatorSeen(_ seen: Date) throws {
+        try AtomicFile.write(Data(String(seen.timeIntervalSince1970).utf8), to: directory.appending(path: "coordinator-seen.txt"))
     }
 
     public func loadCoordinatorSeen() -> Date? {
@@ -81,12 +118,13 @@ public struct OfflineCache: Sendable {
         directory.appending(path: "\(machineID.uuidString).json")
     }
 
+    private var feedsRoot: URL { directory.appending(path: "feeds", directoryHint: .isDirectory) }
+
     private func feedDirectory(of machineID: UUID) -> URL {
-        directory.appending(path: "feeds", directoryHint: .isDirectory)
-            .appending(path: machineID.uuidString, directoryHint: .isDirectory)
+        feedsRoot.appending(path: machineID.uuidString, directoryHint: .isDirectory)
     }
 
-    private func feedFile(machineID: UUID, sessionID: String) -> URL {
+    func feedFile(machineID: UUID, sessionID: String) -> URL {
         let safe = sessionID.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? sessionID
         return feedDirectory(of: machineID).appending(path: "\(safe).json")
     }

@@ -22,7 +22,7 @@ public enum StepsLook: Equatable, Sendable {
     /// The row's words: the count alone for history ("3 steps", "1 step"), else the teaser as before.
     public static func text(_ steps: FeedSteps, look: StepsLook) -> String {
         guard look == .history else { return steps.text }
-        return steps.count == 1 ? "1 step" : "\(steps.count) steps"
+        return Plural.count(steps.count, "step")
     }
 
     /// The step that runs now when only the owner's own rows lie below its steps row (sent, or still on their way):

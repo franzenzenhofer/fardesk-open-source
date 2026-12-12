@@ -14,6 +14,12 @@ function lineCounts(match: RegExpExecArray): TestCounts {
   return { passed: numberBefore(line, "passed"), failed: numberBefore(line, "failed") };
 }
 
+// A pytest error (a broken fixture, a collection error) is a test that did not pass: it counts as failed.
+function pytestCounts(match: RegExpExecArray): TestCounts {
+  const { passed, failed } = lineCounts(match);
+  return { passed, failed: failed + numberBefore(match[0], "errors?") };
+}
+
 const VITEST_WORDS = "failed|passed|skipped|todo";
 const JEST_WORDS = "failed|passed|skipped|todo|total";
 const PYTEST_WORDS = "failed|passed|skipped|errors?|xfailed|xpassed|warnings?|deselected";
@@ -57,7 +63,7 @@ const RUNNERS: readonly Runner[] = [
   {
     // pytest: "=== 1 failed, 3 passed in 0.12s ===" (the "===" frame is absent with -q)
     pattern: new RegExp(`^(?:=+ )?${counted(PYTEST_WORDS, ", ")} in [\\d.]+s(?: \\(\\d+:\\d+:\\d+\\))?(?: =+)?\\s*$`, "gm"),
-    counts: lineCounts,
+    counts: pytestCounts,
   },
 ];
 

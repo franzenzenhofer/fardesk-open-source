@@ -2,6 +2,7 @@ import FardeskDemo
 import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
+import FardeskTestDaemon
 import Foundation
 import Testing
 
@@ -72,7 +73,7 @@ struct OptimisticRowsTests {
         let previous = try #require(pinnedBefore)
         #expect(!previous.pinned)
         #expect(state.listedSessions.first?.id == "stopped-b" && state.listedSessions.first?.label.pinned == true)
-        state.putBackLabel(previous, id: "stopped-b")
+        state.putBackLabel(previous, undoing: .pin(true), id: "stopped-b")
         state.releaseHeldOrder()
         #expect(state.listedSessions.map(\.id) == before)
         #expect(state.labelNow(.pin(true), id: "no such chat") == nil)
@@ -80,14 +81,29 @@ struct OptimisticRowsTests {
 
     @Test func aNewNameOrColourShowsAtOnceAndARefusalUndoesIt() throws {
         var state = try state(try threeChats())
-        let labelBefore = state.labelNow(.rename("Tax return"), id: "live")
-        let before = try #require(labelBefore)
-        let colour = try #require(LabelPalette.quick.first?.color)
-        state.labelNow(.color(colour), id: "live")
+        let before = try #require(state.sessions.first { $0.id == "live" }).label
+        let renamed = state.showLabelNow(.rename("Tax return"), id: "live")
+        let undoRename = try #require(renamed)
+        let colour = try #require(LabelPalette.quick.first { $0.color != before.color }?.color)
+        let coloured = state.showLabelNow(.color(colour), id: "live")
+        let undoColour = try #require(coloured)
         let shown = try #require(state.sessions.first { $0.id == "live" })
         #expect(shown.displayTitle == "Tax return" && shown.label.color == colour && shown.label.pinned == before.pinned)
-        state.putBackLabel(before, id: "live")
+        // #341: the refused rename takes back the name only; the colour chosen after it stays.
+        undoRename(&state)
+        #expect(state.sessions.first { $0.id == "live" }?.label.name == before.name)
+        #expect(state.sessions.first { $0.id == "live" }?.label.color == colour)
+        undoColour(&state)
         #expect(state.sessions.first { $0.id == "live" }?.label == before)
+    }
+
+    @Test func aRefusalLeavesAValueChangedSinceInPlace() throws {
+        var state = try state(try threeChats())
+        let renamed = state.showLabelNow(.rename("Tax return"), id: "live")
+        let undoRename = try #require(renamed)
+        state.labelNow(.rename("Holiday plan"), id: "live")
+        undoRename(&state)
+        #expect(state.sessions.first { $0.id == "live" }?.displayTitle == "Holiday plan", "the newer name is not taken back")
     }
 
     @Test func anEndedChatSaysEndingAtOnceUntilTheMachineSaysStopped() throws {
@@ -96,7 +112,7 @@ struct OptimisticRowsTests {
         #expect(state.optimistic.ending == ["live"])
         let live = try #require(state.sessions.first { $0.id == "live" })
         let row = SessionRowModel(session: live, now: now, pending: .ending)
-        #expect(row.badge == .stopped && row.preview == "Ending…" && row.time == nil)
+        #expect(row.badge == .stopped && row.preview == "Ending..." && row.time == nil)
         #expect(SessionRowModel(session: live, now: now).badge == .working, "without the tap the row is as the machine says")
         state.apply(.session(try session("endedTakeover", id: "live")))
         #expect(state.optimistic.ending.isEmpty, "stopped for real: the row shows the machine's own state")
@@ -154,10 +170,8 @@ struct OptimisticRefusalTests {
     @Test func anAcceptedEndShowsStoppedAndForgetsTheMark() async throws {
         try await demo(stopped: nil) { model, ref in
             #expect(await model.endFromList(ref))
-            let deadline = Date().addingTimeInterval(5)
-            while try model.state.machine(id: ref.machineID).sessions.first(where: { $0.id == ref.sessionID })?.status != .ended {
-                #expect(Date() < deadline, "the chat never stopped")
-                try await Task.sleep(for: .milliseconds(10))
+            try await eventually("the chat stopped", timeout: .seconds(5)) {
+                try model.state.machine(id: ref.machineID).sessions.first(where: { $0.id == ref.sessionID })?.status == .ended
             }
             #expect(try model.state.machine(id: ref.machineID).optimistic.ending.isEmpty)
         }

@@ -69,7 +69,7 @@ install steps (the README and the website show the same text), and ask the user 
 Install Fardesk there (quick path, or `bash scripts/setup/10-daemon.sh "<name>"` with the computer added to
 `FARDESK_MACHINES` in `fardesk.env`), then join it to the existing hub: run `bash scripts/setup/20-link-hub.sh`. It
 writes the computer into the hub's `peers` and gives the hub its token (`deploy/set-hub-peers.sh`), and it writes
-the hub's tailnet address into the new computer's config (`deploy/set-hub-address.sh`, which runs on that computer).
+the hub's tailnet address into the new computer's config (`deploy/set-config.sh`, which runs on that computer).
 Both are safe to run again. A phone that was paired with one computer instead of the hub needs the hub's code
 (see Troubleshooting).
 

@@ -1,18 +1,19 @@
 import { query, type Options, type PermissionResult, type Query, type SDKMessage, type UserDialogRequest, type UserDialogResult } from "@anthropic-ai/claude-agent-sdk";
 import { SUPPORTED_DIALOG_KINDS } from "../../../permissions/dialogs.js";
 import { FardeskError } from "../../../core/errors.js";
+import { oncePerKey } from "../../../core/inFlight.js";
 import type { Logger } from "../../../core/log.js";
 import { withTimeout } from "../foreign/timing.js";
 import { createDeferred, type Deferred } from "./deferred.js";
-import { createInputQueue, userMessage, type InputQueue } from "./inputQueue.js";
+import { createInputQueue, SESSION_ENDING, userMessage, type InputQueue } from "./inputQueue.js";
 import type { OwnedImage } from "./types.js";
 
 export type PermissionAsk = (
   sessionId: string,
   toolName: string,
   input: Record<string, unknown>,
-  /** `toolUseId`: the tool call Claude Code asks about (ticket 249: the request row names it). */
-  ask: { suggestions: unknown; toolUseId: string | undefined },
+  /** `toolUseId`: the tool call Claude Code asks about (ticket 249: the request row names it). `signal`: Claude Code withdrew the question (an interrupted turn). */
+  ask: { suggestions: unknown; toolUseId: string | undefined; signal: AbortSignal },
 ) => Promise<PermissionResult>;
 
 /** Holds a Claude Code dialog until the phone answers it; resolves with what Claude Code gets back (`cancelled` when unanswered or unknown). */
@@ -101,26 +102,46 @@ function openStream(deps: SessionDeps, input: InputQueue, tracker: Tracker, read
     options: {
       ...deps.options,
       canUseTool: async (toolName, toolInput, options) =>
-        deps.askPermission(tracker.id ?? (await ready.promise), toolName, toolInput, { suggestions: options.suggestions, toolUseId: options.toolUseID }),
+        deps.askPermission(tracker.id ?? (await ready.promise), toolName, toolInput, { suggestions: options.suggestions, toolUseId: options.toolUseID, signal: options.signal }),
       supportedDialogKinds: SUPPORTED_DIALOG_KINDS,
       onUserDialog: async (request, { signal }) => deps.askDialog(tracker.id ?? (await ready.promise), request, signal),
     },
   });
 }
 
+/** Called through `oncePerKey`, so one /clear runs at a time; the wait's end (also a timeout) frees the slot for the next. */
 async function requestClear(input: InputQueue, tracker: Tracker, timeoutMs: number): Promise<string> {
   const reset = createDeferred<string>();
-  tracker.reset = reset;
   input.push(userMessage(CLEAR_COMMAND));
-  return withinTime(reset.promise, timeoutMs, CLEAR_COMMAND);
+  tracker.reset = reset;
+  try {
+    return await withinTime(reset.promise, timeoutMs, CLEAR_COMMAND);
+  } finally {
+    if (tracker.reset === reset) tracker.reset = null;
+  }
 }
 
-async function requestCompact(input: InputQueue, tracker: Tracker, timeoutMs: number): Promise<void> {
+/** Like requestClear: one /compact at a time. */
+async function requestCompact(input: InputQueue, tracker: Tracker, timeoutMs: number): Promise<null> {
   const compacted = createDeferred<null>();
+  input.push(userMessage(COMPACT_COMMAND));
   tracker.compacted = compacted;
   tracker.pendingTurns += 1;
-  input.push(userMessage(COMPACT_COMMAND));
-  await withinTime(compacted.promise, timeoutMs, COMPACT_COMMAND);
+  try {
+    return await withinTime(compacted.promise, timeoutMs, COMPACT_COMMAND);
+  } finally {
+    if (tracker.compacted === compacted) tracker.compacted = null;
+  }
+}
+
+/** A second /clear or /compact while one waits (a double tap) joins it: a second command would overwrite the first one's wait (#314). */
+function typedCommands(input: InputQueue, tracker: Tracker): Pick<RunningSession, "clear" | "compact"> {
+  const onceClear = oncePerKey<string>();
+  const onceCompact = oncePerKey<null>();
+  return {
+    clear: async (timeoutMs): Promise<string> => onceClear(CLEAR_COMMAND, async () => requestClear(input, tracker, timeoutMs)),
+    compact: async (timeoutMs): Promise<void> => { await onceCompact(COMPACT_COMMAND, async () => requestCompact(input, tracker, timeoutMs)); },
+  };
 }
 
 async function drainUntilEnd(stream: Query, tracker: Tracker, ready: Deferred<string>, deps: SessionDeps): Promise<void> {
@@ -147,18 +168,19 @@ export function createSession(deps: SessionDeps): RunningSession {
   if (deps.sessionId !== null) resolveKnown(stream, deps.sessionId, ready, deps.confirmsStart === true);
   const finished = drainUntilEnd(stream, tracker, ready, deps);
   return {
+    ...typedCommands(input, tracker),
     ready: ready.promise,
     id: (): string | null => tracker.id,
     busy: (): boolean => tracker.pendingTurns > 0,
     push(text, images): void {
-      tracker.pendingTurns += 1;
+      // The close has begun: the reader may already have stopped, and a message taken now would be lost unseen (#314).
+      if (tracker.closing) throw new FardeskError("conflict", SESSION_ENDING);
       input.push(userMessage(text, images));
+      tracker.pendingTurns += 1;
     },
     interrupt: async (timeoutMs): Promise<void> => {
       if (tracker.pendingTurns > 0) await withinTime(stream.interrupt(), timeoutMs, "interrupt");
     },
-    clear: async (timeoutMs): Promise<string> => requestClear(input, tracker, timeoutMs),
-    compact: async (timeoutMs): Promise<void> => requestCompact(input, tracker, timeoutMs),
     setModel: async (model, timeoutMs): Promise<void> => withinTime(stream.setModel(model ?? undefined), timeoutMs, "change of model"),
     close: async (): Promise<void> => {
       tracker.closing = true;

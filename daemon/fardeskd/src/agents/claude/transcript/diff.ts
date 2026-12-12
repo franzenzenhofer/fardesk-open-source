@@ -10,13 +10,15 @@ type Sign = DetailLine["sign"];
 function hunkLines(hunk: Hunk): DetailLine[] {
   let oldNumber = hunk.oldStart;
   let newNumber = hunk.newStart;
-  return hunk.lines.map((line) => {
+  return hunk.lines.flatMap((line): DetailLine[] => {
     const head = line.slice(0, 1);
     const text = line.slice(1);
-    if (head === "+") return { number: newNumber++, sign: "+", text };
-    if (head === "-") return { number: oldNumber++, sign: "-", text };
+    // "\ No newline at end of file" belongs to the line before it: no line of the file, no number.
+    if (head === "\\") return [];
+    if (head === "+") return [{ number: newNumber++, sign: "+", text }];
+    if (head === "-") return [{ number: oldNumber++, sign: "-", text }];
     oldNumber += 1;
-    return { number: newNumber++, sign: " ", text };
+    return [{ number: newNumber++, sign: " ", text }];
   });
 }
 

@@ -33,7 +33,8 @@ export async function callPeer(link: PeerLink, call: PeerCall): Promise<Response
   try {
     return await send(link, call);
   } catch (error) {
-    throw new FardeskError("machine_offline", `${link.name} did not answer: ${describeFailure(error, call.timeoutMs).problem} (${describeFailure(error, call.timeoutMs).detail})`);
+    const { problem, detail } = describeFailure(error, call.timeoutMs);
+    throw new FardeskError("machine_offline", `${link.name} did not answer: ${problem} (${detail})`);
   }
 }
 

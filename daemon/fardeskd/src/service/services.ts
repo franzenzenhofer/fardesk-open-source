@@ -13,10 +13,11 @@ import type { Config } from "../config/config.js";
 import { MAC_APP_CLI, tailscaleCommandsFor } from "../config/tailscale.js";
 import type { ActivityPage, HiddenSession, Machine, MachineHealth } from "../contract/schema.js";
 import { FardeskError } from "../core/errors.js";
+import { errorFields } from "../core/errorFields.js";
 import { createLogger, stderrSink } from "../core/log.js";
 import type { Logger } from "../core/log.js";
 import { createSessionDetail, pagedFeed } from "../sessions/feed.js";
-import { isUnder } from "../sessions/visible.js";
+import { isInsideOrEqual } from "../core/paths.js";
 import type { LocalServices as CoordinatorServices } from "../coordinator/backend.js";
 import { createCoordinator } from "../coordinator/session.js";
 import { coordinatorPlace, coordinatorRefusal, type CoordinatorPlace } from "../coordinator/placement.js";
@@ -29,8 +30,8 @@ import { startTailscaleWatch } from "./tailscaleWatch.js";
 import type { TailscaleWatch } from "./tailscaleWatch.js";
 import { createCore } from "./core.js";
 import { drawAutoImage } from "./autoImage.js";
-import { checkImage, createImageStore, imageHash } from "./imageStore.js";
-import type { StoredImage } from "./imageStore.js";
+import { checkImage, createImageStore } from "./imageStore.js";
+import type { ImageStore, StoredImage } from "./imageStore.js";
 import type { Closer, Core } from "./core.js";
 import { machineAgentFacts } from "../agents/machineAgents.js";
 import { agentChecks, agentServices } from "./agentServices.js";
@@ -52,7 +53,7 @@ import type { MessageOutcome } from "../feed/messageOutcome.js";
 import type { ActionResult, ServiceOptions, Services } from "./types.js";
 
 type Reads = Pick<Services, "machine" | "sessions" | "allSessions" | "hiddenSessions" | "activity" | "detail" | "recentFolders">;
-type Writes = Pick<Services, "answerDialog" | "mute" | "dismissAttention" | "label" | "hide" | "registerDevice">;
+type Writes = Pick<Services, "answerDialog" | "mute" | "dismissAttention" | "hide" | "registerDevice">;
 
 /** Runs every closer, the last one added first, even when one of them throws; then throws the first failure, if there was one. */
 export async function runClosers(closers: Closer[]): Promise<void> {
@@ -66,6 +67,20 @@ export async function runClosers(closers: Closer[]): Promise<void> {
   }
   const [first] = failures;
   if (first !== undefined) throw first instanceof Error ? first : new FardeskError("internal", "a closer failed with a value that is not an error");
+}
+
+/**
+ * Runs `work`, then every closer (also one `work` added while it ran). When `work` fails, its error is the one that ends
+ * the call: a closer that fails after it is logged, never allowed to replace it.
+ */
+export async function closeAfter(closers: Closer[], work: () => Promise<void>, log: Logger): Promise<void> {
+  try {
+    await work();
+  } catch (error) {
+    await runClosers(closers).catch((closeError: unknown) => { log.warn("close_after_failure", errorFields(closeError)); });
+    throw error;
+  }
+  await runClosers(closers);
 }
 
 const refuseCoordinator = (place: Exclude<CoordinatorPlace, "here">) => (): Promise<ActionResult> =>
@@ -149,11 +164,10 @@ function reads(config: Config, core: Core, machine: MachineParts, pictures: Pict
     },
     detail: createSessionDetail(store, config.detail),
     // The coordinator's own folder and temp folders are no place to start a session: never offered.
-    recentFolders: () => ({ folders: store.recentFolders().folders.filter((folder) => !hiddenRoots.some((root) => isUnder(folder.path, root))) }),
+    recentFolders: () => ({ folders: store.recentFolders().folders.filter((folder) => !hiddenRoots.some((root) => isInsideOrEqual(folder.path, root))) }),
   };
 }
 
-/** The chat image: stored per session, its hash is part of the session label. */
 /** A chat made from another one joins its family (#242) and is shown with it at once when it is listed already. */
 function derivedInto({ families, store }: Core): (childId: string, parentId: string) => void {
   return (childId, parentId) => {
@@ -162,18 +176,36 @@ function derivedInto({ families, store }: Core): (childId: string, parentId: str
   };
 }
 
-function images(config: Config, { store, labelStore, families }: Core): Pick<Services, "setSessionImage" | "clearSessionImage" | "readSessionImage"> {
+/** An emoji pair replaces the photo in the label (#319): its file goes with it. */
+function labelWithPicture({ store, labelStore }: Core, imageStore: ImageStore): Pick<Services, "label"> {
+  return {
+    label(sessionId, request): void {
+      store.get(sessionId);
+      const before = labelStore.get(sessionId).image;
+      const after = labelStore.patch(sessionId, request).image;
+      if (before !== null && after === null) imageStore.clear(sessionId);
+      store.recompute(sessionId);
+    },
+  };
+}
+
+function images(config: Config, core: Core): Pick<Services, "setSessionImage" | "clearSessionImage" | "readSessionImage" | "label"> {
+  const { store, labelStore, families } = core;
   const imageStore = createImageStore(config.stateDir);
   return {
-    // The label is written first: it refuses an automatic write onto the user's picture before any file changes.
+    // The writer's right is checked before any file changes; the label names the new picture only once its bytes are in
+    // place, and the old file of the other type goes last: a failed write leaves the old hash and the old bytes (#318).
     setSessionImage(sessionId, { mediaType, bytes, by }): string {
       store.get(sessionId);
-      checkImage(mediaType, bytes);
-      labelStore.setImage(sessionId, imageHash(bytes), by);
-      const hash = imageStore.save(sessionId, mediaType, bytes);
+      const type = checkImage(mediaType, bytes);
+      labelStore.checkImageWrite(sessionId, by);
+      const hash = imageStore.save(sessionId, type, bytes);
+      labelStore.setImage(sessionId, hash, by);
+      imageStore.dropOthers(sessionId, type);
       store.recompute(sessionId);
       return hash;
     },
+    ...labelWithPicture(core, imageStore),
     clearSessionImage(sessionId, by): void {
       store.get(sessionId);
       labelStore.setImage(sessionId, null, by);
@@ -210,7 +242,7 @@ function announceListOf(core: Core, read: Pick<Reads, "machine" | "sessions">): 
   };
 }
 
-function writes({ store, devices, muteStore, labelStore, hiddenStore, broker, dismissals }: Core, visible: VisibleList, announceList: () => void): Writes {
+function writes({ store, devices, muteStore, hiddenStore, broker, dismissals }: Core, visible: VisibleList, announceList: () => void): Writes {
   return {
     answerDialog: (sessionId, requestId, answer): Promise<void> => { broker.answerDialog(sessionId, requestId, answer); return Promise.resolve(); },
     mute(sessionId, muted): void {
@@ -220,11 +252,6 @@ function writes({ store, devices, muteStore, labelStore, hiddenStore, broker, di
     },
     dismissAttention(sessionId, attentionId): void {
       dismissals.dismiss(sessionId, currentWaitOf(store.get(sessionId).summary, attentionId));
-      store.recompute(sessionId);
-    },
-    label(sessionId, request): void {
-      store.get(sessionId);
-      labelStore.patch(sessionId, request);
       store.recompute(sessionId);
     },
     hide(sessionId, hidden): void {
@@ -291,7 +318,7 @@ export async function createServices(config: Config, options: ServiceOptions): P
     const facts = factsFor(config, options);
     const core = await createCore(config, options, log, closers);
     const visible = createVisibleList(config, core, closers);
-    const attachments = createAttachmentStore({ stateDir: config.stateDir });
+    const attachments = createAttachmentStore({ stateDir: config.stateDir, log });
     const tailscale = startTailscaleWatch({ commands: tailscaleCommandsOf(options), run, log, pollMs: options.tailscalePollMs });
     closers.push(() => { tailscale.close(); });
     const updater = createUpdater({ stateDir: config.stateDir, machineName: config.name, ownVersion: facts.version, trustedKeys: trustedKeysAtStart(config.update.trustedKeys, log, options.publisherKeys), ...options.update });

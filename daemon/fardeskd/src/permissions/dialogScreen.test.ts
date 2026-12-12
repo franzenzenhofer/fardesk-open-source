@@ -16,7 +16,9 @@ const screenFixture = (name: string): string => readFileSync(fixturePath("screen
 describe("permissionDialogShown", () => {
   it.each([
     ["the open Bash dialog of the request", dialog(" Bash command", "", "   npm test", "   Run the tests"), "npm test", true],
-    ["a command the terminal wrapped", dialog(" Bash command", "   npm run test:unit -- --rep", "   orter=verbose"), "npm run test:unit -- --reporter", true],
+    ["a command the terminal wrapped", dialog(" Bash command", "   npm run test:unit -- --rep", "   orter=verbose"), "npm run test:unit -- --reporter=verbose", true],
+    ["a longer command that starts with the request's whole first line (DPA-5)", dialog(" Bash command", "   ls && rm x"), "ls", false],
+    ["a first line cut at the mark length still matches the start of the command", dialog(" Bash command", `   ${"x".repeat(MARK_LENGTH)}yz`), "x".repeat(MARK_LENGTH), true],
     ["the dialog of another command", dialog(" Bash command", "   rm -rf build"), "npm test", false],
     ["no dialog: the command only in the chat above", "⏺ Bash(npm test)\n  ⎿  12 passed\n\n> ", "npm test", false],
     ["the question without its options (still drawing)", `${RULE}\n   npm test\n Do you want to proceed?`, "npm test", false],
@@ -48,6 +50,23 @@ describe("permissionDialogShown", () => {
 
   it("takes a command only where a line starts with it: a command that merely contains it is another one (M-1)", () => {
     expect(permissionDialogShown(dialog(" Bash command", "   sudo npm test && rm -rf build"), command("npm test"))).toBe(false);
+  });
+});
+
+describe("permissionDialogShown for a host or an MCP tool (words, DPA-5)", () => {
+  const words = (mark: string): PermissionMark => ({ mark, match: "words" });
+  const tool = dialog(" Tool use", "", '   fs - read_secret(path: "notes.txt") (MCP)', "   Reads a file");
+  const fetch = dialog(" Fetch", "", "   https://example.com/docs/page", "   Claude wants to fetch content from example.com");
+
+  it.each([
+    ["the tool's whole name", tool, "read_secret", true],
+    ["a part of a longer tool name", tool, "read", false],
+    ["the host of the address", fetch, "example.com", true],
+    ["a host that only ends the shown one", dialog(" Fetch", "", "   https://evila.com/x"), "a.com", false],
+    ["a host that only starts the shown one", dialog(" Fetch", "", "   https://a.com.example.net/x"), "a.com", false],
+    ["a word of the dialog's own question", fetch, "want", false],
+  ])("%s", (_name, screen, mark, shown) => {
+    expect(permissionDialogShown(screen, words(mark))).toBe(shown);
   });
 });
 

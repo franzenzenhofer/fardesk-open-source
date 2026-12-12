@@ -155,8 +155,8 @@ struct ResponsivenessBatch1Tests {
             let (model, endpoint) = try await sandbox.startedModelWithSessions()
             let waiting = model.needsYou.count
             #expect(waiting > 0)
-            let callbacks = LockedCounter()
-            withObservationTracking { _ = model.needsYou } onChange: { callbacks.increment() }
+            let callbacks = ChangeCounter()
+            withObservationTracking { _ = model.needsYou } onChange: { callbacks.bump() }
             model.apply(.ping(ts: Date()), from: endpoint.id)
             model.apply(try Fixtures.event("helloWithSessions"), from: endpoint.id)
             model.stateChanged()
@@ -167,11 +167,11 @@ struct ResponsivenessBatch1Tests {
     @Test func theExtensionWriterWritesTheNewestStateOnceAndOnlyWhenTheWidgetWouldChange() async throws {
         let sandbox = try StoreSandbox()
         let store = WaitingSnapshotStore(directory: sandbox.root)
-        let reloads = LockedCounter()
-        let writer = ExtensionWriter(store: store, delay: .milliseconds(100), onWritten: { reloads.increment() })
+        let reloads = ChangeCounter()
+        let writer = ExtensionWriter(store: store, delay: .milliseconds(100), onWritten: { reloads.bump() })
         var state = AppState(endpoints: [Fixtures.endpoint("Studio")])
-        guard case .hello = try Fixtures.event("helloWithSessions") else { return }
         try state.apply(try Fixtures.event("helloWithSessions"), from: state.machines[0].id)
+        #expect(state.needsYouCount > 0, "the hello put chats that need the owner in the state, so the widget has something to show")
         for _ in 0..<30 { await writer.submit(state) }
         try await Task.sleep(for: .milliseconds(500))
         #expect(await writer.writes == 1 && reloads.value == 1, "thirty states, one write")
@@ -232,12 +232,4 @@ struct ResponsivenessBatch1Tests {
             }
         }
     }
-}
-
-/// A counter the writer's callback can bump from its own thread.
-private final class LockedCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var count = 0
-    func increment() { lock.withLock { count += 1 } }
-    var value: Int { lock.withLock { count } }
 }

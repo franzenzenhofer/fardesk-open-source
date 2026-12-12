@@ -1,6 +1,6 @@
 // A whole real daemon for tests: temp Claude home, real services, real plain HTTP server on 127.0.0.1.
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { WebSocket } from "ws";
 import { configSchema } from "../../src/config/config.js";
 import type { Config } from "../../src/config/config.js";
@@ -38,7 +38,7 @@ export type TestDaemon = {
   openStream(token?: string): Promise<TestStream>;
   /** Stops the daemon and keeps its Claude home (see `restartTestDaemon`). */
   stop(): Promise<void>;
-  /** Stops the daemon and removes its Claude home. */
+  /** Stops the daemon and removes its Claude home and the temp folders its config was made with (state, tmux wrapper, fake osascript). */
   close(): Promise<void>;
 };
 
@@ -50,23 +50,43 @@ type ConfigOverrides = Record<string, unknown>;
 // also for a test that sets its own poll intervals.
 const TEST_INTERVALS = { registryPollMs: 100, transcriptPollMs: 50, pingMs: 60_000, transcriptScanMs: 0 };
 
+/** The temp folders `testConfig` made for a config (state, tmux wrapper, fake osascript); `close` removes them. */
+const madeFolders = new WeakMap<Config, string[]>();
+
+type MadeForTest = { stateDir: string; tmuxBinary: string; osascriptBinary: string };
+
+// Hermetic: never the real tmux servers or the real osascript of the person running the tests (see src/core/sandbox.ts).
+function makeForTest(): MadeForTest {
+  return { stateDir: makeTempDir("fds-"), tmuxBinary: writeWrapper().binary, osascriptBinary: createFakeOsascript().binary };
+}
+
 export function testConfig(home: ClaudeHome, port: number, overrides: ConfigOverrides = {}): Config {
+  const made = makeForTest();
+  const config = parseTestConfig(home, port, made, overrides);
+  madeFolders.set(config, [made.stateDir, dirname(made.tmuxBinary), dirname(made.osascriptBinary)]);
+  return config;
+}
+
+/** Removes the temp folders `testConfig` made for `config`: the folders a test passed in itself stay. */
+function removeMadeFolders(config: Config): void {
+  for (const folder of madeFolders.get(config) ?? []) rmSync(folder, { recursive: true, force: true });
+  madeFolders.delete(config);
+}
+
+function parseTestConfig(home: ClaudeHome, port: number, made: MadeForTest, overrides: ConfigOverrides): Config {
   const withoutIntervals = Object.fromEntries(Object.entries(overrides).filter(([key]) => key !== "intervals"));
   return configSchema.parse({
     name: "test-mac",
     token: TEST_TOKEN,
     bind: { address: "127.0.0.1", port },
     claudeHomes: [home.dir],
-    stateDir: makeTempDir("fds-"),
+    ...made,
     intervals: { ...TEST_INTERVALS, ...overrides["intervals"] as Record<string, number> | undefined },
     permissionTimeoutSeconds: 60,
     // Fixture sessions name invented folders: show their ended sessions anyway.
     sessions: { tidyList: false, autoImages: false },
     // Fixture transcripts are days old and claim big contexts: a test daemon sends messages at once unless a test asks for the cold question.
     coldResume: { ask: false },
-    // Hermetic: never the real tmux servers or the real osascript of the person running the tests (see src/core/sandbox.ts).
-    tmuxBinary: writeWrapper().binary,
-    osascriptBinary: createFakeOsascript().binary,
     delivery: { timeoutMs: 2000, pollMs: 50 },
     // Generous: a killed process stays a zombie until its shell reaps it, and under the load of a full gate run that
     // took longer than 3 s three times on 2026-12-01 (terminal.test.ts answered 409 "did not exit").
@@ -85,7 +105,7 @@ export function writeConfigFile(config: Config): string {
   return path;
 }
 
-export async function openTestStream(url: string, token: string): Promise<TestStream> {
+async function openTestStream(url: string, token: string): Promise<TestStream> {
   const ws = new WebSocket(`${url.replace("http", "ws")}/v1/stream`, { headers: { authorization: `Bearer ${token}` } });
   const events: StreamEvent[] = [];
   ws.on("message", (data: Buffer) => { events.push(streamEventSchema.parse(JSON.parse(data.toString()))); });
@@ -159,13 +179,24 @@ export async function startTestDaemon(
   options: Partial<ServiceOptions> = {},
   listenOverrides: Partial<ListenOptions> = {},
 ): Promise<TestDaemon> {
-  return startOn(createClaudeHome(), overrides, options, listenOverrides);
+  const home = createClaudeHome();
+  try {
+    return await startOn(home, overrides, options, listenOverrides);
+  } catch (error) {
+    // The caller never gets the daemon, so nobody else could remove the home it was given.
+    home.dispose();
+    throw error;
+  }
 }
 
 /** A daemon restart: stops `daemon` but keeps its Claude home and state folder, then starts a new daemon on both. `listenOverrides` (e.g. the old port) as for `startTestDaemon`. */
 export async function restartTestDaemon(daemon: TestDaemon, overrides: ConfigOverrides = {}, options: Partial<ServiceOptions> = {}, listenOverrides: Partial<ListenOptions> = {}): Promise<TestDaemon> {
   await daemon.stop();
-  return startOn(daemon.home, { ...overrides, stateDir: daemon.config.stateDir }, options, listenOverrides);
+  const next = await startOn(daemon.home, { ...overrides, stateDir: daemon.config.stateDir }, options, listenOverrides);
+  // The new daemon works in the old one's state folder: its close removes what the old one made too.
+  madeFolders.set(next.config, [...madeFolders.get(next.config) ?? [], ...madeFolders.get(daemon.config) ?? []]);
+  madeFolders.delete(daemon.config);
+  return next;
 }
 
 async function startOn(home: ClaudeHome, overrides: ConfigOverrides, options: Partial<ServiceOptions>, listenOverrides: Partial<ListenOptions>): Promise<TestDaemon> {
@@ -173,13 +204,29 @@ async function startOn(home: ClaudeHome, overrides: ConfigOverrides, options: Pa
   const chosen = (overrides["bind"] as { port?: number } | undefined)?.port;
   const port = chosen ?? await freePort();
   const config = testConfig(home, port, overrides);
+  try {
+    return await serveOn(home, config, options, listenOverrides);
+  } catch (error) {
+    // A start that fails half way (a taken port) leaves no temp folders behind (TDA-21).
+    removeMadeFolders(config);
+    throw error;
+  }
+}
+
+/** Services, hub and server on `config`; when the server cannot listen, the services and the hub are closed again. */
+async function serveOn(home: ClaudeHome, config: Config, options: Partial<ServiceOptions>, listenOverrides: Partial<ListenOptions>): Promise<TestDaemon> {
+  const { port } = config.bind;
   const services = await createServices(config, { ...testServiceDefaults(config), ...options });
   const hub = startHub(config, services);
   const streamRouter = hub === null ? {} : { streamRouter: createStreamRouter(hub) };
   const listen = { address: "127.0.0.1", port, pingMs: 60_000, ...streamRouter, ...listenOverrides };
   // A test that passes its own logger reads what the app wrote too; otherwise the app logs to stderr, as in production.
   const app = createApp(services, options.log, hub === null ? null : { hub, config });
-  const server = await startServer(app, listen, services.bus, services);
+  const server = await startServer(app, listen, services.bus, services).catch(async (error: unknown) => {
+    hub?.close();
+    await services.close();
+    throw error;
+  });
   const url = `http://127.0.0.1:${port}`;
   const client = testClient(url);
   let stopped = false;
@@ -194,6 +241,7 @@ async function startOn(home: ClaudeHome, overrides: ConfigOverrides, options: Pa
   const close = async (): Promise<void> => {
     await stop();
     home.dispose();
+    removeMadeFolders(config);
   };
   return { home, config, services, server, url, ...client.api, stop, close };
 }

@@ -1,9 +1,19 @@
 /// Tailscale is mandatory: all transport security is Tailscale (WireGuard), Fardesk adds no TLS. The words below are the
-/// only place that says so; the iPhone pairing screen, the Mac pairing view, the CLI and `AppModel.pair(link:)` all use them.
+/// only place that says so; the iPhone pairing screen, the Mac pairing view, the CLI, the connectivity banner, the reason
+/// sheet and `AppModel.pair(link:)` all use them, each naming the device it runs on (#343).
 public enum TailscaleRequirement {
+    /// "Tailscale is off on this Mac": the start of every sentence about it.
+    public static func offHere(on device: PairingDevice) -> String {
+        "Tailscale is off on this \(device.noun)"
+    }
+
     /// Shown instead of the scanner (and as the refusal of a pairing attempt) when this device has no tailnet address.
-    public static let offMessage =
-        "Tailscale is off on this phone, and Fardesk needs it. Open the Tailscale app, turn it on and come back."
+    public static func offMessage(on device: PairingDevice) -> String {
+        "\(offHere(on: device)), and Fardesk needs it. Open the Tailscale app, turn it on and come back."
+    }
+
+    /// `offMessage(on:)` for the device this app runs on.
+    public static var offMessage: String { offMessage(on: .current) }
 
     /// The one line above the scanner while Tailscale is on.
     public static let onLine = "Connected to Tailscale"

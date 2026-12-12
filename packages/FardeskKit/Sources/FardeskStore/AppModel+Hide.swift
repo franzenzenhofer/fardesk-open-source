@@ -57,9 +57,9 @@ extension AppModel {
         return done
     }
 
-    /// The chats removed from the list on one machine, newest first; empty when it does not answer.
-    public func hiddenSessions(on machineID: UUID) async -> [HiddenSession] {
+    /// The chats removed from the list on one machine, newest first; nil when it does not answer (not the same as none).
+    public func hiddenSessions(on machineID: UUID) async -> [HiddenSession]? {
         let list = await perform(on: machineID, action: "read the hidden chats", origin: .background) { try await $0.hiddenSessions() }
-        return (list ?? []).sorted { $0.updatedAt > $1.updatedAt }
+        return list?.sorted { $0.updatedAt > $1.updatedAt }
     }
 }

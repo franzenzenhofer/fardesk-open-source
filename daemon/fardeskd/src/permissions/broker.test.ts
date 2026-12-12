@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TWO_QUESTIONS_INPUT } from "../../test/support/questions.js";
-import { FardeskError } from "../core/errors.js";
+import { thrown } from "../../test/support/errors.js";
 import type { FinishedToolCall } from "../agents/claude/transcript/index.js";
 import { ask, bash, BROKER_NOW as NOW, setupBroker } from "../../test/support/brokerSetup.js";
 import { sleep } from "../../test/support/env.js";
@@ -23,14 +23,7 @@ const finishedBash = (command: string, startOffsetMs: number): FinishedToolCall 
 });
 
 function expectCode(action: () => unknown, code: string): void {
-  try {
-    action();
-  } catch (error) {
-    expect(error).toBeInstanceOf(FardeskError);
-    expect((error as FardeskError).code).toBe(code);
-    return;
-  }
-  throw new Error("expected FardeskError");
+  expect(thrown(action).code).toBe(code);
 }
 
 describe("broker permissions", () => {
@@ -312,6 +305,60 @@ describe("broker history", () => {
     broker.close();
     await Promise.all(entries.map((entry) => entry.answer));
     expect(broker.activities("s1")).toHaveLength(HISTORY_LIMIT);
+  });
+});
+
+describe("a finished tool call ends only its own request (#303)", () => {
+  it("matches by the tool use id when the request carries one: an equal call a moment later stays open", async () => {
+    const { broker } = setup();
+    const first = broker.ask({ ...bash("npm test"), toolUseId: "toolu_1" });
+    const second = broker.ask({ ...bash("npm test"), toolUseId: "toolu_2" });
+    broker.toolFinished("s1", { ...finishedBash("npm test", 0), id: "toolu_1" });
+    expect(await first.answer).toEqual({ state: "expired" });
+    expect(broker.activities("s1").find((a) => a.id === `req-${second.requestId}`)).toMatchObject({ state: "pending" });
+    broker.close();
+  });
+
+  it("without ids ends nothing when two requests fit the call: which one it was cannot be told", async () => {
+    const { broker } = setup();
+    const first = broker.ask(bash("npm test"));
+    broker.decide("s1", first.requestId, "allow");
+    await first.answer;
+    const second = broker.ask(bash("npm test"));
+    broker.toolFinished("s1", finishedBash("npm test", 0));
+    expect(broker.activities("s1")).toMatchObject([{ requestId: first.requestId, state: "allowed" }, { requestId: second.requestId, state: "pending" }]);
+    expect(broker.activities("s1")[0]).not.toHaveProperty("toolUseId");
+    broker.close();
+  });
+});
+
+describe("the broker forgets a chat it is done with (#305)", () => {
+  it("holds nothing of a chat once its requests ended and their tool calls finished", async () => {
+    const { broker } = setup();
+    const allowed = broker.ask(bash("ls"));
+    broker.decide("s1", allowed.requestId, "allow");
+    await allowed.answer;
+    const atComputer = broker.ask({ ...bash("pwd"), sessionId: "s2" });
+    expect(broker.heldSessions()).toBe(2);
+    broker.toolFinished("s1", finishedBash("ls", 0));
+    broker.toolFinished("s2", { ...finishedBash("pwd", 0), id: "toolu_pwd" });
+    expect(await atComputer.answer).toEqual({ state: "expired" });
+    expect(broker.activities("s1")).toEqual([]);
+    expect(broker.heldSessions()).toBe(0);
+  });
+
+  it("keeps an open request and a cold question whose outcome the activity page shows", () => {
+    const { broker } = setup();
+    const open = broker.ask(bash("ls"));
+    const held = [{ clientMessageId: "c1", state: "held" as const }];
+    const cold = broker.askDialog({ sessionId: "s2", dialogKind: "cold_resume_quota", payload: {}, choices: ["discard"], messages: held });
+    broker.answerDialog("s2", cold.requestId, "discard");
+    broker.setDialogMessages("s2", cold.requestId, [{ clientMessageId: "c1", state: "not_sent", reason: "No." }]);
+    broker.toolFinished("s1", { ...finishedBash("pwd", 0), id: "toolu_pwd" });
+    expect(broker.activities("s1")).toMatchObject([{ requestId: open.requestId, state: "pending" }]);
+    expect(broker.activities("s2")).toMatchObject([{ requestId: cold.requestId, state: "answered" }]);
+    expect(broker.heldSessions()).toBe(2);
+    broker.close();
   });
 });
 

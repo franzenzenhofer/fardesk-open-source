@@ -37,7 +37,8 @@ struct ReplyCommand: AsyncParsableCommand {
     func run(context: CLIContext) async throws {
         let message = text.joined(separator: " ")
         guard !message.isEmpty else { throw CLIError.usage("reply needs a message") }
-        let files = try attach.map(AttachmentFile.read)
+        // Every file is checked (type, existence, size) before the chat is looked up: one bad file uploads nothing.
+        let files = try attach.map(AttachmentFile.preflight)
         try await common.perform(context) { workspace, found in
             let typed = OutgoingMessage(text: message)
             if files.isEmpty, typed.isClearCommand {
@@ -49,9 +50,11 @@ struct ReplyCommand: AsyncParsableCommand {
             let destination = found.session.id
             let result = try await workspace.call(found.endpoint) { api in
                 var ids: [String] = []
+                // One file in memory at a time, read right before its upload; a file that turned bad since the check
+                // stops the reply here, before the message. Uploads before it stay unreferenced on the machine.
                 for file in files {
                     let stored = try await api.uploadAttachment(
-                        sessionID: destination, data: file.data, mediaType: file.mediaType, filename: file.name
+                        sessionID: destination, data: try file.payload(), mediaType: file.mediaType, filename: file.name
                     )
                     ids.append(stored.attachmentId)
                 }
@@ -62,23 +65,6 @@ struct ReplyCommand: AsyncParsableCommand {
     }
 
     mutating func run() async throws { try await run(context: .current) }
-}
-
-/// A file to upload with a reply; the media type comes from the extension.
-struct AttachmentFile: Sendable {
-    let name: String
-    let data: Data
-    let mediaType: String
-
-    static func read(_ path: String) throws -> AttachmentFile {
-        let url = URL(filePath: path)
-        guard let mediaType = AttachmentMediaType.forExtension(url.pathExtension) else {
-            let supported = AttachmentMediaType.supportedExtensions.joined(separator: " ")
-            throw CLIError.usage("--attach \(path): unsupported file type (supported: \(supported))")
-        }
-        guard let data = try? Data(contentsOf: url) else { throw CLIError.failed("Cannot read \(path)") }
-        return AttachmentFile(name: url.lastPathComponent, data: data, mediaType: mediaType)
-    }
 }
 
 struct StopCommand: SessionActionCommand {

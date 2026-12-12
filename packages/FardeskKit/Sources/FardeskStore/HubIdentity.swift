@@ -7,8 +7,9 @@ import Foundation
 public enum HubIdentity {
     private static let machinePrefix = "fardesk-hub:"
     private static let tokenPrefix = "fardesk-hub-token:"
-    /// Fixed namespace of the name-based (version 5) ids.
-    private static let namespace = UUID(uuidString: "6f4a1c52-8d0e-5b3a-9c71-0a2b3d4e5f60") ?? UUID()
+    /// Fixed namespace of the name-based (version 5) ids, 6f4a1c52-8d0e-5b3a-9c71-0a2b3d4e5f60, written as bytes so there
+    /// is no parse that could fail and fall back to a random (unstable) namespace.
+    private static let namespace = UUID(uuid: (0x6F, 0x4A, 0x1C, 0x52, 0x8D, 0x0E, 0x5B, 0x3A, 0x9C, 0x71, 0x0A, 0x2B, 0x3D, 0x4E, 0x5F, 0x60))
 
     /// The id of the endpoint for a machine name: the same name always gives the same id.
     public static func machineID(name: String) -> UUID {

@@ -21,7 +21,8 @@ final class NotificationService: UNNotificationServiceExtension {
             content.userInfo = content.userInfo.merging(opened.data as [AnyHashable: Any]) { _, opened in opened }
         }
         // With the app lock on and its lock time passed, the banner says only what a locked Fardesk would say.
-        if let generic = LockSnapshotStore.sharedKeychain()?.read()?.redactedNotification(at: Date()) {
+        // A snapshot that is there but cannot be read counts as locked (`LockSnapshotStore.isLocked(at:)`).
+        if let generic = LockSnapshotStore.sharedKeychain()?.redactedNotification(at: Date()) {
             content.title = generic.title
             content.body = generic.body
         }

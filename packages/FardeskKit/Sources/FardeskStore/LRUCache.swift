@@ -4,7 +4,8 @@
 public struct LRUCache<Key: Hashable & Sendable, Value: Sendable>: Sendable {
     private struct Entry: Sendable {
         let key: Key
-        var value: Value
+        /// Nil once the entry left the cache: its slot waits in `free`, and the value must not stay alive with it.
+        var value: Value?
         var newer: Int?
         var older: Int?
     }
@@ -76,7 +77,9 @@ public struct LRUCache<Key: Hashable & Sendable, Value: Sendable>: Sendable {
         unlink(slot)
         slots[entries[slot].key] = nil
         free.append(slot)
-        return entries[slot].value
+        let removed = entries[slot].value
+        entries[slot].value = nil
+        return removed
     }
 
     /// Keeps only the `count` most recently used values and returns the ones that went, oldest first.

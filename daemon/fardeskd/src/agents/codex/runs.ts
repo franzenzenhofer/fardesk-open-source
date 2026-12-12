@@ -3,10 +3,12 @@
 // arrives during a turn waits its turn). The process is `codex exec`, or `codex app-server` where `codex.appServer` is on
 // for a recorded version (launch.ts): then Codex's approvals and questions reach the phone. The chat itself is read from
 // Codex's own files by the source, so a daemon restart loses nothing but the turn that was running.
-import { setTimeout as sleep } from "node:timers/promises";
 import type { Activity, ClosedTarget, NewSessionRequest } from "../../contract/schema.js";
 import { FardeskError } from "../../core/errors.js";
+import { MS_PER_SECOND } from "../../core/time.js";
 import type { MessageOutcome } from "../../feed/messageOutcome.js";
+import { homeByName, requireStartable } from "../adapterKit.js";
+import { pollUntil, withTimeout } from "../claude/foreign/timing.js";
 import type { AgentHost } from "../types.js";
 import type { CodexHome } from "./codexSource.js";
 import type { CodexSettings } from "./config.js";
@@ -14,7 +16,7 @@ import { CODEX_HELD_MESSAGE } from "./descriptor.js";
 import type { ChatRunner, OwnedView } from "../ownedView.js";
 import { programs } from "../program.js";
 import type { ProgramFinder } from "../program.js";
-import { appServerOffText, createNotices, launchTurn, viaFor } from "./launch.js";
+import { appServerOffText, createNotices, launched, launchTurn, turnFailedText, viaFor } from "./launch.js";
 import type { AppServerDeps, CodexTurn, Notices, TurnPlace } from "./launch.js";
 import { codexProgram } from "./program.js";
 import { lockedThreadIds } from "./threadIndex.js";
@@ -26,7 +28,7 @@ const LISTED_WAIT_MS = 15_000;
 const LISTED_POLL_MS = 250;
 
 /** The folder and home (by name) a chat lives in, for its next turn. */
-export type ChatLookup = (sessionId: string) => { cwd: string; home: string } | undefined;
+export type CodexChatLookup = (sessionId: string) => { cwd: string; home: string } | undefined;
 
 /** `command`: the Codex program the chat's turns run, found when the chat was started or resumed. */
 type Chat = TurnPlace & { id: string; turn: CodexTurn | null; queue: string[] };
@@ -35,7 +37,7 @@ export type RunsDeps = {
   host: Pick<AgentHost, "spawn" | "log" | "emit" | "sessions">;
   settings: CodexSettings;
   homes: readonly CodexHome[];
-  lookup: ChatLookup;
+  lookup: CodexChatLookup;
   env: NodeJS.ProcessEnv;
   /** Absent or null: every turn runs through `codex exec`, as before. */
   appServer?: AppServerDeps | null;
@@ -55,36 +57,26 @@ export type CodexRuns = ChatRunner & {
   serverOn: () => boolean;
 };
 
-/** What every function below works on. `serverOff`: why the app-server path broke; from then on every turn runs through `codex exec`. */
-type Runs = { deps: RunsDeps; chats: Map<string, Chat>; stopped: WeakSet<CodexTurn>; notices: Notices; serverOff: string | null };
-
-function homeFor(homes: readonly CodexHome[], name: string | undefined): CodexHome {
-  const home = name === undefined ? homes[0] : homes.find((candidate) => candidate.name === name);
-  if (home === undefined) throw new FardeskError("invalid_request", `unknown Codex home "${name ?? ""}": this machine has ${homes.map((candidate) => `"${candidate.name}"`).join(", ")}`);
-  return home;
-}
+/**
+ * What every function below works on. `serverOff`: why the app-server path broke; from then on every turn runs through
+ * `codex exec`. `awaited`: turns whose start a message call waits for, so that call answers a start that fails.
+ * `starting`: first turns of new chats that have no chat yet, so `close` ends them too; `closed`: no start runs again.
+ */
+type Runs = {
+  deps: RunsDeps; chats: Map<string, Chat>; stopped: WeakSet<CodexTurn>; awaited: WeakSet<CodexTurn>; notices: Notices; serverOff: string | null;
+  starting: Set<CodexTurn>; closed: boolean;
+};
 
 const heldElsewhere = (home: CodexHome, sessionId: string): boolean => lockedThreadIds(home.path).has(sessionId);
 
-/** Resolves with `done`, or rejects when it takes longer than `ms`. */
-async function bounded<T>(done: Promise<T>, ms: number, what: string): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => { reject(new FardeskError("conflict", `${what} did not answer within ${ms / 1000} s`)); }, ms); });
-  try {
-    return await Promise.race([done, late]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /** Codex puts the chat into its index with its first turn: a chat is only usable once the list shows it. */
 async function listed({ deps }: Runs, sessionId: string): Promise<void> {
-  const deadline = Date.now() + (deps.listedWaitMs ?? LISTED_WAIT_MS);
-  for (;;) {
+  const shown = (): true | null => {
     deps.host.sessions.refresh();
-    if (deps.host.sessions.find(sessionId) !== undefined) return;
-    if (Date.now() > deadline) throw new FardeskError("conflict", `Codex started chat ${sessionId} but it did not show up in its thread index`);
-    await sleep(LISTED_POLL_MS);
+    return deps.host.sessions.find(sessionId) === undefined ? null : true;
+  };
+  if (await pollUntil(shown, { timeoutMs: deps.listedWaitMs ?? LISTED_WAIT_MS, pollMs: LISTED_POLL_MS }) === null) {
+    throw new FardeskError("conflict", `Codex started chat ${sessionId} but it did not show up in its thread index`);
   }
 }
 
@@ -103,10 +95,11 @@ async function stopTurn(runs: Runs, turn: CodexTurn | null): Promise<void> {
 }
 
 /** Starts the next turn of a chat with this text and follows it to its end. */
-function runTurn(runs: Runs, chat: Chat, text: string): void {
+function runTurn(runs: Runs, chat: Chat, text: string): CodexTurn {
   const turn = launchTurn(launchDeps(runs), chat, { sessionId: chat.id }, text);
   chat.turn = turn;
   void turn.exited.then((exit) => { onExit(runs, chat, turn, exit); });
+  return turn;
 }
 
 /**
@@ -127,11 +120,20 @@ function offServer(runs: Runs, reason: string, sessionId: string): void {
   }
 }
 
+const failureOf = ({ code, problem }: TurnExit): string =>
+  problem ?? (code instanceof Error ? code.message : code === null ? "codex was ended by a signal" : `codex exited with code ${code}`);
+
+/** A turn that failed on its own is logged and said in the chat; a start failure a message call answers is said there only. */
+function turnFailed(runs: Runs, chat: Chat, turn: CodexTurn, exit: TurnExit): void {
+  runs.deps.host.log.warn("codex_turn_exited", { session: chat.id, code: String(exit.code), problem: exit.problem ?? "" });
+  if (!(exit.code instanceof Error && runs.awaited.has(turn))) runs.notices.add(chat.id, turnFailedText(failureOf(exit)));
+}
+
 function onExit(runs: Runs, chat: Chat, turn: CodexTurn, exit: TurnExit): void {
   if (chat.turn === turn) chat.turn = null;
   const broken = turn.broken?.() ?? null;
   if (broken !== null && !runs.stopped.has(turn)) offServer(runs, broken, chat.id);
-  else if (exit.code !== 0 && !runs.stopped.has(turn)) runs.deps.host.log.warn("codex_turn_exited", { session: chat.id, code: String(exit.code), problem: exit.problem ?? "" });
+  else if (exit.code !== 0 && !runs.stopped.has(turn)) turnFailed(runs, chat, turn, exit);
   const next = runs.chats.get(chat.id) === chat ? chat.queue.shift() : undefined;
   if (next !== undefined) runTurn(runs, chat, next);
   announce(runs, chat.id);
@@ -158,9 +160,11 @@ const findCodex = async ({ deps }: Runs): Promise<string> => (deps.programs ?? p
 /** The first turn of a new chat on one path. Throws what went wrong; `broken` holds why an app-server start broke its path. */
 async function startVia(runs: Runs, request: NewSessionRequest, place: TurnPlace): Promise<string> {
   const turn = launchTurn(launchDeps(runs), place, { start: request }, request.prompt ?? "");
+  runs.starting.add(turn);
   let id: string | null = null;
   try {
-    id = await bounded(turn.thread(), runs.deps.startWaitMs ?? START_WAIT_MS, "Codex");
+    const waitMs = runs.deps.startWaitMs ?? START_WAIT_MS;
+    id = await withTimeout(turn.thread(), waitMs, () => new FardeskError("conflict", `Codex did not answer within ${waitMs / MS_PER_SECOND} s`));
     const chat: Chat = { ...place, id, turn, queue: [] };
     runs.chats.set(id, chat);
     void turn.exited.then((exit) => { onExit(runs, chat, turn, exit); });
@@ -171,19 +175,21 @@ async function startVia(runs: Runs, request: NewSessionRequest, place: TurnPlace
     if (id !== null) runs.chats.delete(id);
     await stopTurn(runs, turn);
     throw new StartFailed(error, id === null ? (turn.broken?.() ?? null) : null);
+  } finally {
+    runs.starting.delete(turn);
   }
 }
 
 async function start(runs: Runs, request: NewSessionRequest): Promise<string> {
-  if (request.terminal === true) throw new FardeskError("unsupported", "Codex chats are started by Fardesk, not in a terminal window");
-  if ((request.prompt ?? "").trim() === "") throw new FardeskError("invalid_request", "a Codex chat starts with its first message: write one");
-  const home = homeFor(runs.deps.homes, request.home);
+  requireStartable(request, "Codex");
+  const home = homeByName(runs.deps.homes, request.home, "Codex");
   const place: TurnPlace = { cwd: request.cwd, home, via: viaFor(launchDeps(runs), request), command: await findCodex(runs) };
   try {
     return await startVia(runs, request, place);
   } catch (error) {
     if (!(error instanceof StartFailed)) throw error;
-    if (error.broken === null) return rethrow(error.reason);
+    // a start that `close` ended is not tried again through `codex exec`
+    if (error.broken === null || runs.closed) return rethrow(error.reason);
     offServer(runs, error.broken, "");
     const id = await startVia(runs, request, { ...place, via: "exec" }).catch((again: unknown) => rethrow(again instanceof StartFailed ? again.reason : again));
     runs.notices.add(id, appServerOffText(error.broken));
@@ -191,15 +197,18 @@ async function start(runs: Runs, request: NewSessionRequest): Promise<string> {
   }
 }
 
-function message(runs: Runs, sessionId: string, text: string): MessageOutcome {
+/** A message to an idle chat is delivered once its turn's process runs: one that cannot start (folder gone) is refused with why, so it can be sent again. */
+async function message(runs: Runs, sessionId: string, text: string): Promise<MessageOutcome> {
   const chat = ownedChat(runs, sessionId);
   if (chat.turn !== null) {
     chat.queue.push(text);
     return "queued";
   }
   if (heldElsewhere(chat.home, chat.id)) throw new FardeskError("unsupported", CODEX_HELD_MESSAGE);
-  runTurn(runs, chat, text);
+  const turn = runTurn(runs, chat, text);
+  runs.awaited.add(turn);
   announce(runs, chat.id);
+  await launched(turn);
   return "delivered";
 }
 
@@ -208,7 +217,7 @@ async function resume(runs: Runs, sessionId: string): Promise<string> {
   if (runs.chats.has(sessionId)) return sessionId;
   const found = runs.deps.lookup(sessionId);
   if (found === undefined) throw new FardeskError("not_found", `no Codex session ${sessionId}`);
-  const home = homeFor(runs.deps.homes, found.home);
+  const home = homeByName(runs.deps.homes, found.home, "Codex");
   if (heldElsewhere(home, sessionId)) throw new FardeskError("unsupported", CODEX_HELD_MESSAGE);
   const command = await findCodex(runs);
   // a resume that came in while this one looked for the program is the one that counts
@@ -242,8 +251,7 @@ function viewOf({ chats }: Runs): OwnedView {
 const asks = (chat: Chat | undefined): boolean => chat !== undefined && (chat.via === "server" || chat.turn?.broken !== undefined);
 
 export function createCodexRuns(deps: RunsDeps): CodexRuns {
-  const runs: Runs = { deps, chats: new Map(), stopped: new WeakSet(), notices: createNotices(), serverOff: null };
-  const settle = <T>(action: () => T): Promise<T> => new Promise((resolve) => { resolve(action()); });
+  const runs: Runs = { deps, chats: new Map(), stopped: new WeakSet(), awaited: new WeakSet(), notices: createNotices(), serverOff: null, starting: new Set(), closed: false };
   return {
     view: viewOf(runs),
     pids: () => new Set([...runs.chats.values()].flatMap((chat) => (chat.turn?.pid === undefined ? [] : [chat.turn.pid]))),
@@ -252,7 +260,7 @@ export function createCodexRuns(deps: RunsDeps): CodexRuns {
     serverOn: () => launchDeps(runs).appServer !== null,
     actions: {
       start: async (request): Promise<string> => start(runs, request),
-      message: async (sessionId, text) => settle(() => message(runs, sessionId, text)),
+      message: async (sessionId, text) => message(runs, sessionId, text),
       interrupt: async (sessionId): Promise<void> => { await stopTurn(runs, ownedChat(runs, sessionId).turn); },
       async end(sessionId): Promise<ClosedTarget> {
         await end(runs, sessionId);
@@ -261,9 +269,11 @@ export function createCodexRuns(deps: RunsDeps): CodexRuns {
       resume: async (sessionId) => resume(runs, sessionId),
     },
     close: async (): Promise<void> => {
-      const running = [...runs.chats.values()].map((chat) => chat.turn);
+      runs.closed = true;
+      // a first turn that is waiting for its chat id (up to START_WAIT_MS) has no chat yet and is ended as well
+      const running = new Set([...[...runs.chats.values()].map((chat) => chat.turn), ...runs.starting]);
       runs.chats.clear();
-      await Promise.all(running.map(async (turn) => stopTurn(runs, turn)));
+      await Promise.all([...running].map(async (turn) => stopTurn(runs, turn)));
     },
   };
 }

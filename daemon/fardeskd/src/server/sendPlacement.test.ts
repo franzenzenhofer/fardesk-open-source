@@ -20,14 +20,29 @@ let sandbox: TmuxSandbox;
 let inbox: InboxServer;
 let daemon: TestDaemon;
 let commands: string[];
+/** While set, every Enter tmux is asked to press fails (a busy tmux server). */
+let enterFails: boolean;
+/** Pane listings started so far, and commands still running: a refresh of the typable watch has ended when none runs. */
+let listings: number;
+let running: number;
 
 beforeEach(async () => {
   commands = [];
+  enterFails = false;
+  listings = 0;
+  running = 0;
   sandbox = createTmuxSandbox();
   inbox = await startInbox(true, null);
   const run = async (command: string, args: string[]): Promise<string> => {
     commands.push(command);
-    return runCommand(command, args);
+    if (args.includes("list-panes")) listings += 1;
+    if (enterFails && args.at(-1) === "Enter") throw new Error("server busy");
+    running += 1;
+    try {
+      return await runCommand(command, args);
+    } finally {
+      running -= 1;
+    }
   };
   // The poll never fires: the only typable refresh is the one the SessionStart hook asks for.
   daemon = await startTestDaemon({ tmuxBinary: sandbox.binary, intervals: { typablePollMs: NO_POLL_MS } }, { run });
@@ -41,10 +56,21 @@ afterEach(async () => {
 
 const psCalls = (): number => commands.filter((command) => command === "ps").length;
 
-async function seedPane(): Promise<{ session: Seeded; typed: string }> {
+async function seedPane(): Promise<{ session: Seeded; typed: string; pane: string }> {
   const typed = join(daemon.config.stateDir, "typed.txt");
-  const { panePid } = sandbox.start(`sh -c 'while IFS= read -r line; do printf "%s\\n" "$line" >> ${typed}; done; true'`);
-  return { session: await seedSession(daemon, inbox, {}, panePid), typed };
+  const { pane, panePid } = sandbox.start(`sh -c 'while IFS= read -r line; do printf "%s\\n" "$line" >> ${typed}; done; true'`);
+  return { session: await seedSession(daemon, inbox, {}, panePid), typed, pane };
+}
+
+/** The pane the typable watch remembered for the session, found through the SessionStart hook. */
+async function rememberedPane(): Promise<{ session: Seeded; typed: string; pane: string }> {
+  const seeded = await seedPane();
+  const before = listings;
+  await fireHook(daemon, "SessionStart.json");
+  await waitUntil(() => daemon.services.sessions().find((entry) => entry.id === seeded.session.id)?.replyMode === "composer");
+  // The inbox alone makes the chat a composer: the watch's refresh is done once it listed the panes and nothing runs.
+  await waitUntil(() => listings > before && running === 0);
+  return seeded;
 }
 
 // Sends TEXT and, once the pane has it, writes it to the transcript like Claude Code does.
@@ -57,13 +83,21 @@ async function sendAndConfirm(session: Seeded, typed: string): Promise<number> {
 
 describe("a message to a session in a tmux pane", () => {
   it("types into the pane the typable watch remembered, without scanning the process table again", async () => {
-    const { session, typed } = await seedPane();
-    await fireHook(daemon, "SessionStart.json");
-    await waitUntil(() => daemon.services.sessions().find((entry) => entry.id === session.id)?.replyMode === "composer");
+    const { session, typed } = await rememberedPane();
     const before = psCalls();
     expect(await sendAndConfirm(session, typed)).toBe(200);
     expect(inbox.received).toEqual([]);
     expect(psCalls()).toBe(before);
+  });
+
+  it("does not type the text again when Enter fails in the remembered pane, and says so (#308)", async () => {
+    const { session, pane } = await rememberedPane();
+    enterFails = true;
+    const response = await daemon.call("POST", `/v1/sessions/${session.id}/message`, { text: TEXT });
+    expect(response.status).toBe(501);
+    expect(JSON.stringify(response.json)).toContain("Enter could not be pressed");
+    const screen = await runCommand(sandbox.binary, ["capture-pane", "-p", "-t", pane]);    expect(screen.split(TEXT)).toHaveLength(2);
+    expect(inbox.received).toEqual([]);
   });
 
   it("looks the terminal up itself when the watch has not found it yet", async () => {

@@ -1,5 +1,6 @@
 // The self-update of one daemon: features, the package it serves, and the update it takes (a real installer script runs).
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { uptime } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { TEST_TOKEN, startTestDaemon } from "../../test/support/daemon.js";
@@ -10,6 +11,7 @@ import type { Release } from "../../test/support/release.js";
 import { FEATURES } from "../contract/features.js";
 import { errorResponseSchema, machineSchema, machineUpdateResultSchema } from "../contract/schema.js";
 import { sha256Hex } from "../auth/tokenCrypto.js";
+import type { InstallerFactory } from "./installer.js";
 import { installDirOf, updatePaths } from "./paths.js";
 import { createUpdater } from "./updater.js";
 
@@ -34,6 +36,15 @@ function installerEnded(pidFile: string): boolean {
   }
 }
 
+/** A real installer that waits until `open()` is called, like one that still installs hooks after the restart. */
+function waitingInstaller(): { installer: InstallerFactory; open(): void } {
+  const dir = makeTempDir("fdwait-");
+  const gate = join(dir, "gate");
+  const script = join(dir, "wait.sh");
+  writeFileSync(script, '#!/bin/sh\nwhile [ ! -f "$1" ]; do sleep 0.1; done\n');
+  return { installer: () => ({ command: "sh", args: [script, gate] }), open: (): void => { writeFileSync(gate, ""); } };
+}
+
 async function postUpdate(target: TestDaemon, body: Uint8Array, sha256: string | null): Promise<Response> {
   const headers: Record<string, string> = { ...AUTH, "content-type": "application/gzip", ...(sha256 === null ? {} : { "x-fardesk-package-sha256": sha256 }) };
   return target.fetch("/v1/machine/update", { method: "POST", headers, body: Buffer.from(body) });
@@ -42,6 +53,29 @@ async function postUpdate(target: TestDaemon, body: Uint8Array, sha256: string |
 describe("the install folder", () => {
   it("is read from the module URL with its percent-encoding undone, so a space or a non-ASCII character in the path works", () => {
     expect(installDirOf("file:///Users/dev/a%20b/%C3%A4/dist/update/paths.js")).toBe("/Users/dev/a b/ä/");
+  });
+});
+
+describe("a refused update (#353)", () => {
+  const refusedLeavesNothing = async (installer: Parameters<typeof createUpdater>[0]["installer"], version: string, code: string): Promise<void> => {
+    const stateDir = makeTempDir("fd-refused-");
+    const updater = createUpdater({ stateDir, machineName: "Studio", ownVersion: "9.9.9", installDir: installDirWith(null), trustedKeys: [], ...(installer === undefined ? {} : { installer }) });
+    const release = makeRelease(version);
+    await expect(updater.start(release.bytes, release.sha256)).rejects.toMatchObject({ code });
+    const paths = updatePaths(stateDir);
+    expect([existsSync(paths.stagedPackage), existsSync(paths.unpackedDir)]).toEqual([false, false]);
+  };
+
+  it("leaves neither the package nor the unpacked tree when the package is not newer", async () => {
+    await refusedLeavesNothing(scriptInstaller(0, "").installer, "4.2.0", "invalid_request");
+  });
+
+  it("leaves neither when this install cannot update itself", async () => {
+    await refusedLeavesNothing(undefined, "10.0.0", "unsupported");
+  });
+
+  it("refuses an older package for its version before asking the installer, as apps of major 4 see it", async () => {
+    await refusedLeavesNothing(undefined, "4.2.0", "invalid_request");
   });
 });
 
@@ -128,9 +162,44 @@ describe("POST /v1/machine/update", () => {
     await postUpdate(target, release.bytes, release.sha256);
     await script.ran();
     const stateDir = target.config.stateDir;
+    // The installer holds the update until it has exited (CXC-2).
+    await waitUntil(() => installerEnded(updatePaths(stateDir).pidFile));
     const nextProcess = (ownVersion: string): ReturnType<typeof createUpdater> => createUpdater({ stateDir, machineName: "test-mac", ownVersion, installDir: installDirWith(null) });
     expect(nextProcess("4.2.0").status()).toMatchObject({ state: "running", version: "9.9.9" });
     expect(nextProcess("9.9.9").status()).toMatchObject({ state: "done", message: null, version: "9.9.9" });
+  });
+
+  it("keeps the update locked after the restart into its version until its installer has exited (CXC-2)", async () => {
+    const stateDir = makeTempDir("fd-restart-");
+    const waiting = waitingInstaller();
+    const daemonAt = (ownVersion: string): ReturnType<typeof createUpdater> => createUpdater({ stateDir, machineName: "Studio", ownVersion, installDir: installDirWith(null), trustedKeys: [], installer: waiting.installer });
+    const first = makeRelease("9.9.9");
+    await daemonAt("4.2.0").start(first.bytes, first.sha256);
+    const paths = updatePaths(stateDir);
+    try {
+      // The real installer restarts the daemon only after its wrapper wrote the process id.
+      await waitUntil(() => existsSync(paths.pidFile));
+      const restarted = daemonAt("9.9.9");
+      expect(restarted.status()).toMatchObject({ state: "running", version: "9.9.9" });
+      const second = makeRelease("9.9.10");
+      await expect(restarted.start(second.bytes, second.sha256)).rejects.toMatchObject({ code: "conflict" });
+    } finally {
+      waiting.open();
+    }
+    await waitUntil(() => installerEnded(paths.pidFile));
+    expect(daemonAt("9.9.9").status()).toMatchObject({ state: "done", message: null, version: "9.9.9" });
+  });
+
+  it("fails a stale update whose installer process id was recorded before this computer started, also when another process has that number now (DHP-12)", () => {
+    const stateDir = makeTempDir("fd-reboot-");
+    const paths = updatePaths(stateDir);
+    mkdirSync(paths.dir, { recursive: true });
+    writeFileSync(paths.stateFile, JSON.stringify({ state: "running", message: null, version: "9.9.9", at: new Date(Date.now() - 3_600_000).toISOString() }));
+    writeFileSync(paths.pidFile, String(process.pid));
+    const beforeBoot = new Date(Date.now() - uptime() * 1000 - 60_000);
+    utimesSync(paths.pidFile, beforeBoot, beforeBoot);
+    const updater = createUpdater({ stateDir, machineName: "Studio", ownVersion: "4.2.0", installDir: installDirWith(null), trustedKeys: [], staleMs: 60_000 });
+    expect(updater.status()).toMatchObject({ state: "failed", message: "the installer did not finish within 1 minutes" });
   });
 
   it("reports failed with the last line of the installer output when the installer exits non-zero", async () => {
@@ -156,12 +225,9 @@ describe("POST /v1/machine/update", () => {
   });
 
   it("keeps an update running while its installer is alive, however old it is, and fails it once the installer is gone", async () => {
-    const dir = makeTempDir("fdwait-");
-    const gate = join(dir, "gate");
-    const script = join(dir, "wait.sh");
-    writeFileSync(script, '#!/bin/sh\nwhile [ ! -f "$1" ]; do sleep 0.1; done\n');
+    const waiting = waitingInstaller();
     const clock = { now: new Date() };
-    const target = await startTestDaemon({}, { update: { installDir: installDirWith(null), installer: () => ({ command: "sh", args: [script, gate] }), now: () => clock.now, staleMs: 60_000 } });
+    const target = await startTestDaemon({}, { update: { installDir: installDirWith(null), installer: waiting.installer, now: () => clock.now, staleMs: 60_000 } });
     daemon = target;
     const release = makeRelease("9.9.9");
     expect((await postUpdate(target, release.bytes, release.sha256)).status).toBe(200);
@@ -170,7 +236,7 @@ describe("POST /v1/machine/update", () => {
     clock.now = new Date(clock.now.getTime() + 3_600_000);
     expect((await machine(target)).update.state).toBe("running");
     expect((await postUpdate(target, release.bytes, release.sha256)).status).toBe(409);
-    writeFileSync(gate, "");
+    waiting.open();
     await waitUntilAsync(async () => (await machine(target)).update.state === "failed");
     expect((await machine(target)).update.message).toBe("the installer did not finish within 1 minutes");
   });

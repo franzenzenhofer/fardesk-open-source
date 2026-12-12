@@ -8,6 +8,21 @@
 #   fardesk_require ASC_APP_ID ASC_KEY_ID || exit 1
 
 FARDESK_REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# The program folder of the daemon, relative to the home folder: a remote machine's shell spells it ~/<this>.
+FARDESK_INSTALL_REL=".local/share/fardeskd"
+
+# fardesk_die PREFIX MESSAGE [CODE]: prints PREFIX and MESSAGE on stderr and ends the script with CODE (default 1).
+# Each script keeps its own prefix, the words its readers and tests know.
+fardesk_die() {
+  printf '%s%s\n' "$1" "$2" >&2
+  exit "${3:-1}"
+}
+
+# fardesk_install_dir: the program folder of the daemon on this computer. FARDESK_INSTALL_DIR names another one
+# (`fardeskd update` sets it to its own folder), and then every script reads and installs there, never a second place.
+fardesk_install_dir() {
+  printf '%s\n' "${FARDESK_INSTALL_DIR:-$HOME/$FARDESK_INSTALL_REL}"
+}
 
 fardesk_env_file() {
   printf '%s\n' "${FARDESK_ENV_FILE:-$FARDESK_REPO_ROOT/fardesk.env}"
@@ -84,25 +99,19 @@ fardesk_machines() {
   printf '%s\n' "${FARDESK_MACHINES:?FARDESK_MACHINES is not set}" | tr ';' '\n' | grep -v '^[[:space:]]*$'
 }
 
-# fardesk_machine_field NAME TARGET|HOST: one field of a machine; fails when the name is unknown.
-fardesk_machine_field() {
-  local line name target host
+# fardesk_machine_target NAME: the ssh target of a machine; fails when the name is unknown.
+fardesk_machine_target() {
+  local line name target
   while IFS= read -r line; do
-    IFS='|' read -r name target host <<< "$line"
+    IFS='|' read -r name target _ <<< "$line"
     if [[ "$name" == "$1" ]]; then
-      case "$2" in
-        TARGET) printf '%s\n' "$target" ;;
-        HOST) printf '%s\n' "${host:-$target}" ;;
-      esac
+      printf '%s\n' "$target"
       return 0
     fi
   done < <(fardesk_machines)
   printf 'no machine named "%s" in FARDESK_MACHINES\n' "$1" >&2
   return 1
 }
-
-fardesk_machine_target() { fardesk_machine_field "$1" TARGET; }
-fardesk_machine_host() { fardesk_machine_field "$1" HOST; }
 
 # fardesk_tailnet_address HOST: the tailnet IPv4 address (100.64.0.0/10) of a machine, for a peer URL. A literal
 # tailnet address passes; a name is resolved with `tailscale ip -4`; anything else is refused with a plain message

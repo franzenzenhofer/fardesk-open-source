@@ -37,7 +37,7 @@ public final class FeedItem: Identifiable, Sendable {
         self.size = size
     }
 
-    convenience init(block: FeedBlock, delivered: Set<String>, style: FeedStyle, parse: (String) -> [ParsedMarkdown]) {
+    convenience init(block: FeedBlock, style: FeedStyle, parse: (String) -> [ParsedMarkdown]) {
         let content: Content = switch block {
         case .user(_, let text, let files, _): .own(text: text, files: files)
         case .assistant(_, let text): .answer(text: text, parts: parse(text))
@@ -55,14 +55,6 @@ public final class FeedItem: Identifiable, Sendable {
         )
     }
 
-    /// This row with the state `delivered` gives it: the same instance when that changes nothing. The size stays: no
-    /// state changes a row's height (the footer's mark has one slot for every mark).
-    func restated(delivered: Set<String>) -> FeedItem {
-        guard let block else { return self }
-        let state = Self.state(of: block)
-        return state == self.state ? self : FeedItem(id: id, block: block, content: content, state: state, size: size)
-    }
-
     /// This row measured again in `style`, its content (the parsed markdown) kept: the same instance when the size is.
     func measured(in style: FeedStyle) -> FeedItem {
         let size = style.size(of: content, state: state)
@@ -71,7 +63,7 @@ public final class FeedItem: Identifiable, Sendable {
 
     /// Own rows get the footer facts. Every user row of the transcript is in Claude's context, so Claude got it: two blue
     /// checks, also for a message sent before the app started or matched to no outbox entry (#266; before, such a row
-    /// showed the time alone and looked unread). `delivered` (the rows this app saw arrive) no longer changes the mark.
+    /// showed the time alone and looked unread). The state comes from the block alone, so a carried row keeps its state.
     private static func state(of block: FeedBlock) -> State {
         guard case .user(_, _, _, let sentAt) = block else { return State(footer: nil) }
         return State(footer: .transcript(sentAt: sentAt, gotIt: true))

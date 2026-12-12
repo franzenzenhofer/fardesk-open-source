@@ -153,6 +153,7 @@ describe("status", () => {
     const lines = async (): Promise<string> => (await run(["status", "--config", configPath])).out.join("\n");
     const missing = await lines();
     expect(missing).toContain("daemon: does not answer");
+    expect((await run(["status", "--config", configPath])).code, "a script can tell a dead daemon from a live one").toBe(1);
     expect(missing).toContain(`hooks ${settings}: no settings file`);
     writeFileSync(settings, "{}");
     expect(await lines()).toContain("not installed");
@@ -179,13 +180,17 @@ describe("status", () => {
   it("reports a running daemon, a rejected token and an unresolvable bind address", async () => {
     daemon = await startTestDaemon();
     const live = writeCliConfig({ claudeHome: daemon.home.dir, port: daemon.config.bind.port });
-    expect((await run(["status", "--config", live.path])).out.join("\n")).toContain("daemon: answers GET /v1/machine");
+    const answered = await run(["status", "--config", live.path]);
+    expect(answered.out.join("\n")).toContain("daemon: answers GET /v1/machine");
+    expect(answered.code).toBe(0);
     const wrongToken = writeCliConfig({ claudeHome: daemon.home.dir, port: daemon.config.bind.port, overrides: { token: "z".repeat(40) } });
-    expect((await run(["status", "--config", wrongToken.path])).out.join("\n")).toContain("answered HTTP 401");
+    const refused = await run(["status", "--config", wrongToken.path]);
+    expect(refused.out.join("\n")).toContain("answered HTTP 401");
+    expect(refused.code).toBe(1);
     const tailscale = writeCliConfig({ claudeHome: daemon.home.dir, port: 1, overrides: { bind: { address: "tailscale", port: 1 } } });
     const io = captureIo();
     const code = await runCli(["status", "--config", tailscale.path], io, { ...deps, run: async () => Promise.reject(new Error("tailscale is not running")) });
-    expect(code).toBe(0);
+    expect(code, "without a tailnet address nothing can answer").toBe(1);
     expect(io.out).toContain("Tailscale is stopped on this computer");
     expect(io.out.join("\n")).not.toContain("bind address");
   });
@@ -244,7 +249,7 @@ describe("status with Tailscale off", () => {
     putOnPath(fake);
     const { configPath } = await setup({ bind: { address: "tailscale", port: 1 } });
     const io = captureIo();
-    expect(await runCli(["status", "--config", configPath], io, { ...deps, tailscaleCommands: ["tailscale"] })).toBe(0);
+    expect(await runCli(["status", "--config", configPath], io, { ...deps, tailscaleCommands: ["tailscale"] })).toBe(1);
     expect(io.out).toContain("Tailscale is stopped on this computer");
     expect(io.out.join("\n")).not.toMatch(/\n\s+at /);
     expect(io.err).toEqual([]);

@@ -3,7 +3,7 @@ import Foundation
 import UniformTypeIdentifiers
 
 /// Reads the files chosen in the system file picker. Each file is opened with security-scoped access
-/// and read whole; a file over 20 MB or an unreadable one is reported by name, never dropped silently.
+/// and read whole; an empty file, one over 20 MB or an unreadable one is reported by name, never dropped silently.
 enum ComposerFileLoader {
     struct Outcome {
         var files: [ComposerFile] = []
@@ -12,9 +12,11 @@ enum ComposerFileLoader {
 
     static func load(_ urls: [URL], limit: Int) -> Outcome {
         var outcome = Outcome()
-        for url in urls {
+        // `limit` is the room when the import began, so files that cannot fit are not read; the composer decides again
+        // when they arrive (#417).
+        for (index, url) in urls.enumerated() {
             guard outcome.files.count < limit else {
-                outcome.errors.append("Only \(ComposerFileRules.maxAttachments) attachments fit in one message.")
+                if let line = ComposerFileRules.droppedMessage(count: urls.count - index, noun: "file") { outcome.errors.append(line) }
                 break
             }
             switch read(url) {
@@ -32,14 +34,15 @@ enum ComposerFileLoader {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
-        if let size = values?.fileSize, !ComposerFileRules.fits(byteCount: size) {
+        // Too large by its size on disk is refused before a byte is read; empty is decided on the bytes read below.
+        if let size = values?.fileSize, ComposerFileRules.check(byteCount: size) == .tooLarge {
             return .failure(LoadError(message: ComposerFileRules.tooLargeMessage(name: name, byteCount: size)))
         }
         guard let data = try? Data(contentsOf: url) else {
             return .failure(LoadError(message: "\(name) could not be read."))
         }
-        guard ComposerFileRules.fits(byteCount: data.count) else {
-            return .failure(LoadError(message: ComposerFileRules.tooLargeMessage(name: name, byteCount: data.count)))
+        if let refused = ComposerFileRules.rejection(name: name, byteCount: data.count) {
+            return .failure(LoadError(message: refused))
         }
         let type = values?.contentType ?? UTType(filenameExtension: url.pathExtension)
         let mediaType = ComposerFileRules.mediaType(preferred: type?.preferredMIMEType)

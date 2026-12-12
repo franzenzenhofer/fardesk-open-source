@@ -92,7 +92,7 @@ struct SessionView: View {
                     }
                     .disabled(box.feed.blocks.isEmpty)
                 } label: {
-                    Text("Actions").font(.body.weight(.semibold)).frame(minHeight: 44).contentShape(.rect)
+                    Text("Actions").font(.body.weight(.semibold)).frame(minHeight: Metrics.touchTarget).contentShape(.rect)
                 }
                 .accessibilityIdentifier("session-actions")
             }

@@ -8,6 +8,8 @@ import { addIdleSession, hubConfig } from "../../test/support/hubRig.js";
 import { TEST_TOKEN, startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { waitUntil } from "../../test/support/env.js";
+import { fakeMember } from "../../test/support/fakeMember.js";
+import { DEVICES_PATH } from "./devices.js";
 import { NOT_LINKED, SERVICE_NOT_RUNNING } from "./failure.js";
 import { activityPageSchema, authDeviceListSchema, errorResponseSchema, hubStateSchema, machineSchema, sessionSummarySchema, streamEventSchema } from "../contract/schema.js";
 import type { StreamEvent } from "../contract/schema.js";
@@ -25,17 +27,9 @@ const state = async (): Promise<ReturnType<typeof hubStateSchema.parse>> => hubS
 const entry = async (name: string): Promise<ReturnType<typeof hubStateSchema.parse>["machines"][number] | undefined> =>
   (await state()).machines.find((machine) => machine.name === name);
 
-async function eventually(check: () => Promise<boolean>): Promise<void> {
-  for (let attempt = 0; attempt < 300; attempt += 1) {
-    if (await check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error("condition never became true");
-}
-
 async function untilPeerLive(): Promise<void> {
-  await eventually(async () => (await entry("Peer A"))?.online === true);
-  await eventually(async () => (await hub.call("GET", "/m/Peer%20A/v1/machine")).status === 200);
+  await waitUntil(async () => (await entry("Peer A"))?.online === true);
+  await waitUntil(async () => (await hub.call("GET", "/m/Peer%20A/v1/machine")).status === 200);
 }
 
 async function addSession(): Promise<string> {
@@ -73,7 +67,7 @@ describe("GET /v1/hub", () => {
   it("counts sessions of a peer from its stream", async () => {
     await untilPeerLive();
     await addSession();
-    await eventually(async () => (await entry("Peer A"))?.sessions === 1);
+    await waitUntil(async () => (await entry("Peer A"))?.sessions === 1);
     expect((await entry("Peer A"))?.sessions).toBe(1);
   });
 
@@ -90,24 +84,24 @@ describe("GET /v1/hub", () => {
     // The app sends the same words first (the member refuses the seeded session), then the row appears in the transcript.
     await hub.call("POST", `/m/Peer%20A/v1/sessions/${sessionId}/message`, { text: first?.text });
     peer.home.appendLine(path, JSON.stringify({ parentUuid: null, isSidechain: false, type: "user", message: { role: "user", content: first?.text }, uuid: "the-same-words-again", timestamp: new Date().toISOString(), sessionId, cwd: "/Users/dev/dev", version: "2.1.318", userType: "external", entrypoint: "cli" }));
-    await eventually(async () => (await rows(peer, "")).some((row) => row.id === "the-same-words-again"));
-    await eventually(async () => (await rows(hub, "/m/Peer%20A")).some((row) => row.id === "the-same-words-again"));
+    await waitUntil(async () => (await rows(peer, "")).some((row) => row.id === "the-same-words-again"));
+    await waitUntil(async () => (await rows(hub, "/m/Peer%20A")).some((row) => row.id === "the-same-words-again"));
   });
 
   it("shows nothing working or waiting for a peer that went offline, however busy it was", async () => {
     await untilPeerLive();
     const { sessionId } = peer.home.addTranscript({ fixture: "01-simple-session" });
     peer.home.addRegistry({ fixture: "busy", sessionId });
-    await eventually(async () => (await entry("Peer A"))?.working === 1);
+    await waitUntil(async () => (await entry("Peer A"))?.working === 1);
     await peer.close();
     peer = await startTestDaemon({ name: "Peer B" });
-    await eventually(async () => (await entry("Peer A"))?.online === false);
+    await waitUntil(async () => (await entry("Peer A"))?.online === false);
     expect(await entry("Peer A")).toMatchObject({ sessions: 1, working: 0, waiting: 0 });
   });
 });
 
 async function waitForProblem(name: string): Promise<NonNullable<Awaited<ReturnType<typeof entry>>>> {
-  await eventually(async () => {
+  await waitUntil(async () => {
     const problem = (await entry(name))?.problem;
     return problem !== null && problem !== undefined && problem !== "not checked yet";
   });
@@ -129,7 +123,7 @@ describe("/m/<machine>", () => {
   it("answers sessions and the newest activity page of a peer from its cache", async () => {
     await untilPeerLive();
     const id = await addSession();
-    await eventually(async () => (await entry("Peer A"))?.sessions === 1);
+    await waitUntil(async () => (await entry("Peer A"))?.sessions === 1);
     const sessions = sessionSummarySchema.array().parse((await hub.call("GET", "/m/Peer%20A/v1/sessions")).json);
     expect(sessions.map((session) => session.id)).toEqual([id]);
     const direct = activityPageSchema.parse((await peer.call("GET", `/v1/sessions/${id}/activity`)).json);
@@ -145,9 +139,9 @@ describe("/m/<machine>", () => {
     await untilPeerLive();
     const { sessionId: id } = peer.home.addTranscript({ fixture: "01b-minimal-session" });
     await waitUntil(() => peer.services.sessions().some((session) => session.id === id));
-    await eventually(async () => (await entry("Peer A"))?.sessions === 1);
+    await waitUntil(async () => (await entry("Peer A"))?.sessions === 1);
     expect((await peer.call("POST", `/v1/sessions/${id}/hide`)).status).toBe(200);
-    await eventually(async () => (await entry("Peer A"))?.sessions === 0);
+    await waitUntil(async () => (await entry("Peer A"))?.sessions === 0);
     const all = sessionSummarySchema.array().parse((await hub.call("GET", "/m/Peer%20A/v1/sessions?scope=all")).json);
     const direct = sessionSummarySchema.array().parse((await peer.call("GET", "/v1/sessions?scope=all")).json);
     expect(all.map((session) => session.id)).toEqual(direct.map((session) => session.id));
@@ -157,7 +151,7 @@ describe("/m/<machine>", () => {
   it("serves a longer page than the one that filled its cache, with the same rows the peer has", async () => {
     await untilPeerLive();
     const id = await addSession();
-    await eventually(async () => (await entry("Peer A"))?.sessions === 1);
+    await waitUntil(async () => (await entry("Peer A"))?.sessions === 1);
     const direct = activityPageSchema.parse((await peer.call("GET", `/v1/sessions/${id}/activity`)).json);
     const short = activityPageSchema.parse((await hub.call("GET", `/m/Peer%20A/v1/sessions/${id}/activity?limit=2`)).json);
     expect(short.items).toEqual(direct.items.slice(-2));
@@ -244,6 +238,16 @@ describe("devices of a phone in hub mode", () => {
     expect(done.status).toBe(200);
     await waitUntil(() => peerFile("devices.json").includes(apnsToken));
     expect(readFileSync(join(hub.config.stateDir, "devices.json"), "utf8")).toContain(apnsToken);
+  });
+
+  it("hands a registration addressed to one member to that member once, not once by the fan-out and once more (DHP-15)", async () => {
+    const member = await fakeMember({ status: 200 });
+    await hub.close();
+    hub = await startTestDaemon({ name: "hub-box", hub: { enabled: true, probeMs: 200 }, peers: [{ name: "Peer A", url: member.url }], coordinator: { peerTokens: { "Peer A": TEST_TOKEN } } });
+    await waitUntil(async () => (await entry("Peer A"))?.online === true);
+    const done = await hub.call("POST", "/m/Peer%20A/v1/devices", { apnsToken: "d".repeat(64), environment: "sandbox", name: "phone", notifications: ["done"] });
+    expect(done.status).toBe(200);
+    expect(member.received.filter((post) => post.path === DEVICES_PATH)).toHaveLength(1);
   });
 
   it("answers /m/<peer>/v1/auth/devices from the peer, not from the hub's own devices", async () => {

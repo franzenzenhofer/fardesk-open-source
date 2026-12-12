@@ -51,6 +51,23 @@ public enum PushAction: Equatable, Sendable {
         guard let text, !text.isEmpty else { return nil }
         return target.requestID == nil ? .reply(text, target) : .answer(text, target)
     }
+
+    /// The text values of a push payload, the only ones an action reads.
+    public static func strings(_ userInfo: [AnyHashable: Any]) -> [String: String] {
+        userInfo.reduce(into: [:]) { result, pair in
+            if let key = pair.key as? String, let value = pair.value as? String { result[key] = value }
+        }
+    }
+
+    /// The one way from a delivered push (silent, or tapped with `actionIdentifier`) to its action: the text values,
+    /// the wipe gate on the whole payload (a sealed wipe is inside it), then `parse`. Also returns the text values.
+    public static func decode(
+        actionIdentifier: String, userInfo: [AnyHashable: Any], text: String?, vault: RelayKeyVault
+    ) -> (action: PushAction, info: [String: String])? {
+        let info = strings(userInfo)
+        let wipeAllowed = WipeGate.allows(userInfo: userInfo, vault: vault)
+        return parse(actionIdentifier: actionIdentifier, userInfo: info, text: text, wipeAllowed: wipeAllowed).map { ($0, info) }
+    }
 }
 
 /// Taking a request notification off the screen once the request is resolved (#112, STATES.md notes under chat and

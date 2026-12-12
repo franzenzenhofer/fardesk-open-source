@@ -4,6 +4,24 @@ public enum PairingDevice: Sendable, CaseIterable {
     case phone
     /// The Mac app: no scanner.
     case mac
+    /// The `fardesk` command line tool: it pairs with the pasted link.
+    case computer
+
+    /// The device this app runs on. The command line tool names `.computer` itself: it runs on a Mac too.
+    #if os(macOS)
+    public static let current = PairingDevice.mac
+    #else
+    public static let current = PairingDevice.phone
+    #endif
+
+    /// The word the texts use for it: "this phone", "this Mac", "this computer".
+    public var noun: String {
+        switch self {
+        case .phone: "phone"
+        case .mac: "Mac"
+        case .computer: "computer"
+        }
+    }
 }
 
 /// What a pairing entry point shows. Every way in (the first screen, "Add machine" in Settings, "Pair again" in the
@@ -17,13 +35,9 @@ public enum PairingSurface: Sendable, Equatable {
     public static func surface(on device: PairingDevice) -> PairingSurface {
         switch device {
         case .phone: .scanner
-        case .mac: .pastedLink
+        case .mac, .computer: .pastedLink
         }
     }
 
-    #if os(macOS)
-    public static let current = surface(on: .mac)
-    #else
-    public static let current = surface(on: .phone)
-    #endif
+    public static let current = surface(on: .current)
 }

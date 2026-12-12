@@ -26,7 +26,6 @@ private func withAuth(_ body: (AuthSession, TestDaemon, StoreSandbox) async thro
     }
 }
 
-@Suite(.enabled(if: DaemonCapabilities.hasAuth, DaemonCapabilities.authSkipReason))
 struct AuthSessionE2ETests {
     @Test func aPairedTokenOpensTheMachineAndIsNotTheConfigToken() async throws {
         try await withAuth { auth, daemon, _ in
@@ -111,7 +110,6 @@ private func expectWiped(_ app: AppModel, _ sandbox: StoreSandbox) throws {
 }
 
 @MainActor
-@Suite(.enabled(if: DaemonCapabilities.hasAuth, DaemonCapabilities.authSkipReason))
 struct AppModelAuthE2ETests {
     @Test func pairingLeadsToReadyAndALaterLaunchStaysPaired() async throws {
         try await withNewApp { app, sandbox, daemon in
@@ -134,6 +132,23 @@ struct AppModelAuthE2ETests {
         try await withPairedApp { app, sandbox, _ in
             await app.logout(apnsToken: nil)
             try expectWiped(app, sandbox)
+            #expect(app.lastError == nil, "every machine confirmed: nothing to tell")
+        }
+    }
+
+    /// #338: a machine that could not be told keeps this device registered; the owner is told which one.
+    @Test func logoutNamesTheMachineThatDidNotConfirmIt() async throws {
+        try await withPairedApp { app, sandbox, _ in
+            let studio = MachineEndpoint(name: "Studio", url: URL(string: "http://127.0.0.1:9")!)
+            app.machines.add(studio)
+            try sandbox.keychainTokens.save("x", studio.id)
+            app.access.tokenCache.invalidate()
+
+            await app.logout(apnsToken: nil)
+
+            try expectWiped(app, sandbox)
+            let notice = try #require(app.lastError)
+            #expect(notice.contains("Studio") && !notice.contains("box"), "\(notice)")
         }
     }
 

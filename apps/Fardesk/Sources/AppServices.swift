@@ -59,23 +59,19 @@ final class AppServices {
         // says so, not only when the daemon's "resolved" push arrives (#112).
         model.onRequestResolved = { requestID in Task { await DeliveredNotifications.remove(requestID: requestID) } }
         Self.startWatchdog(reporting: model)
-        if Self.isDemoLaunch {
+        if DebugFlags.demo {
             // Screenshots with invented data: straight into the demo, the real model never starts. Starting it reads
             // the pairing token from the keychain, and an unsigned Debug build waits there on the keychain's access
             // check before any window exists (seen 2026-11-24 with the Mac screenshot tool).
             demo.enter()
         } else {
-            Task { await model.start() }
+            Task {
+                await model.start()
+                // A turn-off that could not end every relay registration finishes here (R09); a clean-start UI test leaves the
+                // relay keys of the real app alone.
+                if !DebugFlags.cleanStart { await model.resumeRelayCleanup(vault: .shared()) }
+            }
         }
-    }
-
-    /// Launch argument `-FardeskDemo YES` (Debug builds only).
-    private static var isDemoLaunch: Bool {
-        #if DEBUG
-        UserDefaults.standard.bool(forKey: "FardeskDemo")
-        #else
-        false
-        #endif
     }
 
     private static func startWatchdog(reporting model: AppModel) {
@@ -83,13 +79,10 @@ final class AppServices {
         for hang in log.takeAll() {
             model.recordEvent("hang", "main thread blocked at \(hang.breadcrumb) (\(hang.at.formatted(.iso8601)))", since: Date(timeIntervalSinceNow: -hang.seconds))
         }
-        var note: String?
-        #if DEBUG
-        if UserDefaults.standard.bool(forKey: "FardeskUITest") { note = "UI test run: XCUITest element queries run on the main thread" }
-        #endif
+        let note = DebugFlags.uiTest ? "UI test run: XCUITest element queries run on the main thread" : nil
         Watchdog(log: log, note: note).start()
         #if DEBUG
-        let blocked = UserDefaults.standard.double(forKey: "FardeskBlockMain")
+        let blocked = DebugFlags.blockMainSeconds
         if blocked > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                 Breadcrumbs.mark("debug block")
@@ -110,12 +103,18 @@ final class AppServices {
         #endif
     }
 
+    /// The owner's wish for notifications through the relay (Settings). Only this starts relay registrations; the cleanup after
+    /// a turn-off runs whatever it says (R09).
+    var relayWanted: Bool { UserDefaults.standard.bool(forKey: Self.pushRelayEnabledKey) }
+
     /// Registers the stored push token with every machine, with the notification types the user chose.
     func registerStoredToken() async {
         guard let token = apnsToken else { return }
         let types = NotificationPreferences().enabled
         await model.registerPush(apnsToken: token, environment: apnsEnvironment, notifications: types)
-        if UserDefaults.standard.bool(forKey: Self.pushRelayEnabledKey) { await syncRelay() }
+        // Read after the await: a turn-off meanwhile has set the wish to off, and the model's one relay owner runs this sync
+        // after any relay work asked for before it (R10).
+        if relayWanted { await syncRelay() }
     }
 
     /// The push relay of this build (build setting FARDESK_PUSH_RELAY_URL); nil when the build has none.
@@ -134,42 +133,40 @@ final class AppServices {
         return await model.startRelayPush(setup)
     }
 
-    /// Ends every relay registration of this phone and removes the keys.
-    func stopRelay() async {
-        await model.stopRelayPush(vault: .shared())
+    /// Turns the relay off: the wish goes off first, so no automatic sync starts from here on, then every registration of this
+    /// phone is ended. What cannot be ended yet stays for `resumeRelayCleanup` (the report and `model.relayCleanup` say so).
+    @discardableResult
+    func stopRelay() async -> RelayReport {
         UserDefaults.standard.set(false, forKey: Self.pushRelayEnabledKey)
+        return await model.stopRelayPush(vault: .shared())
+    }
+
+    /// Finishes the registrations a turn-off could not end yet (Retry in Settings). Turns nothing on.
+    @discardableResult
+    func resumeRelayCleanup() async -> RelayReport {
+        await model.resumeRelayCleanup(vault: .shared())
     }
 
     private static func configuration() -> AppModelConfiguration {
         var support = URL.applicationSupportDirectory.appending(path: "Fardesk", directoryHint: .isDirectory)
         var tokenService = keychainService
-        #if DEBUG
-        // UI tests: a clean install on a fresh directory and an empty keychain service, so the paired state the
-        // other tests rely on stays untouched (launch argument -FardeskCleanStart YES).
-        if UserDefaults.standard.bool(forKey: "FardeskCleanStart") {
+        // UI tests (`DebugFlags`, all off in a Release build): a clean install on a fresh directory and an empty keychain
+        // service, so the paired state the other tests rely on stays untouched.
+        if DebugFlags.cleanStart {
             support = FileManager.default.temporaryDirectory.appending(path: "fardesk-clean-\(UUID().uuidString)", directoryHint: .isDirectory)
             tokenService += ".cleanstart"
         }
-        #endif
-        var hubTransport: URL?
-        #if DEBUG
-        // UI tests: the hub is "down" (requests go nowhere) while the app stays logged in as before.
-        if UserDefaults.standard.bool(forKey: "FardeskHubDown") { hubTransport = URL(string: "http://127.0.0.1:9") }
-        #endif
+        // The hub is "down" (requests go nowhere) while the app stays logged in as before.
+        let hubTransport = DebugFlags.hubDown ? URL(string: "http://127.0.0.1:9") : nil
         var tailscaleIsOn: @Sendable () -> Bool = TailscaleInterface.isUp
-        #if DEBUG
-        // UI tests: the simulator shares the host network, so Tailscale is declared by launch argument -FardeskTailscale on|off.
-        switch UserDefaults.standard.string(forKey: "FardeskTailscale") {
+        // The simulator shares the host network, so Tailscale is declared.
+        switch DebugFlags.tailscale {
         case "on": tailscaleIsOn = { true }
         case "off": tailscaleIsOn = { false }
         default: break
         }
-        #endif
-        var hub: HubLink?
-        #if DEBUG
-        // UI tests point the app at a hub that is not there (launch argument -FardeskHubOverride "<http url>").
-        if let override = UserDefaults.standard.string(forKey: "FardeskHubOverride") { hub = hubLink(from: override) }
-        #endif
+        // A hub that is not there.
+        let hub = DebugFlags.hubOverride.flatMap(hubLink(from:))
         return AppModelConfiguration(
             machinesFile: MachineListFile(url: support.appending(path: "machines.json")),
             tokens: .keychain(service: tokenService),
@@ -188,12 +185,10 @@ final class AppServices {
         )
     }
 
-    #if DEBUG
     private static func hubLink(from text: String) -> HubLink? {
         guard let url = URL(string: text), MachineAddress.isAllowed(url) else { return nil }
         return HubLink(url: url)
     }
-    #endif
 
     private static var deviceName: String {
         #if os(iOS)

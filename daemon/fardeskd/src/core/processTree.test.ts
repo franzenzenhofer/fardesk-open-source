@@ -28,28 +28,57 @@ describe("countShellChildren", () => {
 
 const TABLE = "  1     0 ??       launchd\n 42     1 ttys001  -zsh\n";
 
-/** A ps that answers only when told to, and counts how often it was started. */
-function slowPs(): { run: RunCommand; starts: () => number; answer: () => void } {
+/** A ps that answers only when told to, and counts how often it was started. It lists `listing()` as it was when it started. */
+function slowPs(listing: () => string = () => TABLE): { run: RunCommand; starts: () => number; answer: () => void } {
   let starts = 0;
   let release: (() => void) | null = null;
   const run: RunCommand = async () => {
     starts += 1;
+    const listed = listing();
     await new Promise<void>((resolve) => {
       release = resolve;
     });
-    return TABLE;
+    return listed;
   };
   return { run, starts: () => starts, answer: () => release?.() };
 }
 
+const QUEUED_PS_TURNS = 50;
+
+/** Lets the shared reads move on until the ps that was queued behind the running one has started; fails when none does. */
+async function queuedPsStarted(ps: { starts: () => number }, count: number): Promise<void> {
+  for (let turn = 0; turn < QUEUED_PS_TURNS && ps.starts() < count; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+  expect(ps.starts(), "the queued ps never started").toBe(count);
+}
+
 describe("readProcessTable", () => {
-  it("shares one running ps among callers that arrive while it runs", async () => {
+  it("shares one ps among callers that arrive while another runs: never more than one running and one queued", async () => {
     const ps = slowPs();
-    const reads = [readProcessTable(ps.run), readProcessTable(ps.run), readProcessTable(ps.run)];
+    const first = readProcessTable(ps.run);
+    const later = [readProcessTable(ps.run), readProcessTable(ps.run), readProcessTable(ps.run)];
     expect(ps.starts()).toBe(1);
     ps.answer();
-    const tables = await Promise.all(reads);
+    await first;
+    await queuedPsStarted(ps, 2);
+    ps.answer();
+    const tables = await Promise.all(later);
+    expect(ps.starts()).toBe(2);
     expect(tables.map((table) => table.get(42)?.tty)).toEqual(["ttys001", "ttys001", "ttys001"]);
+  });
+
+  // A chat that just moved to a new pane was not found in it: the ps that ran when the phone asked had listed the
+  // processes before the pane's process started, and the screen of the chat read as "cannot be read" (j44).
+  it("never answers a caller with a list taken before its call", async () => {
+    let listing = TABLE;
+    const ps = slowPs(() => listing);
+    const before = readProcessTable(ps.run);
+    listing = `${TABLE} 77    42 ttys001  claude\n`;
+    const after = readProcessTable(ps.run);
+    ps.answer();
+    expect((await before).has(77)).toBe(false);
+    await queuedPsStarted(ps, 2);
+    ps.answer();
+    expect((await after).get(77)?.command).toBe("claude");
   });
 
   it("starts a fresh ps once the previous one has answered or failed", async () => {

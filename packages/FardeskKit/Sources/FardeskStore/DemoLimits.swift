@@ -51,14 +51,11 @@ public struct DemoLimitedControl: Sendable, Equatable {
     ]
 }
 
-extension AppFeature {
-    /// What does nothing in the demo: everything that would act on a real computer, so all of it (owner, 2026-11-22).
-    static let unavailableInDemo: Set<AppFeature> = Set(AppFeature.allCases)
-}
-
 extension AppModel {
-    /// Whether `feature` works right now: always on a real model, only the demo-safe ones in the demo.
+    /// Whether `feature` works right now: always on a real model, never in the demo, because every feature acts on a
+    /// real computer (owner, 2026-11-22). The feature is still named at each control, so `DemoLimitedControl` can
+    /// check the guard and a feature that one day works in the demo has its place.
     public func isAvailable(_ feature: AppFeature) -> Bool {
-        !(isDemo && !demoActionsAllowed && AppFeature.unavailableInDemo.contains(feature))
+        !(isDemo && !demoActionsAllowed)
     }
 }

@@ -43,6 +43,14 @@ struct FolderFinderListTests {
         #expect(FolderPath.name("/") == "/")
     }
 
+    /// SSR-13: /Users/Shared is the Mac's folder for all users, nobody's home: walking into it must not jump to "~".
+    @Test func theSharedFolderOfAMacIsNoHomeFolder() {
+        #expect(FolderLabel.shortened("/Users/Shared/data") == "/Users/Shared/data")
+        #expect(FolderPath.walkingDown(into: "/Users/Shared") == "/Users/Shared/")
+        #expect(!FolderPath.same("/Users/Shared/data", "~/data"))
+        #expect(FolderPath.name("/Users/Shared") == "Shared")
+    }
+
     @Test func theStartListShowsMostUsedThenThePlacesNeverCutOffByTheUsedOnes() {
         let start = ["/Users/dev/code/a", "/Users/dev/code/b", "/Users/dev/code/c", "/Users/dev/code/d"].map(used)
             + [place("/Users/dev"), place("/Users/dev/code")] + [used("/Users/dev/code/e")]

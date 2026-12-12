@@ -2,6 +2,7 @@ import FardeskModels
 import FardeskStore
 import Foundation
 import Observation
+import OSLog
 
 /// Owns the app lock (PLAN-APP-LOCK.md): the state machine, the 30 second action reuse, the held notification action and
 /// the snapshot the widgets and the notification extension read. All rules live in FardeskStore; this class feeds them
@@ -31,6 +32,8 @@ final class AppLockController {
     /// Told after every change of what the lock hides (locked, unlocked, scene away or back): the window above the app
     /// and the voice follow from here, in the same turn as the change.
     @ObservationIgnored var onScreenChange: (() -> Void)?
+    /// The Mac's observers of leaving and coming back (`startSystemObservers`); they go with this controller.
+    @ObservationIgnored let systemObservers = SystemObservers()
 
     static let offerShownKey = "appLockOfferShown"
 
@@ -170,6 +173,7 @@ final class AppLockController {
 
     /// Far in the past: a locked app with no recorded leave (Lock now, a first start) reads as locked from outside.
     private static let longAgo = Date(timeIntervalSince1970: 0)
+    private static let log = Logger(subsystem: AppIdentity.bundleID, category: "applock")
 
     private func publish() {
         defer { onScreenChange?() }
@@ -179,8 +183,12 @@ final class AppLockController {
             onSnapshot?(snapshot)
             return
         }
-        let changed = snapshots.map { (try? $0.save(snapshot)) == true }
-        if changed.contains(true) { onSnapshot?(snapshot) }
+        let saved = LockSnapshotStore.save(snapshot, to: snapshots)
+        for failure in saved.failures {
+            Self.log.error("The lock snapshot could not be saved: \(ErrorText.detail(failure), privacy: .public)")
+        }
+        // A failed save is told too: the widgets and the Live Activity then follow the lock time they were given.
+        if saved.changed || !saved.failures.isEmpty { onSnapshot?(snapshot) }
     }
 
     // MARK: First pairing

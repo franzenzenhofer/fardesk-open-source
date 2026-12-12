@@ -23,7 +23,7 @@ struct ListLinkRow: View {
             Spacer(minLength: 8)
             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
         }
-        .frame(minHeight: 44)
+        .frame(minHeight: Metrics.touchTarget)
         .contentShape(.rect)
         .tag(route)
         .accessibilityElement(children: .combine)

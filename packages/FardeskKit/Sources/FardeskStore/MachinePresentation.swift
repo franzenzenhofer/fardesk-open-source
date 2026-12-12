@@ -27,42 +27,35 @@ public struct MachinePresentation: Equatable, Sendable {
     public let working: Int?
 
     public init(machine: MachineState, now: Date) {
-        let status = Self.status(of: machine.connection, now: now)
-        let word = Self.word(connection: machine.connection, reason: machine.reason, connectingFor: now.timeIntervalSince(machine.connectingSince))
-        name = machine.shownName
-        statusLabel = word == .slow ? "Slow" : status.label
-        headerWord = word.text
-        isOnline = status.isOnline
-        state = word.tone ?? StateTone(connection: machine.connection)
-        lastSeenLabel = status.lastSeen
-        offlineSinceLabel = status.offlineSince
-        isDimmed = status.isDimmed
-        let info = machine.hubInfo
-        problem = status.isOnline ? nil : info?.problem
-        latencyLabel = status.isOnline ? info?.latencyMs.map(Self.latency) : nil
-        sessions = info?.sessions
-        waiting = info?.waiting
-        working = info?.working
+        self.init(
+            name: machine.shownName, connection: machine.connection, reason: machine.reason,
+            connectingFor: now.timeIntervalSince(machine.connectingSince), info: machine.hubInfo, now: now
+        )
     }
 
     /// A machine exactly as `GET /v1/hub` reports it (what `fardesk machines` prints in hub mode).
     public init(hub info: HubMachine, now: Date) {
         let connection: ConnectionState = info.online ? .online : .offline(lastSeen: info.lastSeen)
+        self.init(name: info.name, connection: connection, reason: info.reason, connectingFor: 0, info: info, now: now)
+    }
+
+    /// The one place the fields are set; `info` is what the hub reports about the machine, nil outside hub mode.
+    private init(name: String, connection: ConnectionState, reason: HubReason?, connectingFor: TimeInterval, info: HubMachine?, now: Date) {
         let status = Self.status(of: connection, now: now)
-        let word = Self.word(connection: connection, reason: info.reason, connectingFor: 0)
-        name = info.name
+        let word = Self.word(connection: connection, reason: reason, connectingFor: connectingFor)
+        self.name = name
         statusLabel = word == .slow ? "Slow" : status.label
         headerWord = word.text
-        isOnline = info.online
+        isOnline = status.isOnline
         state = word.tone ?? StateTone(connection: connection)
         lastSeenLabel = status.lastSeen
         offlineSinceLabel = status.offlineSince
         isDimmed = status.isDimmed
-        problem = info.online ? nil : info.problem
-        latencyLabel = info.online ? info.latencyMs.map(Self.latency) : nil
-        sessions = info.sessions
-        waiting = info.waiting
-        working = info.working
+        problem = status.isOnline ? nil : info?.problem
+        latencyLabel = status.isOnline ? info?.latencyMs.map(Self.latency) : nil
+        sessions = info?.sessions
+        waiting = info?.waiting
+        working = info?.working
     }
 
     private struct Status {

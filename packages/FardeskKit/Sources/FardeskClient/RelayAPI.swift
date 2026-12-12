@@ -33,15 +33,28 @@ public enum RelayAPIError: Error, Equatable, Sendable, LocalizedError {
 /// The phone's side of the push relay: registers this phone's push address and unregisters it again. The relay is the only
 /// address besides the tailnet that Fardesk talks to; it sees the push address, a hash of the send secret and counters, never a text.
 public struct RelayAPI: Sendable {
-    public static let timeout: TimeInterval = 15
+    public static let timeout = FardeskAPI.defaultTimeout
 
     public let baseURL: URL
     private let session: URLSession
 
+    /// The hosts of this device itself: a relay there may answer over plain http (a developer's local relay, the tests' stand-in),
+    /// because nothing leaves the device. Every other relay must be https.
+    static let loopbackHosts: Set<String> = ["127.0.0.1", "localhost", "::1"]
+
     public init(baseURL: URL) throws {
-        guard baseURL.scheme?.lowercased() == "https" else { throw RelayAPIError.insecureAddress(baseURL) }
+        guard Self.isAllowed(baseURL) else { throw RelayAPIError.insecureAddress(baseURL) }
         self.baseURL = baseURL
         session = FardeskSessions.relay
+    }
+
+    /// https, or plain http to this device itself.
+    public static func isAllowed(_ url: URL) -> Bool {
+        switch url.scheme?.lowercased() {
+        case "https": true
+        case "http": loopbackHosts.contains(url.host(percentEncoded: false) ?? "")
+        default: false
+        }
     }
 
     public func register(apnsToken: String, environment: APNsEnvironment) async throws -> RelayRegistration {
@@ -67,6 +80,11 @@ public struct RelayAPI: Sendable {
         let response: URLResponse
         do {
             (data, response) = try await session.data(for: request)
+        } catch let error as URLError where error.code == .cancelled {
+            // The caller left (the screen closed, the task was cancelled): a cancellation, not an unreachable relay.
+            throw error
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw RelayAPIError.transport(error.localizedDescription)
         }

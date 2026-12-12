@@ -9,6 +9,7 @@ import { makeTempDir, waitUntil } from "../../test/support/env.js";
 import { HOOK_SESSION_ID, fireHook, pendingRequestId, seedHookSession } from "../../test/support/hookSession.js";
 import { AUDIT_FILE, UNAUTHENTICATED_AUDIT_FILE, auditEntrySchema, createAuditLog, readAudit } from "../audit/store.js";
 import type { AuditEntry, AuditFiles } from "../audit/store.js";
+import { createLogger } from "../core/log.js";
 import { ACTING_DEVICE_HEADER } from "./context.js";
 
 const RECORDS = 50;
@@ -148,5 +149,21 @@ describe("audit store", () => {
     expect(all.some((entry) => entry.event === "pairing_failed")).toBe(true);
     expect(all.map((entry) => entry.time)).toEqual([...all.map((entry) => entry.time)].sort());
     expect(statSync(join(stateDir, UNAUTHENTICATED_AUDIT_FILE)).mode & 0o777).toBe(0o600);
+  });
+
+  it("reads past a torn line and a row of a newer daemon, and says in the log how many lines it skipped", () => {
+    const stateDir = makeTempDir("fd-audit-");
+    const row = { event: "request", deviceId: "dev_1", method: "POST", route: "/v1/sessions/:id/stop", sessionId: "s1", result: 200, ip: "100.64.0.9" };
+    const lines = [
+      JSON.stringify({ time: "2026-11-17T10:00:00.000Z", ...row }),
+      '{"time":"2026-11-17T10:01:00.000Z","event":"req',
+      JSON.stringify({ time: "2026-11-17T10:02:00.000Z", ...row, laterField: "from a newer daemon" }),
+    ];
+    writeFileSync(join(stateDir, AUDIT_FILE), `${lines.join("\n")}\n`);
+    const logged: string[] = [];
+    const all = readAudit(stateDir, null, createLogger((line) => logged.push(line), () => new Date("2026-12-10T08:00:00.000Z")));
+    expect(all.map((entry) => entry.time)).toEqual(["2026-11-17T10:00:00.000Z", "2026-11-17T10:02:00.000Z"]);
+    expect(logged).toEqual([expect.stringContaining('"msg":"audit_lines_skipped"') as string]);
+    expect(logged[0]).toContain('"skipped":1');
   });
 });

@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { macosMachine, sessionSummaryFixtures } from "../contract/fixturesSessions.js";
-import { activityFixtures } from "../contract/fixturesActivity.js";
+import { activityFixtures, coldAskActivityFixtures } from "../contract/fixturesActivity.js";
 import { activitySchema, machineSchema, sessionSummarySchema } from "../contract/schema.js";
 import { createPeerCache } from "./cache.js";
+import type { PeerCache } from "./cache.js";
+import type { PeerActivityPage } from "./tolerantPeer.js";
+
+/** A first page installed the way the hub does it (loadFeed), with nothing on its way meanwhile. */
+async function seed(cache: PeerCache, sessionId: string, page: PeerActivityPage): Promise<void> {
+  expect(await cache.loadFeed(sessionId, () => Promise.resolve(page))).toBe(true);
+}
 
 const machine = machineSchema.parse(macosMachine);
 const working = sessionSummarySchema.parse(sessionSummaryFixtures.working);
@@ -13,10 +20,10 @@ describe("PeerCache answered requests", () => {
   const answered = activitySchema.parse({ ...activityFixtures.questionAnswered, id: "req-t1", requestId: "t1" });
   const transcriptRow = activitySchema.parse({ ...activityFixtures.questionAnswered, id: "toolu_t1", requestId: "toolu_t1" });
 
-  it("keeps a pending request, and drops it once answered so the transcript row of the tool call stands alone", () => {
+  it("keeps a pending request, and drops it once answered so the transcript row of the tool call stands alone", async () => {
     const cache = createPeerCache();
     cache.apply({ type: "hello", machine, sessions: [working] });
-    cache.seed(working.id, { items: [], nextBefore: null });
+    await seed(cache, working.id, { items: [], nextBefore: null });
     cache.apply({ type: "activity", sessionId: working.id, activity: pending });
     expect(cache.page(working.id, 10)?.items.map((row) => row.id)).toEqual(["req-t1"]);
     cache.apply({ type: "activity", sessionId: working.id, activity: transcriptRow });
@@ -24,10 +31,26 @@ describe("PeerCache answered requests", () => {
     expect(cache.page(working.id, 10)?.items.map((row) => row.id)).toEqual(["toolu_t1"]);
   });
 
-  it("ignores a resolved request it never held", () => {
+  // The member's own page (sessions/feed.ts) keeps a request handed off to the terminal and a settled cold question
+  // whose message did not go into this chat: the cache keeps the same rows, or a phone that missed the event never gets them.
+  it("keeps what the member's own page keeps: a request at the terminal and a cold question whose message was not sent", async () => {
     const cache = createPeerCache();
     cache.apply({ type: "hello", machine, sessions: [working] });
-    cache.seed(working.id, { items: [], nextBefore: null });
+    await seed(cache, working.id, { items: [], nextBefore: null });
+    const permission = activitySchema.parse({ ...activityFixtures.permissionPending, id: "req-p1", requestId: "p1" });
+    const cold = activitySchema.parse({ ...coldAskActivityFixtures.dialogColdResumeAskedByFardesk, messages: [{ clientMessageId: "m1", state: "held" }] });
+    const discarded = { ...cold, state: "answered", messages: [{ clientMessageId: "m1", state: "not_sent", reason: "You chose not to send it." }] };
+    const sentHere = { ...cold, id: "req-d9", requestId: "d9", state: "answered", messages: [{ clientMessageId: "m2", state: "sent", sessionId: working.id }] };
+    for (const activity of [permission, { ...permission, state: "terminal" }, cold, discarded, { ...sentHere, state: "pending" }, sentHere]) {
+      cache.apply({ type: "activity", sessionId: working.id, activity });
+    }
+    expect(cache.page(working.id, 10)?.items).toEqual([{ ...permission, state: "terminal" }, discarded]);
+  });
+
+  it("ignores a resolved request it never held", async () => {
+    const cache = createPeerCache();
+    cache.apply({ type: "hello", machine, sessions: [working] });
+    await seed(cache, working.id, { items: [], nextBefore: null });
     cache.apply({ type: "activity", sessionId: working.id, activity: answered });
     expect(cache.page(working.id, 10)?.items).toEqual([]);
   });
@@ -37,14 +60,24 @@ describe("PeerCache.reconcileSessions", () => {
   const later = (): number => Date.now() + 1000;
   const ended = { ...working, status: "ended" as const, canStop: false, replyMode: "resume" as const };
 
-  it("asks for a hello with the whole list only when a session left it, keeps feeds, and says nothing when nothing changed", () => {
+  it("asks for a hello with the whole list only when a session left it, keeps feeds, and says nothing when nothing changed", async () => {
     const cache = createPeerCache();
     cache.apply({ type: "hello", machine, sessions: [working, other] });
-    cache.seed(working.id, { items: [], nextBefore: null });
+    await seed(cache, working.id, { items: [], nextBefore: null });
     expect(cache.reconcileSessions([working], later())).toEqual({ kind: "removed", sessions: [working] });
     expect(cache.sessions().map((session) => session.id)).toEqual([working.id]);
     expect(cache.page(working.id, 10)).not.toBeNull();
     expect(cache.reconcileSessions([working], later())).toEqual({ kind: "none" });
+  });
+
+  it("drops the feed of a session that left the list, and applies no later row of it", async () => {
+    const cache = createPeerCache();
+    cache.apply({ type: "hello", machine, sessions: [working, other] });
+    await seed(cache, other.id, { items: [], nextBefore: null });
+    cache.reconcileSessions([working], later());
+    expect(cache.page(other.id, 10)).toBeNull();
+    cache.apply({ type: "activity", sessionId: other.id, activity: { id: "row_late", kind: "system", text: "late" } });
+    expect(cache.page(other.id, 10)).toBeNull();
   });
 
   it("reports only the sessions that are new or differ, never a hello, when none left", () => {
@@ -67,21 +100,21 @@ describe("PeerCache.reconcileSessions", () => {
 });
 
 describe("PeerCache.page", () => {
-  it("answers a page the cache can fill, and null when it holds fewer rows than asked while the peer has more", () => {
+  it("answers a page the cache can fill, and null when it holds fewer rows than asked while the peer has more", async () => {
     const cache = createPeerCache();
     const rows = ["a", "b", "c", "d"].map((id) => activitySchema.parse({ ...activityFixtures.questionAnswered, id: `toolu_${id}`, requestId: `toolu_${id}` }));
-    cache.seed("s", { items: rows.slice(-2), nextBefore: "toolu_c" });
+    await seed(cache, "s", { items: rows.slice(-2), nextBefore: "toolu_c" });
     expect(cache.page("s", 2)?.items).toHaveLength(2);
     expect(cache.page("s", 1)?.items).toHaveLength(1);
     expect(cache.page("s", 4)).toBeNull();
-    cache.seed("s", { items: rows, nextBefore: null });
+    await seed(cache, "s", { items: rows, nextBefore: null });
     expect(cache.page("s", 10)?.items).toHaveLength(4);
   });
 
-  it("keeps a row of a kind a newer peer invented, with all its fields", () => {
+  it("keeps a row of a kind a newer peer invented, with all its fields", async () => {
     const cache = createPeerCache();
     const future = { id: "row_f", kind: "hologram", text: "x", extra: { nested: [1] } };
-    cache.seed("s", { items: [], nextBefore: null });
+    await seed(cache, "s", { items: [], nextBefore: null });
     cache.apply({ type: "activity", sessionId: "s", activity: future });
     expect(cache.page("s", 10)?.items).toEqual([future]);
   });

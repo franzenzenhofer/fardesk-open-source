@@ -9,18 +9,16 @@ enum Motion {
     static let state = animation(.state)
     /// A confirmation of what the user did: a menu or a banner settles with a little bounce.
     static let confirm = animation(.confirm)
-    /// A playful swap of two controls in one place, such as Send and mic.
-    static let playful = animation(.playful)
-    /// A small accent that pops in, such as the quote icon of a swipe.
-    static let pop = animation(.pop)
     /// Something shows or hides in place, without moving far: rows that just arrived fade in.
     static let fade = animation(.fade)
     /// A value moves to its next value from where it is drawn now: the fill of an upload ring.
     static let progress = animation(.progress)
 
-    /// One steady turn per second, again and again: the dotted ring of a message that is being sent. Not a spring,
-    /// because a turn has no end to settle on.
-    static let turn = Animation.linear(duration: MotionPreset.turnSeconds).repeatForever(autoreverses: false)
+    /// One steady turn per second, again and again: the angle in degrees of the dotted ring of a message that is being
+    /// sent, drawn from time on `loopFrames` (`SightedLoop`) like every other loop, so it stops where nobody sees it.
+    static func turnAngle(at time: TimeInterval) -> Double {
+        time.truncatingRemainder(dividingBy: MotionPreset.turnSeconds) / MotionPreset.turnSeconds * 360
+    }
 
     /// Three dots that pulse one after the other, a loop of 1.5 s (spec 5.3): the working line. Drawn frame by frame
     /// from `WaveLoop` while the dots are in view (`WaveDots`), so it stops where nobody sees it.
@@ -45,6 +43,25 @@ enum Motion {
 
     private static func animation(_ preset: MotionPreset) -> Animation {
         .spring(response: preset.response, dampingFraction: preset.dampingRatio)
+    }
+}
+
+/// A loop drawn from time (`Motion.wave`, `Motion.turnAngle`) on `Motion.loopFrames`. It draws only while it is on screen,
+/// in view and the app is in front (spec 1.16): scrolled away, under another screen or in the background it stops and
+/// costs nothing. `content` gets the time in seconds since the reference date.
+struct SightedLoop<Content: View>: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var inSight = true
+    @State private var shown = false
+    @ViewBuilder let content: (TimeInterval) -> Content
+
+    var body: some View {
+        TimelineView(Motion.loopFrames(paused: !(shown && inSight && scenePhase == .active))) { context in
+            content(context.date.timeIntervalSinceReferenceDate)
+        }
+        .onAppear { shown = true }
+        .onDisappear { shown = false }
+        .onScrollVisibilityChange(threshold: 0.01) { inSight = $0 }
     }
 }
 

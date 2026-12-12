@@ -168,9 +168,12 @@ public final class TestDaemon: @unchecked Sendable {
         try await waitUntilAnswering(server)
     }
 
+    /// Stops the daemon and its helper processes and removes its folder (config, state, audit log, Claude home): a test
+    /// run leaves nothing in /tmp. Read `allFileText()` before this, or stop only the server with `stopServer`.
     public func stop() async {
         await stopServer()
         home.stopChildren()
+        removeTemporaryDirectory(root)
     }
 
     /// Runs `fardeskd <arguments> --config <config>` to completion.
@@ -207,5 +210,16 @@ public final class TestDaemon: @unchecked Sendable {
         }
         server.terminate()
         throw TestDaemonError.neverAnswered(await server.result().error)
+    }
+}
+
+/// Removes a test's temp folder at the end of its scope. A folder that is already gone is fine (a second stop); a
+/// removal that fails is said on stderr and does not fail the test: the folder is only left behind in /tmp.
+public func removeTemporaryDirectory(_ directory: URL) {
+    guard FileManager.default.fileExists(atPath: directory.path) else { return }
+    do {
+        try FileManager.default.removeItem(at: directory)
+    } catch {
+        FileHandle.standardError.write(Data("test support: could not remove \(directory.path): \(error)\n".utf8))
     }
 }

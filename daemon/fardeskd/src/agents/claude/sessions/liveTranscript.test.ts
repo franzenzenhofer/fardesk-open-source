@@ -1,9 +1,12 @@
 // The live transcript freezes settled history. Whatever it freezes, its rows must equal the mapping of the whole
 // transcript at every step: checked on every transcript fixture, fed in small pieces with tiny tail limits so that
 // many cuts happen.
-import { readdirSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { fixturePath } from "../../../../test/support/env.js";
+import { createClaudeHome } from "../../../../test/support/claudeHome.js";
+import { fixturePath, waitUntil } from "../../../../test/support/env.js";
+import { LIVE_ID, quietStoreDeps } from "../../../../test/support/storeDeps.js";
+import { createSessionStore } from "../../../sessions/store.js";
 import { CWD, readFixture, say, toolResult, toolUse, user } from "../../../../test/support/transcriptLines.js";
 import type { Activity } from "../../../contract/schema.js";
 import { finishedToolCalls, mapActivities, parseLine, summarise } from "../transcript/index.js";
@@ -68,6 +71,35 @@ describe("the live transcript against the whole mapping", () => {
     live.apply(rewritten);
     expect(live.activities()).toEqual(mapActivities(rewritten, { cwd: CWD }));
     expect(live.summary()).toEqual(summarise(rewritten, SUMMARY_MAX_CHARS));
+  });
+
+  it("starts over when the source was replaced by as many lines or more, after old rows were frozen (#287)", () => {
+    const chat = (word: string, count: number): TranscriptLine[] => {
+      const lines: TranscriptLine[] = [];
+      for (let second = 0; lines.length < count; second += 3) lines.push(user(second, `${word} ${second}`), say(second + 1, `${word} reply ${second}`));
+      return lines;
+    };
+    const live = createLiveTranscript({ cwd: CWD, summaryMaxChars: SUMMARY_MAX_CHARS, tail: TINY_TAIL });
+    live.apply(chat("Old", 40));
+    const replaced = chat("New", 44);
+    live.apply(replaced);
+    expect(live.activities()).toEqual(mapActivities(replaced, { cwd: CWD }));
+    expect(live.summary()).toEqual(summarise(replaced, SUMMARY_MAX_CHARS));
+  });
+
+  it("leaves no old row in the feed of a live chat whose transcript was emptied, through the real store (#287)", async () => {
+    const home = createClaudeHome();
+    const { path } = home.addTranscript({ fixture: "01-simple-session", sessionId: LIVE_ID });
+    home.addRegistry({ fixture: "busy", sessionId: LIVE_ID });
+    const store = createSessionStore(quietStoreDeps(home.dir));
+    try {
+      expect(store.activities(LIVE_ID).length).toBeGreaterThan(0);
+      writeFileSync(path, "");
+      await waitUntil(() => store.activities(LIVE_ID).length === 0);
+    } finally {
+      store.close();
+      home.dispose();
+    }
   });
 
   it("does not freeze a part in which a tool call still waits for its result, and picks it up when the result arrives late", () => {

@@ -1,10 +1,11 @@
 // The hub's kept messages (#261) without daemons: the file, its limits, the ends the app reads, and a replay that runs
 // twice at once against a real HTTP member still hands each message over once.
+import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeTempDir, waitUntil } from "../../test/support/env.js";
 import { fakeMember, watchMember } from "../../test/support/fakeMember.js";
-import type { FakeMember } from "../../test/support/fakeMember.js";
+import type { Answer, FakeMember } from "../../test/support/fakeMember.js";
 import { createLogger } from "../core/log.js";
 import { createHeldMessages } from "./heldMessages.js";
 import type { HeldMessage, HeldMessages } from "./heldMessages.js";
@@ -13,6 +14,8 @@ import type { MessageQueueParts } from "./messageQueue.js";
 
 const MEMBER = "Member";
 const T0 = Date.parse("2026-12-03T10:00:00.000Z");
+const READ_ONLY = 0o500;
+const WRITABLE = 0o700;
 
 function message(id: string, overrides: Partial<HeldMessage> = {}): HeldMessage {
   return { clientMessageId: id, sessionId: "s-1", device: "phone", path: "/v1/sessions/s-1/message", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: `words ${id}`, clientMessageId: id }), heldAt: new Date(T0).toISOString(), ...overrides };
@@ -62,14 +65,24 @@ describe("held messages", () => {
   });
 });
 
-/** A slow member (a second replay that starts meanwhile must not send again) that answers `status`, its online monitor and an empty store. */
-async function against(status: number): Promise<{ target: FakeMember; held: HeldMessages; parts: Omit<MessageQueueParts, "held"> }> {
-  const target = await fakeMember({ status, delayMs: 100, refusal: "no chat s-1" });
+/** The retry while the member answers, short for the tests. */
+const RETRY_MS = 50;
+
+/**
+ * A slow member (a second replay that starts meanwhile must not send again) that answers `status` (its first POSTs
+ * `answers`), its online monitor and an empty store in a folder of its own.
+ */
+async function against(status: number, answers: Answer[] = []): Promise<{ target: FakeMember; held: HeldMessages; parts: Omit<MessageQueueParts, "held">; folder: string }> {
+  const target = await fakeMember({ status, delayMs: 100, refusal: "no chat s-1", answers });
   const monitor = watchMember(MEMBER, target.url);
   await waitUntil(() => monitor.status().online);
-  const held = createHeldMessages(join(makeTempDir(), "hub-messages.json"), { now: () => T0 });
-  return { target, held, parts: { peer: () => monitor, log: createLogger(() => undefined, () => new Date()) } };
+  const folder = makeTempDir();
+  const held = createHeldMessages(join(folder, "hub-messages.json"), { now: () => T0 });
+  return { target, held, folder, parts: { peer: () => monitor, log: createLogger(() => undefined, () => new Date()), retryMs: RETRY_MS } };
 }
+
+const sentIds = (target: FakeMember): string[] => target.received.map(({ body }) => (JSON.parse(body) as { clientMessageId: string }).clientMessageId);
+const keptIds = (held: HeldMessages): string[] => held.list(MEMBER).map((entry) => entry.clientMessageId);
 
 describe("replay", () => {
   it("hands a kept message over once, also when two replays run at the same time", async () => {
@@ -79,7 +92,7 @@ describe("replay", () => {
     held.hold(MEMBER, message("b"));
     await Promise.all([queue.replay(MEMBER), queue.replay(MEMBER), queue.replay(MEMBER)]);
     await queue.replay(MEMBER);
-    expect(target.received.map(({ body }) => (JSON.parse(body) as { clientMessageId: string }).clientMessageId)).toEqual(["a", "b"]);
+    expect(sentIds(target)).toEqual(["a", "b"]);
     expect(held.outcomes("phone").map((entry) => entry.state)).toEqual(["delivered", "delivered"]);
     queue.close();
   });
@@ -94,6 +107,51 @@ describe("replay", () => {
     expect(target.received).toHaveLength(2);
     expect(refused).toEqual([`${MEMBER}/a`, `${MEMBER}/b`]);
     expect(held.outcomes("phone").map((entry) => [entry.state, entry.reason])).toEqual([["failed", "no chat s-1"], ["failed", "no chat s-1"]]);
+    queue.close();
+  });
+
+  it("holds back only the chat whose message the member answered with 503: another chat goes on, the order in a chat stays", async () => {
+    const { target, held, parts } = await against(200, [{ status: 503 }]);
+    const queue = createMessageQueue({ held, ...parts });
+    held.hold(MEMBER, message("a"));
+    held.hold(MEMBER, message("b"));
+    held.hold(MEMBER, message("c", { sessionId: "s-2" }));
+    await queue.replay(MEMBER);
+    expect(sentIds(target)).toEqual(["a", "c"]);
+    expect(keptIds(held)).toEqual(["a", "b"]);
+    await waitUntil(() => held.list(MEMBER).length === 0);
+    expect(sentIds(target)).toEqual(["a", "c", "a", "b"]);
+    queue.close();
+  });
+
+  it("keeps a message the member answers with 408 or 429 (try later) instead of failing it", async () => {
+    for (const status of [408, 429]) {
+      const { held, parts } = await against(status);
+      const failed: string[] = [];
+      const queue = createMessageQueue({ held, ...parts, onFailed: (_name, kept) => { failed.push(kept.clientMessageId); } });
+      held.hold(MEMBER, message("a"));
+      await queue.replay(MEMBER);
+      expect(keptIds(held)).toEqual(["a"]);
+      expect(failed).toEqual([]);
+      queue.close();
+    }
+  });
+
+  it("stays up when the outcome cannot be written, does not send the taken message again and records it once writes work", async () => {
+    const { target, held, parts, folder } = await against(200);
+    const queue = createMessageQueue({ held, ...parts });
+    held.hold(MEMBER, message("a"));
+    chmodSync(folder, READ_ONLY);
+    try {
+      await queue.replay(MEMBER);
+      expect(sentIds(target)).toEqual(["a"]);
+      expect(held.outcomes("phone").map((entry) => entry.state)).toEqual(["held"]);
+    } finally {
+      chmodSync(folder, WRITABLE);
+    }
+    await waitUntil(() => held.outcomes("phone").some((entry) => entry.state === "delivered"));
+    expect(sentIds(target)).toEqual(["a"]);
+    expect(createHeldMessages(join(folder, "hub-messages.json"), { now: () => T0 }).list(MEMBER)).toEqual([]);
     queue.close();
   });
 });

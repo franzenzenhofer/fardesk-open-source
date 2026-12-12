@@ -22,7 +22,8 @@ mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 mkdir -p "$OUT/release/deploy"
 # The build goes straight into an empty dist/, so no stale file is shipped and daemon/fardeskd/dist is never touched.
-(cd "$DAEMON" && npx tsc -p tsconfig.build.json --outDir "$OUT/release/dist")
+# A virtual root keeps source map paths independent of the checkout and package locations.
+(cd "$DAEMON" && npx tsc -p tsconfig.build.json --outDir "$OUT/release/dist" --sourceRoot fardesk://source/)
 cp "$DAEMON/package.json" "$DAEMON/package-lock.json" "$OUT/release/"
 cp "$ROOT/deploy/install-local.sh" "$OUT/release/"
 (cd "$ROOT" && cp "${RELEASE_DEPLOY_FILES[@]}" "$OUT/release/deploy/")

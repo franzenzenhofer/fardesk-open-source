@@ -1,18 +1,23 @@
 // POST /v1/sessions/:id/terminal and new chats with terminal: true on a real test daemon. A stand-in osascript records
 // the tab Ghostty is asked to open, so no window opens on the machine running the tests.
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { addEndedSession, startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { makeTempDir, waitUntil, waitUntilAsync } from "../../test/support/env.js";
 import { createFakeOsascript } from "../../test/support/fakeOsascript.js";
+import type { FakeOsascript } from "../../test/support/fakeOsascript.js";
 import { CLAUDE_HOME, TEST_MODEL, TURN_TIMEOUT_MS, moveProjectFoldersToTrash } from "../../test/support/owned.js";
 import { actionResultSchema, machineSchema } from "../contract/schema.js";
 import { OPEN_TERMINAL_FEATURE } from "../agents/claude/service/terminalOpen.js";
 import { CONSENT_DIALOG } from "../agents/claude/foreign/ghostty.js";
 
+const FAKE_CLAUDE = fileURLToPath(new URL("../../test/support/fakeDialogClaude.mjs", import.meta.url));
+/** The folder the transcript fixture 01b-minimal-session names. */
+const FIXTURE_CWD = "/Users/dev/dev";
 const daemons: TestDaemon[] = [];
 let ownedCwd = "";
 
@@ -22,18 +27,31 @@ afterEach(async () => {
   ownedCwd = "";
 });
 
-type Rig = { daemon: TestDaemon; opened: () => string[] };
+/** `tabs`: how many tabs the daemon asked to open. */
+type Rig = { daemon: TestDaemon; opened: () => string[]; tabs: () => number; osascript: FakeOsascript };
 
-type RigOptions = { available?: boolean; running?: boolean; denied?: boolean };
+/** `slowOpen`: opening a tab takes a second, like a real Ghostty, so a second call comes while the first one opens. */
+type RigOptions = { available?: boolean; running?: boolean; denied?: boolean; slowOpen?: boolean };
+
+const SLOW_OPEN_SECONDS = 1;
+
+/** The stand-in osascript behind a script that waits before it opens a tab. */
+function slowOpening(binary: string): string {
+  const slow = join(makeTempDir("fdosa-slow-"), "osascript");
+  writeFileSync(slow, `#!/bin/sh\ncase "$1" in *ghostty-open.applescript) sleep ${SLOW_OPEN_SECONDS} ;; esac\nexec '${binary}' "$@"\n`);
+  chmodSync(slow, 0o755);
+  return slow;
+}
 
 /** A test daemon whose osascript is a stand-in that records every tab it is asked to open: no window opens here. */
-async function rig(config: Record<string, unknown> = {}, { available = true, running = true, denied = false }: RigOptions = {}): Promise<Rig> {
+async function rig(config: Record<string, unknown> = {}, { available = true, running = true, denied = false, slowOpen = false }: RigOptions = {}): Promise<Rig> {
   const osascript = createFakeOsascript();
   if (denied) osascript.deny();
   const terminal = { available: (): boolean => available, running: async (): Promise<boolean> => Promise.resolve(running), listedWait: { waitMs: 3000, pollMs: 50 } };
-  const daemon = await startTestDaemon({ osascriptBinary: osascript.binary, ...config }, { terminal });
+  const binary = slowOpen ? slowOpening(osascript.binary) : osascript.binary;
+  const daemon = await startTestDaemon({ osascriptBinary: binary, ...config }, { terminal });
   daemons.push(daemon);
-  return { daemon, opened: () => osascript.opened().at(-1) ?? [] };
+  return { daemon, opened: () => osascript.opened().at(-1) ?? [], tabs: () => osascript.opened().length, osascript };
 }
 
 /** The probe at start (#157) made Ghostty control ok: only then does a new chat get its tab instead of the fallback. */
@@ -145,6 +163,51 @@ describe("POST /v1/sessions/:id/terminal", () => {
     expect(daemon.services.sessions().find((session) => session.id === id)?.owned).toBe(false);
     expect(opened()[1]).toContain("--resume");
     expect(opened()[1]).toContain(id);
+  });
+});
+
+describe("one open at a time, and nothing lost when the tab cannot open (#315)", () => {
+  afterEach(() => {
+    for (const name of ["FAKE_DIALOG_LOG", "FAKE_SESSION_ID"]) Reflect.deleteProperty(process.env, name);
+  });
+
+  it("opens one tab when the same chat is opened twice at once", async () => {
+    const { daemon, tabs } = await rig({}, { slowOpen: true });
+    const id = await addEndedSession(daemon);
+    const both = await Promise.all([daemon.call("POST", `/v1/sessions/${id}/terminal`), daemon.call("POST", `/v1/sessions/${id}/terminal`)]);
+    expect(both.map((response) => response.status)).toEqual([200, 200]);
+    expect(tabs()).toBe(1);
+  });
+
+  it("opens one tab when a new terminal chat is started twice under one id", async () => {
+    const { daemon, opened, tabs } = await rig({}, { slowOpen: true });
+    await ghosttyReady(daemon);
+    const sessionId = randomUUID();
+    const body = { cwd: makeTempDir(), sessionId, worktree: false, model: null, terminal: true };
+    const both = Promise.all([daemon.call("POST", "/v1/sessions/new", body), daemon.call("POST", "/v1/sessions/new", body)]);
+    await waitUntil(() => tabs() > 0);
+    daemon.home.addRegistry({ fixture: "idle", sessionId, overrides: { cwd: opened()[0] } });
+    expect((await both).map((response) => response.status)).toEqual([200, 200]);
+    expect(tabs()).toBe(1);
+  });
+
+  it("keeps a chat the daemon runs owned and running when the tab cannot open", async () => {
+    const sessionId = randomUUID();
+    process.env["FAKE_DIALOG_LOG"] = join(makeTempDir("fd-open-"), "cli.jsonl");
+    process.env["FAKE_SESSION_ID"] = sessionId;
+    const { daemon, tabs, osascript } = await rig({ claudeBinary: FAKE_CLAUDE });
+    const cwd = makeTempDir("fd-cwd-");
+    const started = await daemon.call("POST", "/v1/sessions/new", { cwd, worktree: false, model: null, sessionId, prompt: "hello" });
+    expect(started.status).toBe(200);
+    // The transcript's folder is the chat's folder, where a resume starts claude again.
+    const { path } = daemon.home.addTranscript({ fixture: "01b-minimal-session", sessionId });
+    writeFileSync(path, readFileSync(path, "utf8").replaceAll(`"cwd":"${FIXTURE_CWD}"`, `"cwd":${JSON.stringify(cwd)}`));
+    const owned = (): boolean => daemon.services.sessions().find((session) => session.id === sessionId)?.owned === true;
+    await waitUntil(owned);
+    osascript.deny();
+    expect((await daemon.call("POST", `/v1/sessions/${sessionId}/terminal`)).status).not.toBe(200);
+    expect(tabs()).toBe(0);
+    await waitUntil(owned);
   });
 });
 

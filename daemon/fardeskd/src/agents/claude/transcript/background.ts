@@ -3,7 +3,7 @@
 // A launch is read from the result of a tool that can launch one (matched by tool_use id). A task closes on ANY
 // task-notification text that names it (user line of any origin, a text folded into another message, a
 // queue-operation line, a queued_command attachment), never on tool output. Tasks also die silently with their process; the
-// caller drops the launches that predate the current process (see countOpenBackgroundTasks).
+// caller drops the launches that predate the current process (see countBackgroundJobs).
 import type { TranscriptLine } from "./lineTypes.js";
 
 /**
@@ -96,17 +96,9 @@ export function openBackgroundLaunches(lines: readonly TranscriptLine[]): Backgr
 }
 
 /**
- * How many launches are still open, counting only those made at or after `processStartedAtMs` (the start of the
- * Claude process that now runs the session): a task cannot outlive its process. null = process start unknown.
+ * The launches made at or after `processStartedAtMs` (the start of the Claude process that now runs the session): a
+ * task cannot outlive its process. null = process start unknown.
  */
-export function countOpenBackgroundTasks(lines: readonly TranscriptLine[], processStartedAtMs: number | null = null): number {
-  return countLaunchesSince(openBackgroundLaunches(lines), processStartedAtMs);
-}
-
-export function countLaunchesSince(launches: readonly BackgroundLaunch[], processStartedAtMs: number | null): number {
-  return launchesSince(launches, processStartedAtMs).length;
-}
-
 function launchesSince(launches: readonly BackgroundLaunch[], processStartedAtMs: number | null): readonly BackgroundLaunch[] {
   if (processStartedAtMs === null) return launches;
   return launches.filter((launch) => launch.launchedAt >= processStartedAtMs);

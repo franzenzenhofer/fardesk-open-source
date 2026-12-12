@@ -21,15 +21,16 @@ struct OlderChatsScreen: View {
     @AppStorage(DefaultPictureStyle.key) private var pictureStyle = DefaultPictureStyle.defaultValue
     let machineID: UUID
     @State private var all: [SessionSummary]?
-    @State private var failed = false
+    /// What the last reads said: only a read that succeeded can say "No older chats" (R15).
+    @State private var readState = OlderChatsLoad()
     @Environment(\.searchFeed) private var searchFeed
     /// The search over this computer's chats on the phone (the app's one index, scoped to this computer).
     @State private var search: ChatSearch?
-    /// Marks kept here so a tap shows at once: chats being resumed, and chats pinned (they leave this screen).
-    @State private var resuming: Set<String> = []
-    @State private var pinned: Set<String> = []
-    @State private var failure: String?
-    @State private var tapCount = 0
+    /// Chats pinned with a tap: they leave this screen at once (a pinned chat joins the main list) and come back when
+    /// the machine refuses. Resume runs as everywhere else (`ChatRowAction`), and both say what happened in the list's
+    /// line, which this screen shows at its top: one sentence per failure, the same words as the Actions menu.
+    @State private var pinned = OptimisticRemoval<String>()
+    @State private var resumeTaps = 0
 
     private var machine: MachineState? { try? model.state.machine(id: machineID) }
 
@@ -41,7 +42,7 @@ struct OlderChatsScreen: View {
     /// Sorted once per body, from the `source` the body already read; while words are in the field, the search's hits
     /// among them, in the search's order, with their marks.
     private func shown(of source: [SessionSummary]?) -> [(session: SessionSummary, marks: RowMarks?)] {
-        let older = (machine.map { OlderChats.older(all: source ?? [], machine: $0) } ?? []).filter { !pinned.contains($0.id) }
+        let older = (machine.map { OlderChats.older(all: source ?? [], machine: $0) } ?? []).filter { !pinned.isRemoved($0.id) }
         guard searching, let search else { return older.map { ($0, nil) } }
         let byID = Dictionary(older.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let hits = search.result?.hits(among: Set(byID.keys)) ?? []
@@ -54,8 +55,8 @@ struct OlderChatsScreen: View {
         let source = source
         let shown = shown(of: source)
         List {
-            status(isReading: source == nil, isEmpty: shown.isEmpty)
-            if let failure { Text(failure).font(.body).accessibilityIdentifier("older-chat-failed") }
+            status(status: readState.status(isEmpty: shown.isEmpty, cachedRows: source != nil, searching: searching), isEmpty: shown.isEmpty)
+            ListNoticeSection()
             ForEach(shown, id: \.session.id) { row($0.session, marks: $0.marks) }
             if searching, let search {
                 let more = search.result?.more ?? 0
@@ -70,7 +71,7 @@ struct OlderChatsScreen: View {
         #endif
         .chatSearchField(search, hidesWhenScrolled: false)
         .refreshable { await load() }
-        .haptic(Haptics.actionChosen, trigger: tapCount)
+        .haptic(Haptics.actionChosen, trigger: pinned.taps + resumeTaps)
         .task(id: machineID) {
             if search == nil { search = searchFeed?.makeSearch(scope: .olderChats(on: machineID)) }
             await load()
@@ -78,36 +79,40 @@ struct OlderChatsScreen: View {
     }
 
     @ViewBuilder
-    private func status(isReading: Bool, isEmpty: Bool) -> some View {
-        if failed {
+    private func status(status: OlderChatsLoad.Status, isEmpty: Bool) -> some View {
+        switch status {
+        case .failed(let rowsShown):
             VStack(alignment: .leading, spacing: 6) {
-                Text("Could not read the older chats from \(machine?.shownName ?? "this computer").").font(.body)
+                Text(OlderChatsLoad.failureLine(machine: machine?.shownName ?? "this computer", rowsShown: rowsShown)).font(.body)
                 Button("Try again") { Task { await load() } }.buttonStyle(.borderless).underline().foregroundStyle(.primary)
             }
-        } else if isReading {
+        case .reading:
             SpinnerLine("Reading older chats...")
-        } else if let search, searching {
-            if isEmpty, search.isCurrent {
+        case .searching:
+            if let search, isEmpty, search.isCurrent {
                 SearchNoMatch(text: SearchWords.noMatch(search.query, scope: .olderChats(on: machineID), computer: machine?.shownName))
             }
-        } else if isEmpty {
+        case .noOlderChats:
             Text("No older chats.").font(.body).foregroundStyle(.secondary)
+        case .none:
+            EmptyView()
         }
     }
 
     private func row(_ session: SessionSummary, marks: RowMarks?) -> some View {
         let ref = SessionRef(machineID: machineID, sessionID: session.id)
+        let action = ChatRowAction(model: model, coordinator: coordinator, ref: ref, title: session.displayTitle)
         let actions = OlderChatActions(
             session: session,
-            isResuming: resuming.contains(session.id),
-            resume: { resume(session, ref) },
+            isResuming: action.isRunning,
+            resume: { if action.move("Resume", model.resume) { resumeTaps += 1 } },
             pin: { pin(session, ref) }
         )
         let look = SessionRowLook(automaticColours: automaticColours, pictureStyle: pictureStyle)
         return Button { coordinator.selection = ref } label: {
             VStack(alignment: .leading, spacing: 4) {
                 SessionRowContent(ref: ref, value: SessionRowValue(SessionRowInputs(session: session, look: look, now: Date())), marks: marks)
-                if resuming.contains(session.id) {
+                if action.isRunning {
                     SpinnerLine("Resuming...", font: .subheadline)
                 }
             }
@@ -118,48 +123,21 @@ struct OlderChatsScreen: View {
         .contextMenu { actions }
     }
 
-    /// The row says "Resuming..." at once; a second tap is ignored until the machine answers.
-    private func resume(_ session: SessionSummary, _ ref: SessionRef) {
-        guard !resuming.contains(session.id) else { return }
-        failure = nil
-        tapCount += 1
-        resuming.insert(session.id)
-        Task {
-            if let resumed = await model.resume(ref) {
-                coordinator.selection = resumed
-            } else {
-                failure = "\"\(session.title)\" could not be resumed."
-            }
-            resuming.remove(session.id)
-        }
-    }
-
-    /// The row leaves this screen at once (a pinned chat joins the main list); it returns when the machine refuses.
+    /// The row leaves this screen at once (a pinned chat joins the main list); it returns when the machine refuses, and
+    /// the model's notice says why (`AppModel.label`), so the removal shows no line of its own.
     private func pin(_ session: SessionSummary, _ ref: SessionRef) {
-        guard !pinned.contains(session.id) else { return }
-        failure = nil
-        tapCount += 1
-        _ = withAnimation(Motion.state) { pinned.insert(session.id) }
-        Task {
-            if await model.label(.pin(true), ref) {
-                await model.refresh(machine: ref.machineID)
-                pinned.remove(session.id)
-                return
-            }
-            withAnimation(Motion.state) {
-                _ = pinned.remove(session.id)
-                failure = "\"\(session.title)\" could not be pinned."
-            }
+        $pinned.remove(session.id, refusal: nil, { await model.label(.pin(true), ref) }) { done in
+            guard done else { return }
+            await model.refresh(machine: ref.machineID)
+            pinned.forget(session.id)
         }
     }
 
     private func load() async {
-        failed = false
-        guard let sessions = await model.allSessions(on: machineID) else {
-            failed = source == nil
-            return
-        }
-        all = sessions
+        readState.begin()
+        let sessions = await model.allSessions(on: machineID)
+        readState.finish(read: sessions != nil, cancelled: sessions == nil && Task.isCancelled)
+        if let sessions { all = sessions }
     }
 }
 

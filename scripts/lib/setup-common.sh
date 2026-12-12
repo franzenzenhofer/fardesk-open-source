@@ -19,7 +19,7 @@
 export REPO_ROOT="$FARDESK_REPO_ROOT"
 # The remote shell expands the tilde.
 # shellcheck disable=SC2088
-REMOTE_MAIN='~/.local/share/fardeskd/dist/main.js'
+REMOTE_MAIN="~/$FARDESK_INSTALL_REL/dist/main.js"
 # The daemon config on a machine, as that machine's shell spells it: its own FARDESK_CONFIG, else the default path.
 MACHINE_CONFIG="\"\${FARDESK_CONFIG:-\$HOME/$FARDESK_CONFIG_REL}\""
 CHECK_ONLY=0
@@ -47,7 +47,29 @@ ok() { printf 'ok       %s\n' "$*"; }
 changed() { printf 'changed  %s\n' "$*"; }
 would() { printf 'needs    %s\n' "$*"; FAILED=1; }
 problem() { printf 'PROBLEM  %s\n' "$*" >&2; FAILED=1; PROBLEMS=1; }
-die() { printf 'ERROR    %s\n' "$*" >&2; exit 1; }
+die() { fardesk_die 'ERROR    ' "$*"; }
+
+# Use the same defaults and choices when checking or installing a machine.
+setup_check_choice() {
+  local report="$1" name="$2" value="${!2:-$3}" allowed choices
+  shift 3
+  for allowed in "$@"; do
+    if [[ "$value" == "$allowed" ]]; then
+      if [[ "$report" == problem ]]; then ok "$name=${value:-default}"; fi
+      return 0
+    fi
+  done
+  choices="$*"
+  if [[ -z "$1" ]]; then choices="(empty)$choices"; fi
+  "$report" "$name must be one of: $choices; got \"$value\""
+}
+
+setup_check_choices() {
+  setup_check_choice "$1" FARDESK_ALLOW_BYPASS false true false
+  setup_check_choice "$1" FARDESK_COORDINATOR "" "" true false
+  setup_check_choice "$1" FARDESK_COORDINATOR_FULL_TOOLS true true false
+  setup_check_choice "$1" FARDESK_PUSH_CONTENT generic generic full
+}
 
 setup_finish() {
   # A check that found only "needs" lines (work the setup does, such as a first install) is not a failure for the

@@ -20,7 +20,7 @@ enum DebugSnapshot {
     private static let defaultSize = NSSize(width: 1180, height: 900)
 
     static func runIfAsked() {
-        guard let path = UserDefaults.standard.string(forKey: "FardeskSnapshotTo") else { return }
+        guard let path = DebugFlags.snapshotTo else { return }
         Task {
             resizeWindow()
             makeKey()
@@ -45,7 +45,7 @@ enum DebugSnapshot {
     }
 
     private static func askedSize() -> NSSize {
-        let parts = (UserDefaults.standard.string(forKey: "FardeskSnapshotSize") ?? "").split(separator: "x").compactMap { Double($0) }
+        let parts = (DebugFlags.snapshotSize ?? "").split(separator: "x").compactMap { Double($0) }
         return parts.count == 2 ? NSSize(width: parts[0], height: parts[1]) : defaultSize
     }
 

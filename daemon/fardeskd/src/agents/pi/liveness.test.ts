@@ -100,6 +100,19 @@ describe("pi process folders", () => {
     expect(lines.some((line) => line.includes("plain text"))).toBe(true);
   });
 
+  it("asks again at the next look for a folder whose lookup failed, instead of keeping the failure", async () => {
+    const state = rig(["  100 1 ?? pi"], { "100": new Error("lsof timed out") });
+    const watch = liveness(state);
+    watch.poll();
+    await watch.idle();
+    expect(watch.counts().size).toBe(0);
+    state.folders["100"] = "/work/a";
+    watch.poll();
+    await watch.idle();
+    expect(new Map(watch.counts())).toEqual(new Map([["/work/a", 1]]));
+    expect(state.calls.filter((call) => call.startsWith("lsof"))).toHaveLength(2);
+  });
+
   it("reads a folder out of lsof's field output", () => {
     expect(folderFromLsof("p12\nfcwd\nn/work/a b\n")).toBe("/work/a b");
     expect(folderFromLsof("p12\n")).toBeNull();

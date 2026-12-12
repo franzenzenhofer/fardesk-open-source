@@ -23,21 +23,7 @@ check_env_file() {
   fardesk_require FARDESK_BUNDLE_PREFIX FARDESK_MACHINES FARDESK_PORT || { FAILED=1; return; }
   if fardesk_valid_port "$FARDESK_PORT"; then ok "FARDESK_PORT=$FARDESK_PORT"; else problem "FARDESK_PORT=$FARDESK_PORT is not a port number (1 to 65535)"; fi
   check_machines
-  check_choice FARDESK_PUSH_CONTENT "${FARDESK_PUSH_CONTENT:-generic}" generic full
-  local flag
-  check_choice FARDESK_ALLOW_BYPASS "${FARDESK_ALLOW_BYPASS:-false}" true false
-  check_choice FARDESK_COORDINATOR_FULL_TOOLS "${FARDESK_COORDINATOR_FULL_TOOLS:-true}" true false
-  # Empty: the one Coordinator, on with every tool (the daemon's default).
-  check_choice FARDESK_COORDINATOR "${FARDESK_COORDINATOR:-default}" default true false
-}
-
-check_choice() { # name value allowed...
-  local name="$1" value="$2" allowed
-  shift 2
-  for allowed in "$@"; do
-    if [[ "$value" == "$allowed" ]]; then ok "$name=$value"; return; fi
-  done
-  problem "$name=$value, allowed: $*"
+  setup_check_choices problem
 }
 
 check_machines() {
@@ -54,7 +40,8 @@ check_machines() {
 
 # Claude homes on this computer that the installed daemon does not read yet (their sessions would be invisible).
 check_claude_homes() {
-  local main="$HOME/.local/share/fardeskd/dist/main.js" found
+  local main found
+  main="$(fardesk_install_dir)/dist/main.js"
   [[ -f "$main" ]] || { say "skipped  Claude homes (the daemon is not installed on this computer yet)"; return; }
   local listing
   listing="$(node "$main" homes 2>&1)" || { say "skipped  Claude homes (the check could not run: ${listing})"; return; }

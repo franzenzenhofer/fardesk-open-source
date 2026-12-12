@@ -2,7 +2,8 @@
 // peer over HTTP; an unknown id is refused, an older peer is asked to update. Real local and peer daemon, plus fakes.
 import { createServer } from "node:http";
 import { describe, expect, it } from "vitest";
-import { LOCAL_NAME, PEER_NAME, UNLINKED_NAME, linkedPairSuite, rejection, runTool } from "../../test/support/coordinator.js";
+import { LOCAL_NAME, PEER_NAME, UNLINKED_NAME, linkedPairSuite, runTool } from "../../test/support/coordinator.js";
+import { rejected } from "../../test/support/errors.js";
 import { freePort } from "../../test/support/env.js";
 import { errorResponseSchema } from "../contract/schema.js";
 import { FardeskError } from "../core/errors.js";
@@ -43,7 +44,7 @@ async function olderPeer(): Promise<{ url: string; close(): Promise<void> }> {
 
 describe("read_failure against real daemons", () => {
   it("reads a record of a peer, named by the error the peer answered", async () => {
-    const failed = await rejection(suite.backend.spawnSession(PEER_NAME, BAD_START));
+    const failed = await rejected(suite.backend.spawnSession(PEER_NAME, BAD_START));
     const id = ID_IN_TEXT.exec(failed.message)?.[1] ?? "";
     expect(id).not.toBe("");
     const record = await suite.backend.readFailure(PEER_NAME, id);
@@ -66,11 +67,11 @@ describe("read_failure against real daemons", () => {
     const unknown = await runTool(suite.backend, "read_failure", { machine: PEER_NAME, failureId: "f-0123456789abcdef" });
     expect(unknown).toMatchObject({ isError: true });
     expect(unknown.text).toContain("not_found: peer peer-mac: no failure record f-0123456789abcdef on this computer");
-    const failed = await rejection(suite.backend.spawnSession(PEER_NAME, BAD_START));
+    const failed = await rejected(suite.backend.spawnSession(PEER_NAME, BAD_START));
     const peerId = ID_IN_TEXT.exec(failed.message)?.[1] ?? "";
-    expect((await rejection(suite.backend.readFailure(LOCAL_NAME, peerId))).code).toBe("not_found");
-    expect((await rejection(suite.backend.readFailure(UNLINKED_NAME, peerId))).code).toBe("unsupported");
-    expect((await rejection(suite.backend.readFailure("nowhere", peerId))).code).toBe("not_found");
+    expect((await rejected(suite.backend.readFailure(LOCAL_NAME, peerId))).code).toBe("not_found");
+    expect((await rejected(suite.backend.readFailure(UNLINKED_NAME, peerId))).code).toBe("unsupported");
+    expect((await rejected(suite.backend.readFailure("nowhere", peerId))).code).toBe("not_found");
   });
 
   it("finds a record the hub wrote while it answered for a member, and says where it was found", async () => {
@@ -86,7 +87,7 @@ describe("the issue a record was reported in", () => {
   const ISSUE = "https://github.com/example-owner/example-repo/issues/7";
 
   it("is noted on the peer that keeps the record, and read_failure shows it so the record is not reported twice", async () => {
-    const failed = await rejection(suite.backend.spawnSession(PEER_NAME, BAD_START));
+    const failed = await rejected(suite.backend.spawnSession(PEER_NAME, BAD_START));
     const id = ID_IN_TEXT.exec(failed.message)?.[1] ?? "";
     await suite.backend.noteFailureIssue(PEER_NAME, id, ISSUE, false);
     expect(await suite.backend.readFailure(PEER_NAME, id)).toMatchObject({ id, issue: ISSUE });
@@ -105,7 +106,7 @@ describe("the issue a record was reported in", () => {
   });
 
   it("is refused for an id the machine does not keep", async () => {
-    expect((await rejection(suite.backend.noteFailureIssue(PEER_NAME, "f-0123456789abcdef", ISSUE, false))).code).toBe("not_found");
+    expect((await rejected(suite.backend.noteFailureIssue(PEER_NAME, "f-0123456789abcdef", ISSUE, false))).code).toBe("not_found");
   });
 });
 
@@ -114,11 +115,11 @@ describe("read_failure against an older peer", () => {
     const older = await olderPeer();
     try {
       const endpoint = createRemoteEndpoint({ name: "older-box", url: older.url }, "t".repeat(48));
-      const refused = await rejection(endpoint.failure("f-0123456789abcdef"));
+      const refused = await rejected(endpoint.failure("f-0123456789abcdef"));
       expect(refused.code).toBe("unsupported");
       expect(refused.message).toContain("peer older-box keeps no failure records");
       expect(refused.message).toContain("update_machines");
-      const notNoted = await rejection(endpoint.noteFailureIssue("f-0123456789abcdef", "https://github.com/example-owner/example-repo/issues/7"));
+      const notNoted = await rejected(endpoint.noteFailureIssue("f-0123456789abcdef", "https://github.com/example-owner/example-repo/issues/7"));
       expect(notNoted.code).toBe("unsupported");
       expect(notNoted.message).toContain("peer older-box cannot note the issue");
       expect(notNoted.message).toContain("update_machines");

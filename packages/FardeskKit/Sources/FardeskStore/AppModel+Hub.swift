@@ -35,6 +35,31 @@ extension Error {
     }
 }
 
+/// The order of the hub polls: the periodic poll and a pull to refresh can overlap, and only an answer newer than every
+/// one applied so far counts.
+struct HubPollOrder {
+    private var started = 0
+    private var applied = 0
+
+    /// A poll starts: its number.
+    mutating func start() -> Int {
+        started += 1
+        return started
+    }
+
+    /// True when the answer of `poll` is newer than every answer applied so far; it is then the newest.
+    mutating func admit(_ poll: Int) -> Bool {
+        guard poll > applied else { return false }
+        applied = poll
+        return true
+    }
+
+    /// Every poll started so far counts as answered: their answers are dropped.
+    mutating func dropInFlight() {
+        applied = started
+    }
+}
+
 /// Hub mode: one login to the hub, the machine list and every machine's online state from
 /// `GET /v1/hub`, one live stream per online machine through the hub.
 extension AppModel {
@@ -47,6 +72,8 @@ extension AppModel {
             cache: access.tokenCache, transport: configuration.hubTransport
         )
         auth = AuthSession(access: access)
+        // A poll still on its way asked with the old login.
+        hubPolls.dropInFlight()
     }
 
     /// Polls the hub now and then every `hubPollInterval` until `stop()`.
@@ -68,13 +95,19 @@ extension AppModel {
     public func pollHub() async {
         guard let hub = access.hubEndpoint else { return }
         let started = Date()
+        let poll = hubPolls.start()
         do {
             let api = try access.api(for: hub, timeout: configuration.hubPollTimeout)
             let answer = try await api.hub()
+            // The periodic poll and a pull to refresh overlap: an older answer that lands last would close the stream
+            // the newer one opened and show the machine offline again (#340).
+            guard hubPolls.admit(poll) else { return recordEvent("hub", "dropped an older hub answer that came last") }
             knownHubName = answer.hub
             hubFailureRun = nil
             setHubStatus(.reachable, since: started)
             applyHub(answer)
+            // A push registration that did not reach the hub goes now that it answers (SAM-27).
+            if pushRegistrationKey == nil, pushRequest != nil { await registerPushOnHub() }
             if outbox.hasKeptOnHub { await followKeptMessages(api) }
         } catch {
             handleHubFailure(error, since: started)
@@ -149,6 +182,7 @@ extension AppModel {
 
     /// A call answered `machine_offline`: the machine shows Offline with the hub's sentence, no alert.
     func markMachineOffline(_ machineID: UUID, problem: String) {
+        guard isListed(machineID) else { return }
         do {
             try state.markOffline(machineID: machineID, problem: problem, now: Date())
             persist(machineID)
@@ -188,8 +222,7 @@ extension AppModel {
     }
 
     private func handleHubFailure(_ error: any Error, since started: Date) {
-        if error.isTokenRevoked { return wipeEverything(reason: "This device was signed out. Log in again.") }
-        if error.isDeviceMoved { return wipeEverything(reason: error.deviceMovedMessage) }
+        if wipeIfSignedOut(error) { return }
         if error.meansLoggedOut { return signOutLocally("The hub did not accept this login. Log in again.") }
         if error.isCancellation { return }
         var run = hubFailureRun ?? HubFailureRun(startedAt: started)

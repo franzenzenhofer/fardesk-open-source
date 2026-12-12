@@ -1,0 +1,33 @@
+{
+  "about": "One rule for elapsed time and token counts in words, read by the daemon (coldRule.test.ts, elapsed.test.ts) and the app (UsageWordsTests). Whole units are cut, never rounded; days from 24 h; millions from 999,500 tokens.",
+  "elapsed": [
+    { "seconds": 0, "short": "Now", "long": "1 min", "minutes": 1 },
+    { "seconds": 8, "short": "Now", "long": "1 min", "minutes": 1 },
+    { "seconds": 12, "short": "12s", "long": "1 min", "minutes": 1 },
+    { "seconds": 60, "short": "1m", "long": "1 min", "minutes": 1 },
+    { "seconds": 119, "short": "1m", "long": "1 min", "minutes": 1 },
+    { "seconds": 340, "short": "5m", "long": "5 min", "minutes": 5 },
+    { "seconds": 2700, "short": "45m", "long": "45 min", "minutes": 45 },
+    { "seconds": 3599, "short": "59m", "long": "59 min", "minutes": 59 },
+    { "seconds": 3600, "short": "1h", "long": "1 h", "minutes": 60 },
+    { "seconds": 5400, "short": "1h", "long": "1 h", "minutes": 90 },
+    { "seconds": 10800, "short": "3h", "long": "3 h", "minutes": 180 },
+    { "seconds": 86399, "short": "23h", "long": "23 h", "minutes": 1439 },
+    { "seconds": 86400, "short": "1d", "long": "1 d", "minutes": 1440 },
+    { "seconds": 129600, "short": "1d", "long": "1 d", "minutes": 2160 },
+    { "seconds": 172800, "short": "2d", "long": "2 d", "minutes": 2880 },
+    { "seconds": 345600, "short": "4d", "long": "4 d", "minutes": 5760 }
+  ],
+  "tokens": [
+    { "count": 950, "words": "950" },
+    { "count": 999, "words": "999" },
+    { "count": 1000, "words": "1k" },
+    { "count": 150000, "words": "150k" },
+    { "count": 426000, "words": "426k" },
+    { "count": 999499, "words": "999k" },
+    { "count": 999500, "words": "1.0M" },
+    { "count": 999600, "words": "1.0M" },
+    { "count": 1200000, "words": "1.2M" },
+    { "count": 1234567, "words": "1.2M" }
+  ]
+}

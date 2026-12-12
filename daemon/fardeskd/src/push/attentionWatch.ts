@@ -1,7 +1,7 @@
 // Notices the two ways a session sits stuck without a request the phone could answer, so the notifier can say so:
 // it waits at the computer (a dialog only the terminal shows) for longer than a moment, or it works without moving.
 import type { SessionSummary } from "../contract/schema.js";
-import { MS_PER_MINUTE } from "../core/time.js";
+import { wholeMinutes } from "../core/elapsed.js";
 import { needsOwner } from "../sessions/needsOwner.js";
 
 export const STALLED_LEAD = "No progress for";
@@ -18,7 +18,8 @@ export type AttentionWatchDeps = {
   tell(sessionId: string, body: string): void;
 };
 
-export type AttentionWatch = { onSession(session: SessionSummary): void; close(): void };
+/** `tracked`: how many entries the watch holds about sessions (an ended session leaves none). */
+export type AttentionWatch = { onSession(session: SessionSummary): void; tracked(): number; close(): void };
 
 /** A wait the owner dismissed from a phone (#260) is no wait worth a push. */
 const waitsAtComputer = (session: SessionSummary): boolean => needsOwner(session) && session.waitingFor === "terminal";
@@ -43,6 +44,7 @@ function createWaitWatch(deps: AttentionWatchDeps): AttentionWatch {
       timer.unref();
       waiting.set(session.id, timer);
     },
+    tracked: (): number => waiting.size,
     close(): void {
       for (const timer of waiting.values()) clearTimeout(timer);
       waiting.clear();
@@ -51,8 +53,8 @@ function createWaitWatch(deps: AttentionWatchDeps): AttentionWatch {
 }
 
 function stalledBody(session: SessionSummary, stalledSince: string, now: number): string {
-  const minutes = Math.max(1, Math.round((now - Date.parse(stalledSince)) / MS_PER_MINUTE));
-  const lead = `${STALLED_LEAD} ${minutes} min`;
+  // The app's rule (whole minutes cut), so the push and the row of the chat name the same number.
+  const lead = `${STALLED_LEAD} ${wholeMinutes(now - Date.parse(stalledSince))} min`;
   return session.summary === "" ? lead : `${lead}: ${session.summary}`;
 }
 
@@ -64,20 +66,26 @@ function stalledBody(session: SessionSummary, stalledSince: string, now: number)
 function createStallWatch(deps: AttentionWatchDeps): AttentionWatch {
   const stalled = new Set<string>();
   const working = new Set<string>();
+  const observe = (session: SessionSummary): void => {
+    const wasWorking = working.has(session.id);
+    if (session.status === "working") working.add(session.id);
+    else working.delete(session.id);
+    const since = session.stalledSince;
+    if (since === undefined) {
+      stalled.delete(session.id);
+      return;
+    }
+    if (stalled.has(session.id) || !wasWorking) return;
+    stalled.add(session.id);
+    deps.tell(session.id, stalledBody(session, since, deps.now()));
+  };
   return {
     onSession(session): void {
-      const wasWorking = working.has(session.id);
-      if (session.status === "working") working.add(session.id);
-      else working.delete(session.id);
-      const since = session.stalledSince;
-      if (since === undefined) {
-        stalled.delete(session.id);
-        return;
-      }
-      if (stalled.has(session.id) || !wasWorking) return;
-      stalled.add(session.id);
-      deps.tell(session.id, stalledBody(session, since, deps.now()));
+      observe(session);
+      // An ended session keeps no entry; one that works again later is a new turn, which a stall needs anyway.
+      if (session.status === "ended") stalled.delete(session.id);
     },
+    tracked: (): number => stalled.size + working.size,
     close: (): void => {
       stalled.clear();
       working.clear();
@@ -91,6 +99,7 @@ export function createAttentionWatch(deps: AttentionWatchDeps): AttentionWatch {
     onSession(session): void {
       for (const watch of watches) watch.onSession(session);
     },
+    tracked: (): number => watches.reduce((sum, watch) => sum + watch.tracked(), 0),
     close(): void {
       for (const watch of watches) watch.close();
     },

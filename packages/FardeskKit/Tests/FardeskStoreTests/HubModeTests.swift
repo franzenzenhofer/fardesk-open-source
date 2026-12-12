@@ -18,20 +18,17 @@ struct HubModeTests {
         try sandbox.keychainTokens.save(TestDaemon.token, HubIdentity.tokenID(hub: rig.hub.url))
         let model = AppModel(configuration: configuration(sandbox, hub: rig.hub.link))
         await model.start()
-        let ready = try await waitUntil {
-            await MainActor.run { model.machines.endpoints.count == 3 && (try? model.state.machine(id: HubIdentity.machineID(name: HubRig.peerName)))?.isOnline == true }
+        try await eventually("the hub's three machines listed, the peer online", every: .milliseconds(50)) {
+            model.machines.endpoints.count == 3 && model.machineIsOnline(peerID)
         }
-        #expect(ready, "the hub's machines never came online")
         return model
     }
 
     /// The hub holds one token and the live peer comes online through the hub with it; stops the model.
     private func expectHubTokenBringsPeerOnline(_ model: AppModel, _ rig: HubRig, _ sandbox: StoreSandbox) async throws {
         #expect(try sandbox.keychainTokens.load(HubIdentity.tokenID(hub: rig.hub.url)) != nil)
-        let online = try await waitUntil {
-            await MainActor.run { (try? model.state.machine(id: HubIdentity.machineID(name: HubRig.peerName)))?.isOnline == true }
-        }
-        #expect(online, "the peer comes online through the hub with that one token")
+        // The peer comes online through the hub with that one token.
+        try await model.waitUntilOnline(peerID)
         model.stop()
     }
 
@@ -220,8 +217,7 @@ struct HubModeTests {
         }
     }
 
-    @Test(.enabled(if: DaemonCapabilities.hasAuth, DaemonCapabilities.authSkipReason))
-    func onePairingWithTheHubCoversEveryMachine() async throws {
+    @Test func onePairingWithTheHubCoversEveryMachine() async throws {
         try await HubRig.with { rig in
             try await StoreSandbox.with { sandbox in
                 let hub = rig.hub.link

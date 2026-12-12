@@ -47,6 +47,11 @@ public struct RowParts: Equatable, Sendable {
 }
 
 extension AttachedFile.Kind {
+    /// The kind of a file by its media type, for a message still on its way (its files have no stored path yet).
+    public init(mediaType: String) {
+        self = mediaType.hasPrefix("image/") ? .image : mediaType.hasPrefix("audio/") ? .audio : .file
+    }
+
     /// The symbol of a file's chip below an own message.
     public var chipSymbol: String {
         switch self {

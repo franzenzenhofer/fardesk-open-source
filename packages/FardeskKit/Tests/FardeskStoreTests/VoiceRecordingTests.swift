@@ -101,9 +101,18 @@ struct VoiceRecordingTests {
     @Test func aLeftoverOfTheSentTextComingBackLateIsEmptiedWithinTheWindow() {
         let sent = "stop publishing version in between"
         let at = Date(timeIntervalSince1970: 1_000)
-        #expect(ComposerSendRule.fieldOnChange(current: "stop publishing version in", lastSent: sent, sentAt: at, now: at.addingTimeInterval(1)).isEmpty)
-        #expect(ComposerSendRule.fieldOnChange(current: "stop publishing version in betweeb", lastSent: sent, sentAt: at, now: at.addingTimeInterval(2)).isEmpty)
-        #expect(ComposerSendRule.fieldOnChange(current: "stop publishing version in", lastSent: sent, sentAt: at, now: at.addingTimeInterval(10)) == "stop publishing version in")
+        let echo = Self.delivered(sent, at: at)
+        #expect(echo.field(old: "", new: "stop publishing version in", now: at.addingTimeInterval(1)).isEmpty)
+        #expect(echo.field(old: "", new: "stop publishing version in betweeb", now: at.addingTimeInterval(2)).isEmpty)
+        #expect(echo.field(old: "", new: "stop publishing version in", now: at.addingTimeInterval(10)) == "stop publishing version in")
+    }
+
+    /// A watch for `sent`, tapped and accepted at `at`.
+    private static func delivered(_ sent: String, at: Date) -> SentTextEcho {
+        var echo = SentTextEcho()
+        echo.sent(sent, at: at)
+        echo.delivered(at: at)
+        return echo
     }
 
     /// The keyboard committed its suggestion after the send had finished and the sent text stayed in the field next to
@@ -111,11 +120,51 @@ struct VoiceRecordingTests {
     @Test func theSentTextComingBackLateIsEmptiedOnlyWithinTheWindow() {
         let sent = "stop publishing version in between"
         let at = Date(timeIntervalSince1970: 1_000)
-        #expect(ComposerSendRule.fieldOnChange(current: sent, lastSent: sent, sentAt: at, now: at.addingTimeInterval(1.5)).isEmpty)
-        #expect(ComposerSendRule.fieldOnChange(current: sent + " ", lastSent: sent, sentAt: at, now: at.addingTimeInterval(2)).isEmpty)
-        #expect(ComposerSendRule.fieldOnChange(current: sent, lastSent: sent, sentAt: at, now: at.addingTimeInterval(10)) == sent)
-        #expect(ComposerSendRule.fieldOnChange(current: "something new", lastSent: sent, sentAt: at, now: at.addingTimeInterval(1)) == "something new")
-        #expect(ComposerSendRule.fieldOnChange(current: sent, lastSent: nil, sentAt: nil, now: at) == sent)
+        let echo = Self.delivered(sent, at: at)
+        #expect(echo.field(old: "", new: sent, now: at.addingTimeInterval(1.5)).isEmpty)
+        #expect(echo.field(old: "", new: sent + " ", now: at.addingTimeInterval(2)).isEmpty)
+        #expect(echo.field(old: "", new: sent, now: at.addingTimeInterval(10)) == sent)
+        #expect(echo.field(old: "", new: "something new", now: at.addingTimeInterval(1)) == "something new")
+        #expect(SentTextEcho().field(old: "", new: sent, now: at) == sent)
+    }
+
+    /// The owner sends "yes please do that" and starts the next message with "y", "ye", "yes" within the window, or
+    /// keeps typing while the send is still on its way: typed text is never the keyboard's echo (#328).
+    @Test func typedTextThatStartsTheSentTextStays() {
+        let sent = "yes please do that"
+        let at = Date(timeIntervalSince1970: 1_000)
+        var echo = SentTextEcho()
+        echo.sent(sent, at: at)
+        var field = ""
+        for letter in "yes please" {
+            let typed = field + String(letter)
+            field = echo.field(old: field, new: typed, now: at.addingTimeInterval(1))
+            #expect(field == typed, "typed while sending: \(typed)")
+        }
+        echo.delivered(at: at.addingTimeInterval(5))
+        #expect(echo.field(old: "", new: "y", now: at.addingTimeInterval(6)) == "y")
+        #expect(echo.field(old: "y", new: "ye", now: at.addingTimeInterval(6)) == "ye")
+    }
+
+    /// A slow send: the keyboard's echo that comes while the send is still on its way, later than the window after the
+    /// tap, is emptied too; failing the send closes the watch, so the failed text put back is not taken for an echo.
+    @Test func theEchoWhileSendingIsEmptiedAndAFailedSendClosesTheWatch() {
+        let sent = "stop publishing version in between"
+        let at = Date(timeIntervalSince1970: 1_000)
+        var echo = SentTextEcho()
+        echo.sent(sent, at: at)
+        #expect(echo.field(old: "", new: sent, now: at.addingTimeInterval(20)).isEmpty)
+        echo.failed()
+        #expect(echo.field(old: "", new: sent, now: at.addingTimeInterval(21)) == sent)
+    }
+
+    /// A failed send (#328): its text goes back into an empty field; next to text typed meanwhile both stay, the failed
+    /// text first.
+    @Test func aFailedSendNeverOverwritesWhatWasTypedMeanwhile() {
+        #expect(ComposerSendRule.textAfterFailedSend(current: "", failed: "message A") == "message A")
+        #expect(ComposerSendRule.textAfterFailedSend(current: " \n", failed: "message A") == "message A")
+        #expect(ComposerSendRule.textAfterFailedSend(current: "message B", failed: "message A") == "message A\nmessage B")
+        #expect(ComposerSendRule.textAfterFailedSend(current: "message B", failed: "") == "message B", "only pictures failed")
     }
 
     @Test func elapsedLabelFormats() {
@@ -150,15 +199,11 @@ struct VoiceRecordingTests {
         #expect(ComposerImageSizing.pngIsSmaller(pngBytes: 40_000, jpegBytes: 90_000))
     }
 
-    @Test func sendNeedsTextOrPictures() {
-        #expect(!ComposerSendRule.canSend(text: "  \n", imageCount: 0))
-        #expect(ComposerSendRule.canSend(text: "hi", imageCount: 0))
-        #expect(ComposerSendRule.canSend(text: "", imageCount: 1))
-    }
-
-    @Test func sendAcceptsOnlyFiles() {
-        #expect(ComposerSendRule.canSend(text: "", imageCount: 0, fileCount: 1))
-        #expect(!ComposerSendRule.canSend(text: " ", imageCount: 0, fileCount: 0))
+    /// A picture or a file alone is enough to send; blank text is nothing.
+    @Test func sendNeedsTextOrAnAttachment() {
+        #expect(!ComposerSendRule.canSend(text: "  \n", attachmentCount: 0))
+        #expect(ComposerSendRule.canSend(text: "hi", attachmentCount: 0))
+        #expect(ComposerSendRule.canSend(text: "", attachmentCount: 1))
     }
 
     @Test func fileSizeLimitIsTwentyMegabytes() {

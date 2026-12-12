@@ -59,6 +59,12 @@ struct RelayPushPlanTests {
 
     @Test func theRelayAddressMustBeHttps() throws {
         #expect(throws: RelayAPIError.self) { try RelayAPI(baseURL: URL(string: "http://relay.example.com")!) }
+        #expect(throws: RelayAPIError.self) { try RelayAPI(baseURL: URL(string: "http://127.0.0.1.example.com")!) }
+        #expect(throws: RelayAPIError.self) { try RelayAPI(baseURL: URL(string: "ftp://127.0.0.1")!) }
+        // A relay on this device itself may be plain http (the tests' stand-in, a local relay): nothing leaves the device.
+        for local in ["http://127.0.0.1:8787", "http://localhost:8787", "http://[::1]:8787"] {
+            #expect(RelayAPI.isAllowed(URL(string: local)!), "\(local)")
+        }
         #expect(try RelayAPI(baseURL: relayURL).baseURL == relayURL)
         #expect(RelayAPIError.refused(status: 403).errorDescription?.contains("403") == true)
         #expect(RelayAPIError.transport("offline").errorDescription?.contains("offline") == true)

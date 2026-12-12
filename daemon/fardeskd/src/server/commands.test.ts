@@ -196,17 +196,19 @@ describe("stop and kill", () => {
     const name = `fdtest-${Math.random().toString(36).slice(2, 10)}`;
     const target = join(daemon.config.stateDir, "escape.bin");
     tmuxSessions.push(name);
-    execFileSync(daemon.config.tmuxBinary, ["new-session", "-d", "-s", name, `stty raw -echo; head -c1 > ${target}`]);
-    const { id } = await seed({ tmux: name });
-    expect(daemon.services.sessions().find((session) => session.id === id)?.canStop).toBe(true);
+    // The session's process runs in the pane: Escape goes only to a pane found through the process (#309).
+    const panePid = Number(execFileSync(daemon.config.tmuxBinary, ["new-session", "-d", "-P", "-F", "#{pane_pid}", "-s", name, `stty raw -echo; head -c1 > ${target}`], { encoding: "utf8" }).trim());
+    const { sessionId: id } = daemon.home.addTranscript({ fixture: "01b-minimal-session" });
+    daemon.home.addRegistry({ fixture: "busy", sessionId: id, pid: panePid, overrides: { tmux: name } });
+    await waitUntil(() => daemon.services.sessions().find((session) => session.id === id)?.canStop === true);
     await expectStopSendsEscape(daemon, id, target);
   });
 
-  it("cannot stop a session outside tmux, or one that does not run in the pane", async () => {
+  it("cannot stop a session outside tmux, or one whose pane's server is not found for its process (#309)", async () => {
     const { id } = await seed();
     expect(await expectApiError(daemon, "POST", `/v1/sessions/${id}/stop`, 501, "unsupported")).toContain("not owned");
     await seed({ tmux: `fdtest-missing-${Math.random().toString(36).slice(2, 8)}` }).then(async ({ id: other }) => {
-      expect(await expectApiError(daemon, "POST", `/v1/sessions/${other}/stop`, 501, "unsupported")).toContain("not reachable");
+      expect(await expectApiError(daemon, "POST", `/v1/sessions/${other}/stop`, 501, "unsupported")).toContain("its tmux server was not found");
     });
     await expectApiError(daemon, "POST", "/v1/sessions/nope/stop", 404, "not_found");
   });

@@ -28,16 +28,7 @@ IS_HUB=false
 [[ "${FARDESK_HUB:-}" == "$NAME" ]] && IS_HUB=true
 
 # Every setting is validated here, in the main shell: a die inside $(...) would end only that subshell.
-require_choice() { # variable name, default, allowed...
-  local name="$1" value="${!1:-$2}" allowed
-  shift 2
-  for allowed in "$@"; do [[ "$value" == "$allowed" ]] && return 0; done
-  die "$name must be one of: $*; got \"$value\""
-}
-require_choice FARDESK_ALLOW_BYPASS false true false
-require_choice FARDESK_COORDINATOR "" "" true false
-require_choice FARDESK_COORDINATOR_FULL_TOOLS true true false
-require_choice FARDESK_PUSH_CONTENT generic generic full
+setup_check_choices die
 fardesk_valid_port "$FARDESK_PORT" || die "FARDESK_PORT must be a port number (1 to 65535), got \"$FARDESK_PORT\""
 ALLOW_BYPASS="${FARDESK_ALLOW_BYPASS:-false}"
 PUSH_CONTENT="${FARDESK_PUSH_CONTENT:-generic}"

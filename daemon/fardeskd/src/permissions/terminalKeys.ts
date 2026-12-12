@@ -5,15 +5,12 @@ import type { PermissionDecision } from "../contract/schema.js";
 import { FardeskError } from "../core/errors.js";
 import { permissionMark, planMark } from "./dialogScreen.js";
 import type { PermissionMark } from "./dialogScreen.js";
-import { EXIT_PLAN_MODE } from "./describe.js";
+import { ASK_USER_QUESTION, BASH, EDIT_TOOLS, EXIT_PLAN_MODE, WEB_FETCH, isMcpTool } from "./describe.js";
 import { isPlanChoice } from "./plan.js";
 
-const ASK_USER_QUESTION = "AskUserQuestion";
-const BASH = "Bash";
-const MCP_PREFIX = "mcp__";
 const MAX_NUMBERED_OPTIONS = 9;
 /** Tools whose permission dialog is the plain "Do you want to proceed? 1. Yes ... No" dialog. Plan approval and others differ, so they are not typed. */
-const PLAIN_DIALOG_TOOLS: readonly string[] = ["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch"];
+const PLAIN_DIALOG_TOOLS: readonly string[] = [BASH, ...EDIT_TOOLS, WEB_FETCH];
 const ALLOW_KEY = "1";
 
 /**
@@ -56,7 +53,7 @@ export function terminalShapeOf(toolName: string, toolInput: unknown): TerminalS
     const mark = typeof plan === "string" ? planMark(plan) : "";
     return mark === "" ? null : { kind: "plan", mark };
   }
-  if (!PLAIN_DIALOG_TOOLS.includes(toolName) && !toolName.startsWith(MCP_PREFIX)) return null;
+  if (!PLAIN_DIALOG_TOOLS.includes(toolName) && !isMcpTool(toolName)) return null;
   const permission = permissionMark(toolName, toolInput);
   if (permission.mark === "") return null;
   const command = toolName === BASH ? (toolInput as { command?: unknown } | null)?.command : undefined;

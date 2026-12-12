@@ -29,8 +29,7 @@ struct SettingsView: View {
                 Section { link("About", "info.circle", .about) }
                 DangerZone()
             }
-            .settingsTitle("Settings")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .doneSheetBar("Settings")
             .navigationDestination(for: SettingsPage.self) { $0.destination() }
         }
         #if os(macOS)

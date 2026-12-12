@@ -16,6 +16,9 @@ export const HTTP_STATUS: Record<ErrorCode, number> = {
   master_token_wrong_node: 401,
 };
 
+/** The message of anything thrown: an Error's own message, else the value as text (a thrown string is not lost as "undefined"). */
+export const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
 /** How a process that a failed request started ended: `exit` in words ("exit code 3"), `lines` the first lines it wrote to its error output. */
 export type ProcessTrace = { exit: string; lines: string[] };
 

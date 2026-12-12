@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { createBus } from "./bus.js";
-import { FardeskError, HTTP_STATUS } from "./errors.js";
+import { FardeskError, HTTP_STATUS, errorMessage } from "./errors.js";
 import { createLogger, stderrSink } from "./log.js";
 
 const FIXED_NOW = new Date("2026-11-15T10:00:00.000Z");
@@ -17,6 +17,15 @@ describe("FardeskError", () => {
   });
 });
 
+describe("errorMessage", () => {
+  it("gives an error's message and any other thrown value as text", () => {
+    expect(errorMessage(new FardeskError("conflict", "session is locked"))).toBe("session is locked");
+    expect(errorMessage("tailscale is not running")).toBe("tailscale is not running");
+    expect(errorMessage(42)).toBe("42");
+    expect(errorMessage(undefined)).toBe("undefined");
+  });
+});
+
 describe("bus", () => {
   it("delivers events to every subscriber until it unsubscribes", () => {
     const bus = createBus();
@@ -29,6 +38,20 @@ describe("bus", () => {
     bus.publish({ type: "ping", ts: FIXED_NOW.toISOString() });
     expect(first).toEqual(["ping"]);
     expect(second).toEqual(["ping", "ping"]);
+  });
+
+  it("delivers to every other listener when one throws, logs it, and does not fail the publisher (#291)", () => {
+    const logs: string[] = [];
+    const bus = createBus(createLogger((line) => logs.push(line), () => FIXED_NOW));
+    const after: string[] = [];
+    bus.subscribe(() => {
+      throw new Error("listener broke");
+    });
+    bus.subscribe((event) => after.push(event.type));
+    expect(() => { bus.publish({ type: "ping", ts: FIXED_NOW.toISOString() }); }).not.toThrow();
+    expect(after).toEqual(["ping"]);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/"msg":"bus_listener_failed".*listener broke/);
   });
 });
 

@@ -1,11 +1,16 @@
 // The store as a multiplexer (AA-5): sources of agents the core has never heard of are listed, decorated, published,
 // routed to and isolated from each other, with no word of any concrete agent in the core.
+import { chmodSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { makeTempDir } from "../../test/support/env.js";
 import { factsOf } from "../../test/support/sessionFacts.js";
+import { createAutoColourStore } from "../colour/autoColourStore.js";
 import { quietStoreDeps } from "../../test/support/storeDeps.js";
 import type { SessionFacts, SessionSource } from "../agents/types.js";
 import type { StreamEvent } from "../contract/schema.js";
 import { createLogger } from "../core/log.js";
+import { createAttentionDismissals } from "../service/attentionDismissals.js";
 import { NO_LABEL } from "../service/labelStore.js";
 import { createSessionStore } from "./store.js";
 import type { SessionStore, StoreDeps } from "./store.js";
@@ -169,5 +174,51 @@ describe("several sources", () => {
     expect(assigned).toEqual([["a1", "unread"]]);
     store.close();
     expect(source.calls.at(-1)).toBe("close");
+  });
+
+  it("keep a dismissed wait of a chat that exists but could not be read in one refresh (DSC-16)", () => {
+    const waiting = factsOf("a1", { status: "waiting", attentionId: "w1" });
+    const source = fakeSource(waiting);
+    source.present = (): string[] => ["a1"];
+    const dismissals = createAttentionDismissals(join(makeTempDir("fd-store-dismiss-"), "attention-dismissed.json"));
+    const { store } = build([{ agent: "one", source }], { dismissals });
+    dismissals.dismiss("a1", "w1");
+    source.facts = [];
+    store.poll();
+    expect(dismissals.isDismissed("a1", "w1")).toBe(true);
+    source.facts = [waiting];
+    store.poll();
+    expect(store.find("a1")?.summary.attentionDismissed).toBe(true);
+  });
+});
+
+describe("a poll whose publishing fails (#288)", () => {
+  it("logs a state file that cannot be written, does not throw, serves the list of before, and catches up", () => {
+    const folder = makeTempDir("fd-store-state-");
+    const source = fakeSource(factsOf("a1"));
+    const { store, logs } = build([{ agent: "one", source }], { autoColors: createAutoColourStore(join(folder, "colours.json")) });
+    source.facts = [factsOf("a1"), factsOf("b1")];
+    chmodSync(folder, 0o500);
+    try {
+      expect(() => { store.poll(); }).not.toThrow();
+    } finally {
+      chmodSync(folder, 0o700);
+    }
+    expect(store.list().map((session) => session.id)).toEqual(["a1"]);
+    expect(logs.filter((line) => line.includes("session_publish_failed"))).toHaveLength(1);
+    store.poll();
+    expect(store.list().map((session) => session.id).toSorted()).toEqual(["a1", "b1"]);
+  });
+
+  it("keeps the whole list of before when a summary fails half way", () => {
+    const source = fakeSource(factsOf("a1"), factsOf("b1"));
+    let failing = false;
+    const { store, logs } = build([{ agent: "one", source }], { isMuted: (id) => { if (failing && id === "b1") throw new Error("mute state unreadable"); return false; } });
+    failing = true;
+    source.facts = [factsOf("a1", { title: "newer" }), factsOf("b1")];
+    expect(() => { store.poll(); }).not.toThrow();
+    expect(store.list().map((session) => [session.id, session.title]).toSorted()).toEqual([["a1", "a1"], ["b1", "b1"]]);
+    expect(logs.some((line) => line.includes("mute state unreadable"))).toBe(true);
+    expect(() => { store.refresh(); }).toThrow("mute state unreadable");
   });
 });

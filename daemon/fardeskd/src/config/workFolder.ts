@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { isAbsolute, sep } from "node:path";
 import { FardeskError } from "../core/errors.js";
 import { errorCode } from "../core/processes.js";
-import { expandHome } from "./config.js";
+import { expandHome } from "./homePath.js";
 
 /** The path as the app shows it: the home folder as "~". */
 export function shortHome(path: string, home: string = homedir()): string {

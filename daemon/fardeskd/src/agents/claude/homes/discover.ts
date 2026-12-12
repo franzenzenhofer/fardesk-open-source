@@ -14,15 +14,18 @@ export type DiscoverDeps = { home: string | null; run: RunCommand };
 const PS_ARGS = ["eww", "-o", "pid=,command="];
 /** Process names only (no environments, no arguments): safe even when some process cannot be read. */
 const PS_LIST_ARGS = ["-x", "-o", "pid=,comm="];
+const CONFIG_DIR_IN_ENV = new RegExp(`(?:^|\\s)${CLAUDE_CONFIG_ENV}=(\\S+)`);
+const CLAUDE_EXECUTABLE = "claude";
+
+/** True for the path or name of the `claude` program itself (`comm` of ps, or the first word of a command line). */
+const isClaudeExecutable = (path: string): boolean => basename(path.trim()) === CLAUDE_EXECUTABLE;
 
 function claudePids(listing: string): string[] {
   return listing.split("\n").flatMap((line) => {
     const match = /^\s*(\d+)\s+(.+)$/.exec(line);
-    return match?.[1] !== undefined && match[2] !== undefined && basename(match[2].trim()) === CLAUDE_EXECUTABLE ? [match[1]] : [];
+    return match?.[1] !== undefined && match[2] !== undefined && isClaudeExecutable(match[2]) ? [match[1]] : [];
   });
 }
-const CONFIG_DIR_IN_ENV = new RegExp(`(?:^|\\s)${CLAUDE_CONFIG_ENV}=(\\S+)`);
-const CLAUDE_EXECUTABLE = "claude";
 
 function entriesOf(dir: string): Dirent[] {
   try {
@@ -62,8 +65,7 @@ export function canonicalPath(path: string): string {
 }
 
 function isClaudeCommand(command: string): boolean {
-  const executable = command.trim().split(/\s+/)[0] ?? "";
-  return basename(executable) === CLAUDE_EXECUTABLE;
+  return isClaudeExecutable(command.trim().split(/\s+/)[0] ?? "");
 }
 
 /**

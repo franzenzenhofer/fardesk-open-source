@@ -6,10 +6,10 @@ import {
   LOCAL_NAME,
   PEER_NAME,
   UNLINKED_NAME,
-  rejection,
   runTool,
   linkedPairSuite,
 } from "../../test/support/coordinator.js";
+import { rejected } from "../../test/support/errors.js";
 import { coordinatorTools } from "./tools.js";
 import { createCoordinatorBackend } from "./backend.js";
 
@@ -65,49 +65,49 @@ describe("read_activity", () => {
   });
 
   it("fails clearly for an unknown session on a peer, an unknown machine and an unlinked machine", async () => {
-    expect((await rejection(suite.backend.readActivity(PEER_NAME, "no-such-session", 5))).code).toBe("not_found");
-    const unknown = await rejection(suite.backend.readActivity("nowhere", "x", 5));
+    expect((await rejected(suite.backend.readActivity(PEER_NAME, "no-such-session", 5))).code).toBe("not_found");
+    const unknown = await rejected(suite.backend.readActivity("nowhere", "x", 5));
     expect(unknown.message).toContain(`known machines: ${LOCAL_NAME}, ${PEER_NAME}`);
-    const unlinked = await rejection(suite.backend.readActivity(UNLINKED_NAME, "x", 5));
+    const unlinked = await rejected(suite.backend.readActivity(UNLINKED_NAME, "x", 5));
     expect(unlinked).toMatchObject({ code: "unsupported" });
     expect(unlinked.message).toContain("coordinator.peerTokens");
   });
 
   it("names the peer when it is down, answers with junk or fails without a JSON body", async () => {
-    expect((await rejection(suite.backend.readActivity(DOWN_NAME, "x", 5))).message).toContain(`peer ${DOWN_NAME} is unreachable`);
-    expect((await rejection(suite.backend.readActivity(BROKEN_NAME, "x", 5))).message).toContain(`peer ${BROKEN_NAME}: HTTP 500`);
+    expect((await rejected(suite.backend.readActivity(DOWN_NAME, "x", 5))).message).toContain(`peer ${DOWN_NAME} is unreachable`);
+    expect((await rejected(suite.backend.readActivity(BROKEN_NAME, "x", 5))).message).toContain(`peer ${BROKEN_NAME}: HTTP 500`);
   });
 });
 
 describe("send_message, spawn_session and stop_session", () => {
   it("reach the peer route and return its error for an ended session", async () => {
-    const message = await rejection(suite.backend.sendMessage(PEER_NAME, suite.pair.peerSessionId, "hello"));
+    const message = await rejected(suite.backend.sendMessage(PEER_NAME, suite.pair.peerSessionId, "hello"));
     expect(message).toMatchObject({ code: "conflict" });
     expect(message.message).toContain(`peer ${PEER_NAME}: session ${suite.pair.peerSessionId} cannot take messages`);
-    const stop = await rejection(suite.backend.stopSession(PEER_NAME, suite.pair.peerSessionId));
+    const stop = await rejected(suite.backend.stopSession(PEER_NAME, suite.pair.peerSessionId));
     expect(stop.message).toContain(`peer ${PEER_NAME}: session ${suite.pair.peerSessionId} is not owned`);
   });
 
   it("reach this machine's own routes", async () => {
-    expect((await rejection(suite.backend.sendMessage(LOCAL_NAME, suite.pair.localSessionId, "hello"))).code).toBe("conflict");
-    expect((await rejection(suite.backend.stopSession(LOCAL_NAME, suite.pair.localSessionId))).code).toBe("unsupported");
+    expect((await rejected(suite.backend.sendMessage(LOCAL_NAME, suite.pair.localSessionId, "hello"))).code).toBe("conflict");
+    expect((await rejected(suite.backend.stopSession(LOCAL_NAME, suite.pair.localSessionId))).code).toBe("unsupported");
   });
 
   it("spawn validates the folder on the target machine", async () => {
     const request = { cwd: "/no/such/folder", prompt: "x", model: null, worktree: false };
-    expect((await rejection(suite.backend.spawnSession(PEER_NAME, request))).message).toContain(`peer ${PEER_NAME}: The folder /no/such/folder does not exist on this computer`);
-    expect((await rejection(suite.backend.spawnSession(LOCAL_NAME, request))).code).toBe("invalid_request");
+    expect((await rejected(suite.backend.spawnSession(PEER_NAME, request))).message).toContain(`peer ${PEER_NAME}: The folder /no/such/folder does not exist on this computer`);
+    expect((await rejected(suite.backend.spawnSession(LOCAL_NAME, request))).code).toBe("invalid_request");
   });
 
   it("refuse an unlinked machine", async () => {
-    expect((await rejection(suite.backend.sendMessage(UNLINKED_NAME, "x", "hi"))).code).toBe("unsupported");
-    expect((await rejection(suite.backend.stopSession(UNLINKED_NAME, "x"))).code).toBe("unsupported");
-    expect((await rejection(suite.backend.spawnSession(UNLINKED_NAME, { cwd: "/", prompt: "x", model: null, worktree: false }))).code).toBe("unsupported");
+    expect((await rejected(suite.backend.sendMessage(UNLINKED_NAME, "x", "hi"))).code).toBe("unsupported");
+    expect((await rejected(suite.backend.stopSession(UNLINKED_NAME, "x"))).code).toBe("unsupported");
+    expect((await rejected(suite.backend.spawnSession(UNLINKED_NAME, { cwd: "/", prompt: "x", model: null, worktree: false }))).code).toBe("unsupported");
   });
 
   it("a wrong peer token is reported as the peer's 401", async () => {
     const wrong = createCoordinatorBackend({ ...suite.pair.local.config, coordinator: { ...suite.pair.local.config.coordinator, peerTokens: { [PEER_NAME]: "x".repeat(40) } } }, suite.pair.local.services, () => null);
-    expect((await rejection(wrong.readActivity(PEER_NAME, suite.pair.peerSessionId, 1))).code).toBe("unauthorized");
+    expect((await rejected(wrong.readActivity(PEER_NAME, suite.pair.peerSessionId, 1))).code).toBe("unauthorized");
   });
 });
 
@@ -117,8 +117,8 @@ describe("find_folders", () => {
     const found = await suite.backend.findFolders(PEER_NAME, basename(peerFolder), 5);
     expect(found.folders[0]).toEqual({ path: peerFolder, recent: true });
     expect(await suite.backend.findFolders(LOCAL_NAME, basename(peerFolder), 5)).toEqual(suite.pair.local.services.searchFolders(basename(peerFolder), 5));
-    expect((await rejection(suite.backend.findFolders(UNLINKED_NAME, "x", 5))).code).toBe("unsupported");
-    expect((await rejection(suite.backend.findFolders("nowhere", "x", 5))).code).toBe("not_found");
+    expect((await rejected(suite.backend.findFolders(UNLINKED_NAME, "x", 5))).code).toBe("unsupported");
+    expect((await rejected(suite.backend.findFolders("nowhere", "x", 5))).code).toBe("not_found");
   });
 });
 

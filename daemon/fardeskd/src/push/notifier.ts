@@ -4,6 +4,7 @@ import type { PushContent } from "../config/config.js";
 import type { Bus } from "../core/bus.js";
 import { ASKED_BY } from "../permissions/coldGate.js";
 import { FardeskError } from "../core/errors.js";
+import { keepNewest } from "../core/keepNewest.js";
 import type { Logger } from "../core/log.js";
 import { truncate } from "../feed/text.js";
 import { isDeadTokenError } from "./apns.js";
@@ -11,7 +12,7 @@ import { createAttentionWatch } from "./attentionWatch.js";
 import type { AttentionWatch, AttentionWatchDeps } from "./attentionWatch.js";
 import type { ApnsCategory, ApnsClient, ApnsNotification } from "./apns.js";
 import type { Device, DeviceStore } from "./deviceStore.js";
-import { relayDeliveries } from "./relayDelivery.js";
+import { relayDeliveries, wantsType } from "./relayDelivery.js";
 import type { Delivery, RelayChannel } from "./relayDelivery.js";
 
 export const DONE_BODY_MAX_CHARS = 160;
@@ -102,6 +103,8 @@ const isSettledRequest = (activity: Activity): activity is Pending =>
   (activity.kind === "permission" || activity.kind === "question" || activity.kind === "dialog") && activity.state !== "pending" && activity.state !== "terminal";
 
 type SentRequests = Map<string, ApnsCategory>;
+/** Far more requests than wait at one time on one machine: the bound only drops what will never settle. */
+const MAX_SENT_REQUESTS = 1000;
 
 export const RESOLVED_TITLE = "Answered";
 export const RESOLVED_GENERIC_BODY = "A request was handled";
@@ -161,7 +164,7 @@ function buildNotification(deps: NotifierDeps, outgoing: Outgoing, title: string
 function directDeliveries(deps: NotifierDeps, apns: Pick<ApnsClient, "send">, type: NotificationType | null, notification: ApnsNotification): Delivery[] {
   return deps.devices
     .list()
-    .filter((device) => type === null || device.notifications.includes(type))
+    .filter((device) => wantsType(device, type))
     .map((device) => async (): Promise<boolean> => deliver(deps, apns, device, notification));
 }
 
@@ -216,10 +219,22 @@ async function ping(deps: NotifierDeps, { sessionId, title, body, machine }: Omi
   return results.filter(Boolean).length;
 }
 
-function onSession(deps: NotifierDeps, lastStatus: Map<string, SessionStatus>, session: SessionSummary): void {
+/**
+ * True when a session this notifier saw in another state has just ended. An ended session leaves no entry: seen again as
+ * ended it counts as unknown, which pushes nothing either, and a session that works again is remembered anew.
+ */
+export function justEnded(lastStatus: Map<string, SessionStatus>, session: SessionSummary): boolean {
   const previous = lastStatus.get(session.id);
-  lastStatus.set(session.id, session.status);
-  if (session.status !== ENDED_STATUS || previous === undefined || previous === ENDED_STATUS) return;
+  if (session.status !== ENDED_STATUS) {
+    lastStatus.set(session.id, session.status);
+    return false;
+  }
+  lastStatus.delete(session.id);
+  return previous !== undefined;
+}
+
+function onSession(deps: NotifierDeps, lastStatus: Map<string, SessionStatus>, session: SessionSummary): void {
+  if (!justEnded(lastStatus, session)) return;
   const summary = session.summary === "" ? ENDED_FALLBACK_BODY : session.summary;
   const body = session.endedWhile === undefined ? summary : `${ENDED_WHILE_LEAD[session.endedWhile]}: ${summary}`;
   push(deps, { type: "ended", category: "ENDED", sessionId: session.id, body, requestId: null });
@@ -229,6 +244,8 @@ function onRequest(deps: NotifierDeps, sent: SentRequests, sessionId: string, ac
   const category = requestCategory(activity.kind);
   if (push(deps, { type: requestType(activity.kind), category, sessionId, body: requestBody(activity), requestId: activity.requestId })) {
     sent.set(activity.requestId, category);
+    // A request that never settles (its session deleted, the daemon restarted before it was answered) stays: the oldest go.
+    keepNewest(sent, MAX_SENT_REQUESTS);
   }
 }
 

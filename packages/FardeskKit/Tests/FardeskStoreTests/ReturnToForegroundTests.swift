@@ -61,8 +61,7 @@ struct ReturnToForegroundTests {
                 #expect(model.phase == .ready)
                 #expect(try model.state.machine(id: endpoint.id).sessions == shown, "no empty list, no second decode")
                 #expect(model.streams.count == 1, "the stream is open again")
-                let online = try await waitUntil { await MainActor.run { (try? model.state.machine(id: endpoint.id))?.isOnline == true } }
-                #expect(online, "the machine came back online")
+                try await model.waitUntilOnline(endpoint.id)
             }
         }
     }

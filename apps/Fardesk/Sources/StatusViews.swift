@@ -65,6 +65,15 @@ struct NoticeRow: View {
     }
 }
 
+/// The list's notice as the first section of a list screen (the chat list, Older chats), only while there is one.
+struct ListNoticeSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if model.notices[.list] != nil { Section { NoticeRow(scope: .list, edge: .top) } }
+    }
+}
+
 private struct NoticeLine: View {
     @Environment(AppModel.self) private var model
     @Environment(SessionCoordinator.self) private var coordinator

@@ -61,7 +61,6 @@ public enum Fixtures {
         try decode(Machine.self, "Machine", name, overriding: overrides)
     }
 
-
     public static func endpoint(_ name: String, host: String = "100.64.0.10") -> MachineEndpoint {
         MachineEndpoint(
             id: UUID(),

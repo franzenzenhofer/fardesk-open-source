@@ -8,7 +8,7 @@ public actor ExtensionWriter {
     private let store: WaitingSnapshotStore?
     private let delay: Duration
     private let onWritten: @Sendable () -> Void
-    private let onLiveActivity: @Sendable (LiveActivityContent?) async -> Void
+    private let onLiveActivity: @Sendable (LiveActivityCommand) async -> Void
     private var current: AppState?
     private var stateIsNew = false
     private var liveIsStale = false
@@ -23,7 +23,7 @@ public actor ExtensionWriter {
         store: WaitingSnapshotStore?,
         delay: Duration = ExtensionWriter.debounce,
         onWritten: @escaping @Sendable () -> Void = {},
-        onLiveActivity: @escaping @Sendable (LiveActivityContent?) async -> Void = { _ in }
+        onLiveActivity: @escaping @Sendable (LiveActivityCommand) async -> Void = { _ in }
     ) {
         self.store = store
         self.delay = delay
@@ -53,7 +53,7 @@ public actor ExtensionWriter {
         pinned = nil
         stateIsNew = true
         liveIsStale = false
-        await onLiveActivity(nil)
+        await onLiveActivity(.endAll)
         await flush()
     }
 
@@ -83,7 +83,8 @@ public actor ExtensionWriter {
         stateIsNew = false
         guard liveIsStale, let pinned else { return }
         liveIsStale = false
-        await onLiveActivity(LiveActivityContent.make(state: state, ref: pinned, lastToolTitle: toolTitles[pinned] ?? nil))
+        let content = LiveActivityContent.make(state: state, ref: pinned, lastToolTitle: toolTitles[pinned] ?? nil)
+        await onLiveActivity(content.map { .update(pinned, $0) } ?? .end(pinned))
     }
 
     /// The last written snapshot is remembered here, so an unchanged widget costs no file read.

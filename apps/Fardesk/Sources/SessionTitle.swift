@@ -42,7 +42,7 @@ struct SessionTitleView: View {
         .accessibilityIdentifier("session-title")
         .accessibilityHint("Shows everything about this chat")
         #if DEBUG
-        .onAppear { if UserDefaults.standard.string(forKey: "FardeskScreen") == "info" { coordinator.infoTarget = ref } }
+        .onAppear { if DebugFlags.screen == "info" { coordinator.infoTarget = ref } }
         #endif
         .sheet(isPresented: showsInfo) { SessionInfoSheet(ref: ref, title: title, session: session, machineName: machineName) }
     }

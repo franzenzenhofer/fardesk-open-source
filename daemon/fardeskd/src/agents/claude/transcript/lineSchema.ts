@@ -62,9 +62,14 @@ function toBlocks(content: string | unknown[]): ContentBlock[] {
 }
 
 const contentSchema = z.union([z.string(), z.array(z.unknown())]);
+// A time with an offset is read too and carried on as UTC: the contract's timestamps end in "Z".
+const timestampSchema = z.iso
+  .datetime({ offset: true })
+  .transform((value) => (value.endsWith("Z") ? value : new Date(value).toISOString()));
+
 const lineBase = {
   uuid: z.string().min(1),
-  timestamp: z.iso.datetime(),
+  timestamp: timestampSchema,
   isSidechain: z.boolean().default(false),
   cwd: z.string().optional(),
 };
@@ -233,8 +238,17 @@ function isKeptType(type: string): type is keyof typeof KEPT_LINE_SCHEMAS {
   return Object.hasOwn(KEPT_LINE_SCHEMAS, type);
 }
 
-// null = blank line, invalid JSON (a file can be mid-write), or a line type the feed does not need.
-export function parseLine(raw: string, stats: ParseStats = createParseStats()): TranscriptLine | null {
+/** A line that does not fit: its type (null when it has none) and the first problem; never the text of the line. */
+export type InvalidLine = { type: string | null; problem: string };
+
+function firstProblem(error: z.ZodError): string {
+  const issue = error.issues[0];
+  return issue === undefined ? "does not fit the schema" : `${issue.path.join(".")}: ${issue.message}`;
+}
+
+// null = blank line, invalid JSON, or a line type the feed does not need. An invalid line is counted and, with
+// `onInvalid`, reported: a caller that parses only complete lines logs it, so a changed format does not go unnoticed.
+export function parseLine(raw: string, stats: ParseStats = createParseStats(), onInvalid?: (line: InvalidLine) => void): TranscriptLine | null {
   if (raw.trim() === "") {
     stats.blank += 1;
     return null;
@@ -242,6 +256,7 @@ export function parseLine(raw: string, stats: ParseStats = createParseStats()): 
   const probe = typeProbeSchema.safeParse(parseJsonOrUndefined(raw));
   if (!probe.success) {
     stats.invalid += 1;
+    onInvalid?.({ type: null, problem: "not a JSON object with a type" });
     return null;
   }
   const type = probe.data.type;
@@ -253,7 +268,10 @@ export function parseLine(raw: string, stats: ParseStats = createParseStats()): 
   if (!line.success) {
     // Most attachments are not queued prompts and most queue operations carry no notification: skipped, not malformed.
     if (type === "attachment" || type === "queue-operation") stats.skipped += 1;
-    else stats.invalid += 1;
+    else {
+      stats.invalid += 1;
+      onInvalid?.({ type, problem: firstProblem(line.error) });
+    }
     return null;
   }
   stats.parsed += 1;

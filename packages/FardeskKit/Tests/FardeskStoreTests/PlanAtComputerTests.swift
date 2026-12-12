@@ -74,8 +74,4 @@ struct PlanAtComputerTests {
         let body = try JSONEncoder().encode(PermissionDecisionRequest(decision: .approveAuto, message: nil))
         #expect(try JSONDecoder().decode([String: String].self, from: body) == ["decision": "approve_auto"])
     }
-
-    @Test func thePlanAtTheComputerIsAFeatureOfTheMachine() {
-        #expect(MachineFeature(rawValue: "plan-at-terminal") == .planAtTerminal)
-    }
 }

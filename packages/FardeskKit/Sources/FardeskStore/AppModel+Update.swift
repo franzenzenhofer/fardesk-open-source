@@ -20,10 +20,21 @@ extension AppModel {
         (try? state.machine(id: machineID))?.machine.map { !$0.isCompatible } ?? false
     }
 
-    /// Whether the machine can do `feature`. A machine whose info has not arrived yet is not judged.
+    /// What the machine said about itself; nil for an unknown machine and before its info arrived.
+    func machineInfo(on machineID: UUID) -> Machine? {
+        (try? state.machine(id: machineID))?.machine
+    }
+
+    /// Lenient: whether the machine can do `feature`, where a machine whose info has not arrived yet is not judged (true).
+    /// For a feature whose control stays harmless on an older daemon (it answers a plain error the screen shows).
     public func machineSupports(_ feature: MachineFeature, on machineID: UUID) -> Bool {
-        guard let machine = (try? state.machine(id: machineID))?.machine else { return true }
-        return machine.supports(feature)
+        machineInfo(on: machineID)?.supports(feature) ?? true
+    }
+
+    /// Strict: only a machine that said it can do `feature` (an unknown machine or one without info: false). For a
+    /// control that sends a route or a body an older daemon would refuse: a missing button is better than a refusal.
+    public func machineAnnounces(_ feature: MachineFeature, on machineID: UUID) -> Bool {
+        machineInfo(on: machineID)?.supports(feature) == true
     }
 
     /// The line at the top of the list: an update exists, one runs, or the last one did not finish.
@@ -39,9 +50,22 @@ extension AppModel {
         let plan = updatePlan
         guard let source = plan.source, !plan.isEmpty else { return }
         machineUpdates = Dictionary(uniqueKeysWithValues: plan.targets.map { ($0.id, MachineUpdateProgress.updating) })
-        let started = isHubMode ? await startOnHub(plan) : await startByRelay(plan, from: source)
-        await follow(started)
-        await refreshAll()
+        // Held in `updateRun` so a wipe can stop it: a result that comes later belongs to the old login.
+        let run = Task {
+            let started = isHubMode ? await startOnHub(plan) : await startByRelay(plan, from: source)
+            await follow(started)
+            guard !Task.isCancelled else { return }
+            await refreshAll()
+        }
+        updateRun = run
+        await run.value
+        if updateRun == run { updateRun = nil }
+    }
+
+    /// Every progress of a run goes through here: nothing is written once the run was stopped (a wipe).
+    private func note(_ progress: MachineUpdateProgress?, for id: UUID) {
+        guard !Task.isCancelled else { return }
+        machineUpdates[id] = progress
     }
 
     private func startOnHub(_ plan: UpdatePlan) async -> [VersionedMachine] {
@@ -50,7 +74,7 @@ extension AppModel {
             let result = try await access.api(for: hub, timeout: FardeskAPI.updateTimeout).hubUpdateAll()
             return plan.targets.filter { target in
                 guard let entry = result.machines.first(where: { HubIdentity.machineID(name: $0.name) == target.id }) else {
-                    machineUpdates[target.id] = nil
+                    note(nil, for: target.id)
                     return false
                 }
                 return noteHub(entry, for: target)
@@ -65,8 +89,8 @@ extension AppModel {
     private func noteHub(_ entry: HubUpdateMachine, for target: VersionedMachine) -> Bool {
         switch entry.result {
         case .started: return true
-        case .current: machineUpdates[target.id] = nil
-        case .failed, .unknown: machineUpdates[target.id] = .failed(message: entry.message ?? "The machine did not take the update")
+        case .current: note(nil, for: target.id)
+        case .failed, .unknown: note(.failed(message: entry.message ?? "The machine did not take the update"), for: target.id)
         }
         return false
     }
@@ -96,7 +120,7 @@ extension AppModel {
                 group.addTask { (target, await Self.install(package, sha256: sha256, signature: signature, on: endpoint, access: access)) }
             }
             for await (target, problem) in group {
-                if let problem { machineUpdates[target.id] = .failed(message: problem) } else { started.append(target) }
+                if let problem { note(.failed(message: problem), for: target.id) } else { started.append(target) }
             }
         }
         return started
@@ -114,7 +138,7 @@ extension AppModel {
     }
 
     private func fail(_ targets: [VersionedMachine], _ message: String) {
-        for target in targets { machineUpdates[target.id] = .failed(message: message) }
+        for target in targets { note(.failed(message: message), for: target.id) }
     }
 
     private func follow(_ started: [VersionedMachine]) async {
@@ -127,7 +151,7 @@ extension AppModel {
                     (target.id, await Self.wait(for: endpoint, leaving: target.versionText, access: access, every: interval, upTo: giveUp))
                 }
             }
-            for await (id, progress) in group { machineUpdates[id] = progress }
+            for await (id, progress) in group { note(progress, for: id) }
         }
     }
 

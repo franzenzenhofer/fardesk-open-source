@@ -12,7 +12,12 @@ extension Workspace {
         let stored = try Workspace(context: context, format: format)
         guard stored.machines.hub != nil, let state = try? await stored.hubState() else { return stored }
         let fresh = stored.machinesList(from: state)
-        try? stored.machinesFile.save(fresh)
+        do {
+            try stored.machinesFile.save(fresh)
+        } catch {
+            // This run works with the fresh list; the next run starts from the old one until a save works.
+            stored.warn("could not save the machine list: \(error.localizedDescription)")
+        }
         return try Workspace(context: context, format: format, machines: fresh)
     }
 

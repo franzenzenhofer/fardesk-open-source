@@ -98,13 +98,9 @@ struct FoldersCommand: AsyncParsableCommand {
 
     func run(context: CLIContext) async throws {
         let workspace = try await Workspace.open(context: context, format: output.format)
-        for endpoint in try workspace.endpoints(machine: target.machine) {
-            do {
-                let folders = try await workspace.call(endpoint) { try await $0.recentFolders() }
-                workspace.print(try FoldersRenderer.render(folders, options: workspace.options))
-            } catch {
-                workspace.report(MachineProblem(machine: endpoint.name, error: error))
-            }
+        let asked = await workspace.ask(try workspace.endpoints(machine: target.machine)) { try await $0.recentFolders() }
+        try asked.finish {
+            for answer in asked.answers { workspace.print(try FoldersRenderer.render(answer.value, options: workspace.options)) }
         }
     }
 

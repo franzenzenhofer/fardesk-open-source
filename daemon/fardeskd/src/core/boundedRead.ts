@@ -7,17 +7,29 @@ export const PEER_JSON_BYTES = 1_000_000;
 /** Lists and pages: a session list, an activity page, a folder search. The same cap as the hub's forward of such answers. */
 export const MAX_ANSWER_BYTES = 16_000_000;
 
-async function readCapped(body: ReadableStream<Uint8Array>, maxBytes: number): Promise<Uint8Array<ArrayBuffer> | null> {
-  const reader = body.getReader();
+/** A stream read up to a cap: its bytes, or `over` (the bytes received when the cap was passed; the stream is cancelled). */
+export type CappedRead = { bytes: Buffer<ArrayBuffer> } | { over: number };
+
+type ChunkReader = Pick<ReadableStreamDefaultReader<Uint8Array>, "read" | "cancel">;
+
+const rethrow = (error: unknown): never => {
+  throw error;
+};
+
+/**
+ * Reads a stream chunk by chunk and stops at the first chunk that passes `cap`: a request body (server/boundedBody.ts)
+ * and an answer of another machine share this loop. `readFailed` turns a broken read into the caller's own error.
+ */
+export async function readCapped(reader: ChunkReader, cap: number, readFailed: (error: unknown, received: number) => never = rethrow): Promise<CappedRead> {
   const chunks: Uint8Array[] = [];
   let received = 0;
   for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return Buffer.concat(chunks);
+    const { done, value } = await reader.read().catch((error: unknown) => readFailed(error, received));
+    if (done) return { bytes: Buffer.concat(chunks) };
     received += value.byteLength;
-    if (received > maxBytes) {
+    if (received > cap) {
       await reader.cancel();
-      return null;
+      return { over: received };
     }
     chunks.push(value);
   }
@@ -34,14 +46,25 @@ export async function readBoundedAnswer(response: Response, maxBytes: number): P
   }
   if (response.body === null) return new Uint8Array(0);
   try {
-    return await readCapped(response.body, maxBytes);
+    const read = await readCapped(response.body.getReader(), maxBytes);
+    return "bytes" in read ? read.bytes : null;
   } catch (error) {
     throw new FardeskError("machine_offline", `the answer broke off before its end: ${error instanceof Error ? error.message : "read failed"}`);
   }
 }
 
-/** "4096 bytes", "1 MB", "16 MB": the limit in the words of an error message. */
-export const limitWords = (bytes: number): string => (bytes >= 1_000_000 ? `${Math.round(bytes / 100_000) / 10} MB` : `${bytes} bytes`);
+const BYTES_PER_MB = 1_000_000;
+const BYTES_PER_MIB = 1024 * 1024;
+
+/**
+ * "4096 bytes", "1 MB", "16 MB": a limit in the words of an error message. A binary limit (whole MiB, like the picture
+ * limit of 2,097,152 bytes) reads in whole MB like the picture store and the apps say it ("2 MB"); a decimal one is
+ * rounded to a tenth of a MB.
+ */
+export function limitWords(bytes: number): string {
+  if (bytes >= BYTES_PER_MIB && bytes % BYTES_PER_MIB === 0) return `${bytes / BYTES_PER_MIB} MB`;
+  return bytes >= BYTES_PER_MB ? `${Math.round(bytes / (BYTES_PER_MB / 10)) / 10} MB` : `${bytes} bytes`;
+}
 
 /** The body, or an `internal` error that names who answered and the limit: "peer X answered with more than 1 MB". */
 export async function readPeerBytes(response: Response, maxBytes: number, who: string): Promise<Uint8Array<ArrayBuffer>> {

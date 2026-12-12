@@ -8,11 +8,11 @@ import type { ClosedTarget } from "../../../contract/schema.js";
 import { FardeskError } from "../../../core/errors.js";
 import { confirmDelivery, outcomeOf, type MessageOutcome } from "../foreign/delivery.js";
 import { INBOX_FROM_LABEL, postToInbox } from "../foreign/inbox.js";
-import type { Ghostty } from "../foreign/ghostty.js";
+import { GhosttyStillRunningError, type Ghostty } from "../foreign/ghostty.js";
 import type { Logger } from "../../../core/log.js";
 import { startedBefore } from "../foreign/processIdentity.js";
 import { terminate } from "../foreign/terminate.js";
-import { sendEscape } from "../foreign/tmux.js";
+import { sendEscape, TypedWithoutEnterError } from "../foreign/tmux.js";
 import type { OwnedRunner } from "../owned/types.js";
 import { isProcessAlive } from "../../../core/processes.js";
 import type { SessionRecord } from "../../../sessions/store.js";
@@ -74,7 +74,8 @@ export function requireNotWaiting(record: SessionRecord): void {
 }
 
 // True when the text was typed into the placement's terminal; false when there is nothing to type into, or when Ghostty
-// could not be driven and the inbox must take it (a pane that fails is an error: the text may be half typed).
+// could not be driven and the inbox must take it (a pane that fails is an error: the text may be half typed). A Ghostty
+// call that timed out is an error too: its osascript still runs and may type the text later, so the inbox would double it.
 async function typeAtPlacement(deps: ActionDeps, record: SessionRecord, placement: Placement, text: string): Promise<boolean> {
   if (placement.kind !== "pane" && placement.kind !== "ghostty") return false;
   requireNotWaiting(record);
@@ -82,12 +83,15 @@ async function typeAtPlacement(deps: ActionDeps, record: SessionRecord, placemen
   try {
     return await typeIntoPlacement(terminalDeps(deps), placement, text);
   } catch (error) {
+    if (error instanceof GhosttyStillRunningError) throw error;
     deps.log.warn("ghostty_type_failed_using_inbox", { sessionId: record.summary.id, automation: deps.ghostty.status(), error: (error as Error).message });
     return false;
   }
 }
 
 // The terminal the typable watch found a moment ago; when typing there fails it is forgotten and `locate` looks again.
+// Not when the text is in the prompt already and only Enter failed: typed again it would stand there twice (#308).
+// Nor when a Ghostty typing timed out and may still happen.
 async function typeAtRemembered(deps: ActionDeps, record: SessionRecord, pid: number, text: string): Promise<boolean> {
   const remembered = deps.placements.recall(pid);
   if (remembered === null) return false;
@@ -95,6 +99,7 @@ async function typeAtRemembered(deps: ActionDeps, record: SessionRecord, pid: nu
   try {
     if (await typeAtPlacement(deps, record, remembered, text)) return true;
   } catch (error) {
+    if (error instanceof TypedWithoutEnterError || error instanceof GhosttyStillRunningError) throw error;
     deps.log.warn("remembered_terminal_failed", { sessionId: record.summary.id, error: (error as Error).message });
   }
   deps.placements.forget(pid);
@@ -149,7 +154,11 @@ async function postAndConfirm(deps: MessageDeps, record: SessionRecord, text: st
   if (late !== null) return late;
   const busy = record.summary.status === "working";
   const since: TranscriptMark = { path: record.transcriptPath, size: sizeOf(record.transcriptPath) };
-  await deliver(deps, record, text);
+  await deliver(deps, record, text).catch((error: unknown) => {
+    // The Ghostty typing may still happen: a retry of the same text first looks whether it arrived meanwhile.
+    if (error instanceof GhosttyStillRunningError) deps.unconfirmed.set(id, { text, since });
+    throw error;
+  });
   const readLines = (): string[] => linesSince(deps, id, since);
   const { timeoutMs, pollMs } = deps.config.delivery;
   try {
@@ -193,11 +202,13 @@ async function stopSession(deps: ActionDeps, sessionId: string): Promise<void> {
     await deps.ghostty.escape(placement.terminalId);
     return;
   }
+  // The registry's pane id alone is never typed into: ids like %3 repeat on every tmux server, and Escape would go to
+  // the pane of that id on the default server, maybe another chat (#309).
   const pane = process?.tmux ?? null;
   if (pane === null) {
     throw new FardeskError("unsupported", `session ${sessionId} is not owned and does not run in tmux: it cannot be stopped, only killed or taken over`);
   }
-  await sendEscape({ tmuxBinary: deps.config.tmuxBinary, pane, run: deps.run });
+  throw new FardeskError("unsupported", `session ${sessionId} names tmux pane ${pane}, but its tmux server was not found, so no Escape was sent: stop it at the computer, kill it or take it over`);
 }
 
 const startedBeforeEntry = async (process: { pid: number; startedAt: number }): Promise<boolean> => startedBefore(process.pid, process.startedAt);

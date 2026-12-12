@@ -45,8 +45,7 @@ struct PairingProblemCLITests {
         #expect(report.code == nil)
     }
 
-    @Test(.enabled(if: DaemonCapabilities.hasAuth, DaemonCapabilities.authSkipReason))
-    func theNextCommandThatReachesTheHubDeliversTheRecordAndEmptiesTheQueue() async throws {
+    @Test func theNextCommandThatReachesTheHubDeliversTheRecordAndEmptiesTheQueue() async throws {
         try await HubRig.with { rig in
             let cli = try CLIHarness()
             #expect(await cli.run(["pair", badLink()]).status == 1, "fails before any machine is paired")

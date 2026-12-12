@@ -1,7 +1,7 @@
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { makeTempDir, waitUntil } from "../../test/support/env.js";
+import { makeTempDir, sleep, waitUntil } from "../../test/support/env.js";
 import type { Config } from "../config/config.js";
 import { runCommand } from "../config/bind.js";
 import { FardeskError } from "../core/errors.js";
@@ -64,7 +64,7 @@ describe("watchClaudeVersion", () => {
     const watch = watchClaudeVersion({ claudeBinary: "/nonexistent/claude" } as Config, runCommand, log, 200);
     await waitUntil(() => lines.length === 1);
     watch.close();
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await sleep(500);
     expect(lines).toHaveLength(1);
     expect(watch.current()).toBeNull();
   });

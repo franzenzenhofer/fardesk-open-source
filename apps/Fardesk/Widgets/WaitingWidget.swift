@@ -21,25 +21,23 @@ struct WaitingProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping @Sendable (WaitingEntry) -> Void) {
-        completion(current())
+        completion(entries(at: .now)[0])
     }
 
     func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<WaitingEntry>) -> Void) {
-        let now = Date.now
-        let lock = LockSnapshotStore.appGroup?.read()
-        let snapshot = WaitingSnapshotStore.appGroup?.read()
-        var entries = [WaitingEntry(date: now, snapshot: snapshot, isRedacted: lock?.isLocked(at: now) ?? false)]
-        if let lockTime = lock?.lockTime(), lockTime > now {
-            entries.append(WaitingEntry(date: lockTime, snapshot: snapshot, isRedacted: true))
-        }
-        completion(Timeline(entries: entries, policy: .never))
+        completion(Timeline(entries: entries(at: .now), policy: .never))
     }
 
-    private func current() -> WaitingEntry {
-        let lock = LockSnapshotStore.appGroup?.read()
-        return WaitingEntry(
-            date: .now, snapshot: WaitingSnapshotStore.appGroup?.read(), isRedacted: lock?.isLocked(at: .now) ?? false
-        )
+    /// The entry for `now`, then a redacted one at the lock time while that is still ahead. The snapshot and the timeline
+    /// both come from here, so they cannot disagree.
+    private func entries(at now: Date) -> [WaitingEntry] {
+        let store = LockSnapshotStore.appGroup
+        let snapshot = WaitingSnapshotStore.appGroup?.read()
+        var entries = [WaitingEntry(date: now, snapshot: snapshot, isRedacted: store?.isLocked(at: now) ?? false)]
+        if let lockTime = store?.read()?.lockTime(), lockTime > now {
+            entries.append(WaitingEntry(date: lockTime, snapshot: snapshot, isRedacted: true))
+        }
+        return entries
     }
 }
 

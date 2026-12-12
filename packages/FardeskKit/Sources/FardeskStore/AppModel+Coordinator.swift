@@ -46,7 +46,12 @@ extension AppModel {
         guard id != coordinatorSessionID else { return }
         coordinatorSessionID = id
         coordinatorEndedSeenAt = nil
-        configuration.cache.saveCoordinatorID(id)
+        do {
+            try configuration.cache.saveCoordinatorID(id)
+        } catch {
+            // The screen still has the id in memory; only the next launch opens without it.
+            report(error, area: "keep the Coordinator's chat")
+        }
     }
 
     /// Reads the coordinator's session and its status from the hub machine in the background; opening the screen never
@@ -55,7 +60,8 @@ extension AppModel {
     public func refreshCoordinator() async {
         guard let machineID = hubMachineID else { return }
         let state = await perform(on: machineID, action: "read the coordinator", origin: .background) { try await $0.coordinatorState() }
-        guard let state else { return }
+        // A wipe or a new hub while the call waited: the answer belongs to a login or machine that is gone (SAM-13).
+        guard let state, machineID == hubMachineID else { return }
         noteCoordinator(state)
         if state.status == .ended, let ref = coordinatorRef, sessionOrBrowsed(ref) == nil {
             _ = await allSessions(on: machineID)

@@ -22,6 +22,36 @@ public struct DraftEntry: Codable, Equatable, Sendable {
     func holdsTheSame(as other: DraftEntry) -> Bool {
         text == other.text && files == other.files
     }
+
+    init(key: DraftKey, text: String, files: [DraftFileRecord], updated: Date) {
+        self.key = key
+        self.text = text
+        self.files = files
+        self.updated = updated
+    }
+
+    // Voice recordings (#415) are written under their own key: an older build reads `files` with the kinds it knows
+    // and skips `voice`; an older index without `voice` reads as no recordings.
+    private enum CodingKeys: String, CodingKey { case key, text, files, voice, updated }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        key = try container.decode(DraftKey.self, forKey: .key)
+        text = try container.decode(String.self, forKey: .text)
+        let voice = try container.decodeIfPresent([DraftFileRecord].self, forKey: .voice) ?? []
+        files = try container.decode([DraftFileRecord].self, forKey: .files) + voice
+        updated = try container.decode(Date.self, forKey: .updated)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(key, forKey: .key)
+        try container.encode(text, forKey: .text)
+        try container.encode(files.filter { $0.kind != .audio }, forKey: .files)
+        let voice = files.filter { $0.kind == .audio }
+        if !voice.isEmpty { try container.encode(voice, forKey: .voice) }
+        try container.encode(updated, forKey: .updated)
+    }
 }
 
 /// Every kept draft (pure: no disk, no clock). The whole store has a size limit: when it is passed, the oldest drafts

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { makeTempDir } from "../../test/support/env.js";
+import { makeTempDir, sleep } from "../../test/support/env.js";
 import { writePlainWrapper, writeWrapper } from "../../test/support/terminals.js";
 import { postToInbox } from "../agents/claude/foreign/inbox.js";
 import { listAllPanes, sendText } from "../agents/claude/foreign/tmux.js";
@@ -68,10 +68,10 @@ describe("endWithParent", () => {
     let parent = 4242;
     let gone = 0;
     const stop = endWithParent(() => parent, () => { gone += 1; }, 10);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await sleep(50);
     expect(gone).toBe(0);
     parent = 1;
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await sleep(50);
     expect(gone).toBe(1);
     stop();
   });
@@ -81,7 +81,7 @@ describe("endWithParent", () => {
     let gone = 0;
     let reads = 0;
     const stop = endWithParent(() => { reads += 1; return reads; }, () => { gone += 1; }, 10);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await sleep(50);
     expect([gone, reads]).toEqual([0, 0]);
     stop();
   });

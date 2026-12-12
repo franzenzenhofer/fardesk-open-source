@@ -67,7 +67,7 @@ struct PauseCommand: AsyncParsableCommand {
                 let state = try await workspace.call(endpoint, quick: true) { try await $0.pauseNotifications(minutes: minutes) }
                 lines.append(PauseLine(machine: endpoint.name, pausedUntil: state.pausedUntil, problem: nil))
             } catch {
-                lines.append(PauseLine(machine: endpoint.name, pausedUntil: nil, problem: error.localizedDescription))
+                lines.append(PauseLine(machine: endpoint.name, pausedUntil: nil, problem: ErrorText.detail(error)))
             }
         }
         workspace.print(try PauseRenderer.render(lines, options: workspace.options))

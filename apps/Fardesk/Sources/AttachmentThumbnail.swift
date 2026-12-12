@@ -115,7 +115,7 @@ struct AttachmentThumbnail: View {
     private func placeholder<Inside: View>(@ViewBuilder _ inside: () -> Inside) -> some View {
         inside()
             .frame(width: Self.maxHeight, height: Self.maxHeight * 0.75)
-            .background(.secondary.opacity(0.12))
+            .background(Fill.chip)
     }
 
     private func loadBlur(_ string: String?) async {

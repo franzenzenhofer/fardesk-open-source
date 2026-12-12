@@ -6,7 +6,7 @@ extension AppModel {
     /// The computer lists the folders inside a folder (feature "folder-browse"). Without it the sheet keeps the recent
     /// folders and "Other..." for a typed path.
     public func browsesFolders(on machineID: UUID) -> Bool {
-        (try? state.machine(id: machineID))?.machine?.supports(.folderBrowse) == true
+        machineAnnounces(.folderBrowse, on: machineID)
     }
 
     /// One search of the finder; nil when the computer did not answer. Never an alert: the finder says it under its field.

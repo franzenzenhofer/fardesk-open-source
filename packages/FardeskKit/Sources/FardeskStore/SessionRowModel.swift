@@ -95,7 +95,7 @@ public enum PreviewLead: Equatable, Sendable {
 }
 
 /// Everything one list row shows, so the app and its tests read the same thing: title, the muted preview
-/// ("Working · After that I'll fix the tasks file…"), the time, the badge, the pin.
+/// ("Working · After that I'll fix the tasks file..."), the time, the badge, the pin.
 public struct SessionRowModel: Equatable, Sendable {
     public let title: String
     public let preview: String
@@ -119,7 +119,7 @@ public struct SessionRowModel: Equatable, Sendable {
         case ending
     }
 
-    public static let endingPreview = "Ending…"
+    public static let endingPreview = "Ending..."
 
     /// The preview after the highlighted words (" · I also told ...", or "" when nothing follows).
     public var previewAfterLead: String {
@@ -140,10 +140,10 @@ public struct SessionRowModel: Equatable, Sendable {
         dismissable: Bool = false
     ) {
         offersDismiss = pending == nil && newChat == nil && session.offersDismiss(machineDismisses: dismissable)
-        let statusLabel = SessionPresentation.statusLabel(for: session)
+        let stalled = clock.stalledMinutes
+        let statusLabel = SessionPresentation.statusLabel(for: session, stalledMinutes: stalled)
         let subtitleParts = SessionPresentation.subtitleParts(for: session, statusLabel: statusLabel)
         title = session.displayTitle
-        let stalled = clock.stalledMinutes
         let ending = pending == .ending
         badge = ending ? .stopped : newChat.map { $0.failed ? .needsYou : .working } ?? SessionBadge(session: session)
         agent = session.agent
@@ -151,7 +151,7 @@ public struct SessionRowModel: Equatable, Sendable {
         agentID = presentation.id
         agentSymbol = presentation.symbol
         pinned = session.label.pinned
-        preview = ending ? Self.endingPreview : newChat?.preview ?? Self.preview(Self.parts(subtitleParts, stalledMinutes: stalled))
+        preview = ending ? Self.endingPreview : newChat?.preview ?? Self.preview(subtitleParts)
         // A chat that starts is "now": like a working row, it shows no time.
         time = newChat == nil || newChat?.failed == true ? clock.time : nil
         lead = ending || stalled != nil || newChat != nil ? nil : PreviewLead(status: session.status, background: session.background, first: subtitleParts.first)
@@ -164,12 +164,6 @@ public struct SessionRowModel: Equatable, Sendable {
     static func stalledMinutes(_ session: SessionSummary, now: Date) -> Int? {
         guard session.isStalled, let since = session.stalledSince else { return nil }
         return StallWords.minutes(since: since, now: now)
-    }
-
-    /// A stalled session says "No progress for N min" in place of the working word.
-    static func parts(_ parts: [String], stalledMinutes: Int?) -> [String] {
-        guard let stalledMinutes else { return parts }
-        return [StallWords.state(minutes: stalledMinutes)] + parts.dropFirst()
     }
 
     /// The state word, then the newest line on one line: inner line breaks become spaces.

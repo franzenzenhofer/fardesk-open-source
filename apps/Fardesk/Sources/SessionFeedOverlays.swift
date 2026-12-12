@@ -135,13 +135,9 @@ struct WorkingLineRow: View {
 }
 
 /// The working line's three grey dots, pulsing in a wave (`Motion.wave`, spec 5.3). They take exactly the box of the
-/// bold title-size ellipsis symbol the line showed before, so the row keeps its height and place. The timeline runs only
-/// while the dots are in view and the app is in front (spec 1.16): scrolled away, under another screen or in the
-/// background it stops and costs nothing.
+/// bold title-size ellipsis symbol the line showed before, so the row keeps its height and place. The loop runs only
+/// while the dots are in view and the app is in front (`SightedLoop`).
 private struct WaveDots: View {
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var inSight = true
-    @State private var shown = false
     @ScaledMetric(relativeTo: .title3) private var dot: CGFloat = 5.5
 
     var body: some View {
@@ -149,8 +145,7 @@ private struct WaveDots: View {
             .font(.title3.weight(.bold))
             .hidden()
             .overlay {
-                TimelineView(Motion.loopFrames(paused: !(shown && inSight && scenePhase == .active))) { context in
-                    let time = context.date.timeIntervalSinceReferenceDate
+                SightedLoop { time in
                     HStack(spacing: dot * 0.6) {
                         ForEach(0..<Motion.wave.dots, id: \.self) { index in
                             Circle()
@@ -161,9 +156,6 @@ private struct WaveDots: View {
                     }
                 }
             }
-            .onAppear { shown = true }
-            .onDisappear { shown = false }
-            .onScrollVisibilityChange(threshold: 0.01) { inSight = $0 }
     }
 }
 

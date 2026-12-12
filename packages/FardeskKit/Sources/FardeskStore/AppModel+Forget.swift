@@ -52,11 +52,11 @@ extension AppModel {
         coordinatorSessionID = nil
         coordinatorSeenAt = nil
         coordinatorEndedSeenAt = nil
-        pausedUntil = nil
         hubStatus = nil
         knownHubName = nil
         hubFailureRun = nil
         forgetPushRegistration()
+        forgetQueuedReports()
         stateChanged()
     }
 

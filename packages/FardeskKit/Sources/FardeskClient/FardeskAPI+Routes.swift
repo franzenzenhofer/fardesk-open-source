@@ -16,19 +16,16 @@ extension FardeskAPI {
 
     /// Every session the machine knows, also old stopped and quiet ones (`scope=all`; the plain list only has what goes on).
     public func allSessions() async throws -> [SessionSummary] {
-        try await send(APIRequest(method: .get, segments: ["v1", "sessions"], query: [URLQueryItem(name: "scope", value: "all")]))
+        try await send(APIRequest(method: .get, segments: ["v1", "sessions"], query: URLQueryItem.list([("scope", "all")])))
     }
 
     public func activity(sessionID: String, before: String? = nil, limit: Int? = nil) async throws -> ActivityPage {
-        let query = [("before", before), ("limit", limit.map(String.init))]
-            .compactMap { name, value in value.map { URLQueryItem(name: name, value: $0) } }
-        return try await send(APIRequest(method: .get, segments: ["v1", "sessions", sessionID, "activity"], query: query))
+        let query = URLQueryItem.list([("before", before), ("limit", limit.map(String.init))])
+        return try await send(APIRequest(method: .get, segments: Self.sessionPath(sessionID, "activity"), query: query))
     }
 
     public func detail(sessionID: String, activityID: String) async throws -> ActivityDetail {
-        try await send(
-            APIRequest(method: .get, segments: ["v1", "sessions", sessionID, "activity", activityID, "detail"])
-        )
+        try await send(APIRequest(method: .get, segments: Self.sessionPath(sessionID, "activity", activityID, "detail")))
     }
 
     /// The hub's view of every machine (`GET /v1/hub`); only a hub answers it.
@@ -48,7 +45,7 @@ extension FardeskAPI {
     /// The folders whose names hold every word of `query`; with feature `folder-browse` a query that starts with "/" or
     /// "~" lists the folders inside its last complete part. `limit` 1 to 30, the daemon's default when nil.
     public func searchFolders(query: String, limit: Int?) async throws -> FolderSearch {
-        let items = [URLQueryItem(name: "q", value: query)] + (limit.map { [URLQueryItem(name: "limit", value: String($0))] } ?? [])
+        let items = URLQueryItem.list([("q", query), ("limit", limit.map(String.init))])
         return try await send(APIRequest(method: .get, segments: ["v1", "folders", "search"], query: items))
     }
 
@@ -64,5 +61,26 @@ extension FardeskAPI {
         timeout: TimeInterval? = nil
     ) async throws -> Response {
         try await send(APIRequest(method: .post, segments: segments, body: json(body), timeout: timeout))
+    }
+
+    /// A POST whose answer is `{"ok": true}`: the answer is still read, so a malformed one throws, then dropped.
+    func postOK(_ segments: [String]) async throws {
+        let _: OkResult = try await post(segments)
+    }
+
+    func postOK<Body: Encodable>(_ segments: [String], _ body: Body) async throws {
+        let _: OkResult = try await post(segments, body)
+    }
+
+    /// The path of a route of one session: `/v1/sessions/<id>/<rest>`.
+    static func sessionPath(_ sessionID: String, _ rest: String...) -> [String] {
+        ["v1", "sessions", sessionID] + rest
+    }
+}
+
+extension URLQueryItem {
+    /// The query items of the pairs that have a value; a pair without one is left out of the URL.
+    static func list(_ pairs: [(name: String, value: String?)]) -> [URLQueryItem] {
+        pairs.compactMap { pair in pair.value.map { URLQueryItem(name: pair.name, value: $0) } }
     }
 }

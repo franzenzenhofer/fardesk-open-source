@@ -21,8 +21,11 @@ const HARNESS_TAGS = [
   "bash-stdout",
   "bash-stderr",
 ];
-// A block cut off before its closing tag (a truncated file) is dropped to the end of the text.
-const HARNESS_BLOCK = new RegExp(`<(${HARNESS_TAGS.join("|")})(?:\\s[^>]*)?>[\\s\\S]*?(?:</\\1>|$)`, "g");
+const HARNESS_OPEN = `<(${HARNESS_TAGS.join("|")})(?:\\s[^>]*)?>`;
+const HARNESS_BLOCK = new RegExp(`${HARNESS_OPEN}[\\s\\S]*?</\\1>`, "g");
+// A block cut off before its closing tag (a truncated text) is dropped to the end only when it starts the text: a
+// tag name the writer typed in the middle of a prompt (while talking about Claude Code) is his own words.
+const UNCLOSED_HARNESS_START = new RegExp(`^${HARNESS_OPEN}[\\s\\S]*$`);
 // Claude Code wraps a long message that was pasted (also one Fardesk types into a terminal chat) in
 // <pasted_content id="x"> ... </pasted_content id="x">. The words inside ARE the message, with its "Attached" lines:
 // only the two tags go. Left in, the phone showed the tags and found no picture (2026-11-26).
@@ -45,7 +48,8 @@ function slashCommand(text: string): string | null {
 }
 
 function visibleText(text: string): string {
-  return slashCommand(text) ?? text.replace(PASTED_OPEN, "").replace(PASTED_CLOSE, "").replace(HARNESS_BLOCK, "").trim();
+  const unwrapped = text.replace(PASTED_OPEN, "").replace(PASTED_CLOSE, "").replace(HARNESS_BLOCK, "").trim();
+  return slashCommand(text) ?? unwrapped.replace(UNCLOSED_HARNESS_START, "");
 }
 
 function unwrapPeer(text: string): string {

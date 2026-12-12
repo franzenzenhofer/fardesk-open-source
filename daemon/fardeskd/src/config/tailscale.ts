@@ -82,36 +82,27 @@ export function createTailscaleProbe(commands: string[], run: RunCommand, log: (
   return Object.assign(probe, { command: (): string | null => chosen });
 }
 
-/** Short form for "waiting for Tailscale: <label>" log lines. */
-export function stateLabel(state: TailscaleState): string {
+type StateWords = { label: string; sentence: string };
+
+/** Both texts of a state from one place. `unreachable` is most often a tailscaled that is not running: it reads as stopped. */
+function wordsOf(state: TailscaleState): StateWords {
   switch (state.kind) {
     case "not-installed":
-      return "not installed";
+      return { label: "not installed", sentence: "Tailscale: not installed" };
     case "unreachable":
     case "stopped":
-      return "stopped";
+      return { label: "stopped", sentence: "Tailscale is stopped on this computer" };
     case "logged-out":
-      return "logged out";
+      return { label: "logged out", sentence: "Tailscale: logged out, run tailscale up" };
     case "no-address":
-      return `no tailnet address yet (${state.backend})`;
+      return { label: `no tailnet address yet (${state.backend})`, sentence: `Tailscale: no tailnet address yet (${state.backend})` };
     case "running":
-      return "running";
+      return { label: "running", sentence: `Tailscale: running, address ${state.address}` };
   }
 }
 
+/** Short form for "waiting for Tailscale: <label>" log lines. */
+export const stateLabel = (state: TailscaleState): string => wordsOf(state).label;
+
 /** The plain sentence `fardeskd status` prints. */
-export function describeState(state: TailscaleState): string {
-  switch (state.kind) {
-    case "not-installed":
-      return "Tailscale: not installed";
-    case "unreachable":
-    case "stopped":
-      return "Tailscale is stopped on this computer";
-    case "logged-out":
-      return "Tailscale: logged out, run tailscale up";
-    case "no-address":
-      return `Tailscale: no tailnet address yet (${state.backend})`;
-    case "running":
-      return `Tailscale: running, address ${state.address}`;
-  }
-}
+export const describeState = (state: TailscaleState): string => wordsOf(state).sentence;

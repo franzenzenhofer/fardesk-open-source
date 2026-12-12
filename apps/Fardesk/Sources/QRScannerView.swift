@@ -1,16 +1,28 @@
 #if os(iOS)
+import FardeskStore
+import Observation
 import SwiftUI
 import VisionKit
 
 /// Lets the camera button reach the scanner it sits on: the live view hands itself over here, the button asks for a photo.
+/// A scanner that did not start says why here (`startFailure`), for the scan panel to show (#344).
 @MainActor
+@Observable
 final class ScannerHandle {
-    fileprivate weak var scanner: DataScannerViewController?
+    @ObservationIgnored fileprivate weak var scanner: DataScannerViewController?
+    /// Why the live scanner did not start; nil while it runs.
+    fileprivate(set) var startFailure: String?
 
-    /// A still photo from the running scanner, or nil when the scanner is gone or the capture failed.
-    func capturePhoto() async -> UIImage? {
-        try? await scanner?.capturePhoto()
+    /// A still photo from the running scanner. Throws when the scanner is gone or the capture failed, so the caller
+    /// can tell a failed camera from a photo without a code.
+    func capturePhoto() async throws -> UIImage {
+        guard let scanner else { throw ScannerGone() }
+        return try await scanner.capturePhoto()
     }
+}
+
+private struct ScannerGone: LocalizedError {
+    var errorDescription: String? { "The scanner is not running." }
 }
 
 /// The live camera view that reads one QR code. VisionKit's `DataScannerViewController` is Apple's own scanner: it
@@ -46,7 +58,15 @@ struct QRScannerView: UIViewControllerRepresentable {
         context.coordinator.onCode = onCode
         handle.scanner = scanner
         guard !scanner.isScanning else { return }
-        try? scanner.startScanning()
+        let handle = handle
+        do {
+            try scanner.startScanning()
+            if handle.startFailure != nil { Task { handle.startFailure = nil } }
+        } catch {
+            // Set after this update: SwiftUI must not see state change while it updates the view.
+            let message = ScannerNote.cameraDidNotStart(ErrorText.detail(error))
+            Task { handle.startFailure = message }
+        }
     }
 
     static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator: Coordinator) {

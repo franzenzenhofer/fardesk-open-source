@@ -8,7 +8,6 @@ import Testing
 
 /// Ticket #96 on a hub with a member: a device paired with the hub shows the hub's pairing code on its own screen
 /// ("Pair another device"), the code pairs a new device with every machine, and the code is written nowhere.
-@Suite(.enabled(if: DaemonCapabilities.hasAuth, DaemonCapabilities.authSkipReason))
 @MainActor
 struct PairOtherDeviceHubTests {
     @Test func aDevicePairedWithTheHubShowsACodeThatPairsANewDeviceWithEveryMachineAndTheCodeIsLoggedNowhere() async throws {

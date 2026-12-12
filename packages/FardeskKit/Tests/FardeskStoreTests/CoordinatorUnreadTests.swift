@@ -30,7 +30,7 @@ struct CoordinatorUnreadTests {
         let sandbox = try StoreSandbox()
         let seen = Date(timeIntervalSince1970: 1_234_567)
         #expect(sandbox.cache.loadCoordinatorSeen() == nil)
-        sandbox.cache.saveCoordinatorSeen(seen)
+        try sandbox.cache.saveCoordinatorSeen(seen)
         #expect(sandbox.cache.loadCoordinatorSeen() == seen)
     }
 

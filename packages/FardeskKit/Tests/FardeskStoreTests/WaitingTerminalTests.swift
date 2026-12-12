@@ -1,6 +1,7 @@
 import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
+import FardeskTestDaemon
 import Foundation
 import Testing
 
@@ -47,8 +48,8 @@ struct WaitingTerminalTests {
         let expired = try Fixtures.session("waitingTerminal", overriding: ["id": waiting.id, "title": waiting.title])
         model.apply(.session(expired), from: endpoint.id)
         model.releaseAnswerHolds()
-        for _ in 0..<100 where model.outbox.message(id)?.state == .queued(waitingFor: AppModel.waitingForAnswer) {
-            try await Task.sleep(for: .milliseconds(20))
+        try await eventually("the held message is let go", timeout: .seconds(2), every: .milliseconds(20)) {
+            model.outbox.message(id)?.state != .queued(waitingFor: AppModel.waitingForAnswer)
         }
         #expect(model.outbox.message(id)?.state != .queued(waitingFor: AppModel.waitingForAnswer))
         model.stop()

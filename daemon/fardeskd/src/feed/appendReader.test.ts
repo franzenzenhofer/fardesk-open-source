@@ -1,8 +1,8 @@
-import { appendFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../test/support/env.js";
-import { createAppendReader, statsOf } from "./appendReader.js";
+import { createAppendReader, readRange, statsOf } from "./appendReader.js";
 
 const fileIn = (): string => join(makeTempDir("fd-append-"), "rollout.jsonl");
 
@@ -32,6 +32,46 @@ describe("append reader", () => {
     expect(reader.read()).toMatchObject({ lines: ["c"], restarted: true });
     const missing = createAppendReader(join(makeTempDir("fd-append-"), "none.jsonl"));
     expect(missing.read()).toEqual({ lines: [], restarted: false, mtimeMs: null });
+  });
+
+  it("starts over when the file was emptied (#287)", () => {
+    const path = fileIn();
+    writeFileSync(path, "aaaa\n");
+    const reader = createAppendReader(path);
+    reader.read();
+    writeFileSync(path, "");
+    expect(reader.read()).toMatchObject({ lines: [], restarted: true });
+    expect(reader.read()).toMatchObject({ lines: [], restarted: false });
+  });
+
+  it.each([
+    ["the same size", "cccc\ndddd\n"],
+    ["a larger size", "cccccc\ndddddd\neeee\n"],
+  ])("starts over when the file was replaced by rename with %s (#287)", (_, content) => {
+    const path = fileIn();
+    writeFileSync(path, "aaaa\nbbbb\n");
+    const reader = createAppendReader(path);
+    reader.read();
+    const replacement = join(dirname(path), "replacement.jsonl");
+    writeFileSync(replacement, content);
+    renameSync(replacement, path);
+    expect(reader.read()).toMatchObject({ lines: content.trimEnd().split("\n"), restarted: true });
+    expect(reader.read()).toMatchObject({ lines: [], restarted: false });
+  });
+
+  it("loses no line when a later chunk cannot be read: the next read returns the first chunk's lines again (DSV-7)", () => {
+    const path = fileIn();
+    writeFileSync(path, "one\ntwo\nthree\n");
+    let chunks = 0;
+    const vanishOnSecond: typeof readRange = (file, from, to) => {
+      chunks += 1;
+      if (chunks === 2) renameSync(file, `${file}.away`);
+      return readRange(file, from, to);
+    };
+    const reader = createAppendReader(path, 8, vanishOnSecond);
+    expect(() => reader.read()).toThrow(/ENOENT/);
+    renameSync(`${path}.away`, path);
+    expect(reader.read()).toMatchObject({ lines: ["one", "two", "three"], restarted: false });
   });
 
   it("reports the write time, and fails loudly on an error that is not a missing file", () => {

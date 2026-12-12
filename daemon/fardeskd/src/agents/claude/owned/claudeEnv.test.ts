@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../../test/support/env.js";
@@ -61,6 +61,12 @@ describe("claudeHomeEnv", () => {
       expect(readHomeToken(home)).toBeNull();
       writeFileSync(join(home, "oauth-token"), "token-in-file\n");
       expect(readHomeToken(home)).toBe("token-in-file");
+    });
+
+    it("throws for a token file it cannot read instead of running the chat on another account", () => {
+      const home = makeTempDir();
+      mkdirSync(join(home, "oauth-token"));
+      expect(() => readHomeToken(home)).toThrow(/oauth-token cannot be read/);
     });
   });
 });

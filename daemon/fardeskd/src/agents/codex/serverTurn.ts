@@ -66,13 +66,17 @@ type State = {
   waiters: Waiter[];
   problem: string | null;
   broken: string | null;
+  /** Why the process could not start (a folder or program that is not there), else null. */
+  startError: Error | null;
   done: boolean;
 };
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 function noThread(state: State): FardeskError {
-  return new FardeskError("conflict", `Codex did not start a chat: ${state.broken ?? state.problem ?? "the app-server ended"}`);
+  // a folder or program that is not there (config/workFolder.ts) keeps its own code, as on the codex exec path
+  const code = state.startError instanceof FardeskError ? state.startError.code : "conflict";
+  return new FardeskError(code, `Codex did not start a chat: ${state.broken ?? state.problem ?? "the app-server ended"}`);
 }
 
 /** Ends the turn once: what Codex still asks is withdrawn from the phone, the process is told to go. */
@@ -124,6 +128,17 @@ function driveFailed(state: State, error: unknown): void {
   else end(state, { broken: messageOf(error) });
 }
 
+/** The end of the turn; one Fardesk cannot read breaks the path (its shape is not the recorded one). */
+function onCompleted(state: State, params: unknown): void {
+  const notice = completed.safeParse(params);
+  if (notice.success) {
+    end(state, notice.data.turn.status === "failed" ? { problem: notice.data.turn.error?.message ?? "the Codex turn failed" } : {});
+    return;
+  }
+  const issue = notice.error.issues[0];
+  end(state, { broken: `Fardesk could not read turn/completed: ${issue === undefined ? "" : `${issue.path.join(".")} ${issue.message}`}` });
+}
+
 function onNotification(state: State, method: string, params: unknown): void {
   if (method === "item/started") {
     const item = fileChangeItemSchema.safeParse((params as { item?: unknown } | null)?.item);
@@ -136,8 +151,7 @@ function onNotification(state: State, method: string, params: unknown): void {
       state.deps.requests.cancelRequest(state.threadId, entry.requestId);
     }
   } else if (method === "turn/completed") {
-    const { turn } = completed.parse(params);
-    end(state, turn.status === "failed" ? { problem: turn.error?.message ?? "the Codex turn failed" } : {});
+    onCompleted(state, params);
   } else if (method === "error") {
     const notice = errorNotice.safeParse(params);
     if (notice.success && !notice.data.willRetry) state.problem = notice.data.error.message;
@@ -186,15 +200,23 @@ export function startServerTurn(deps: ServerTurnDeps, job: ServerTurnJob): Serve
     protocolError: (problem) => { if (holder.state !== null) end(holder.state, { broken: problem }); },
   });
   const child = deps.spawn({ command: job.command, args: ["app-server"], env: job.env, cwd: job.cwd, onLine: (line) => { peer.onLine(line); } });
-  const state: State = { deps, job, child, peer, threadId: null, turnId: null, changes: new Map(), open: new Map(), waiters: [], problem: null, broken: null, done: false };
+  const state: State = { deps, job, child, peer, threadId: null, turnId: null, changes: new Map(), open: new Map(), waiters: [], problem: null, broken: null, startError: null, done: false };
   holder.state = state;
-  const exited = child.exited.then((code) => {
-    const said = child.errorOutput().trim().split("\n").at(-1) ?? "";
-    end(state, { broken: `the Codex app-server ended in the middle of the turn${said === "" ? "" : `: ${said}`}` });
-    return exitOf(state, code);
-  });
+  const exited = child.exited.then((code) => onExited(state, code));
   void drive(state).catch((error: unknown) => { driveFailed(state, error); });
   return serverTurnOf(state, exited);
+}
+
+/** The process ended. One that never started did not break the protocol: the turn fails with why, the path stays on. */
+function onExited(state: State, code: number | null | Error): TurnExit {
+  if (code instanceof Error) {
+    state.startError = code;
+    end(state, { problem: code.message });
+  } else {
+    const said = state.child.errorOutput().trim().split("\n").at(-1) ?? "";
+    end(state, { broken: `the Codex app-server ended in the middle of the turn${said === "" ? "" : `: ${said}`}` });
+  }
+  return exitOf(state, code);
 }
 
 function serverTurnOf(state: State, exited: Promise<TurnExit>): ServerTurn {

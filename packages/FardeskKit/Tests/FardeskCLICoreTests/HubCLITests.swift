@@ -8,18 +8,6 @@ import Testing
 
 /// `fardesk` in hub mode against a REAL hub daemon: what the CLI prints is what the app shows.
 struct HubCLITests {
-    /// Sets the hub, pairs once, and runs `body` with a CLI that works through the hub.
-    private func withHubCLI(_ body: (CLIHarness, HubRig) async throws -> Void) async throws {
-        try await HubRig.with { rig in
-            let cli = try CLIHarness()
-            let set = await cli.run(["hub", "--set", rig.hub.url.absoluteString])
-            #expect(set.status == 0, "\(set.errText)")
-            let login = await cli.run(["pair", try await PairingLinks.make(for: rig.hub, name: HubRig.hubName, hub: true)])
-            #expect(login.status == 0, "\(login.errText)")
-            try await body(cli, rig)
-        }
-    }
-
     @Test func hubSetWritesTheKeyAndClearRemovesIt() async throws {
         let cli = try CLIHarness()
         let none = await cli.run(["hub"])
@@ -33,9 +21,8 @@ struct HubCLITests {
         #expect(try MachineListFile(url: cli.machinesURL).load().hub == nil)
     }
 
-    @Test(.enabled(if: DaemonCapabilities.hasAuth, DaemonCapabilities.authSkipReason))
-    func machinesPrintsTheHubTableWithTheAppsWording() async throws {
-        try await withHubCLI { cli, rig in
+    @Test func machinesPrintsTheHubTableWithTheAppsWording() async throws {
+        try await CLIHarness.withHubCLI { cli, rig in
             let table = await cli.run(["machines"])
             #expect(table.status == 0, "\(table.errText)")
             #expect(table.out.first?.hasPrefix("NAME") == true)
@@ -56,9 +43,8 @@ struct HubCLITests {
         }
     }
 
-    @Test(.enabled(if: DaemonCapabilities.hasAuth, DaemonCapabilities.authSkipReason))
-    func sessionsAndActionsGoThroughTheHubAndAnOfflineMachineIsQuiet() async throws {
-        try await withHubCLI { cli, _ in
+    @Test func sessionsAndActionsGoThroughTheHubAndAnOfflineMachineIsQuiet() async throws {
+        try await CLIHarness.withHubCLI { cli, _ in
             let sessions = await cli.run(["sessions"])
             #expect(sessions.status == 0, "\(sessions.errText)")
             #expect(sessions.outText.contains(shortID(SeedSession.editsSessionID)))
@@ -78,9 +64,8 @@ struct HubCLITests {
         }
     }
 
-    @Test(.enabled(if: DaemonCapabilities.hasAuth, DaemonCapabilities.authSkipReason))
-    func pauseReachesEveryMachineAndEventsShowWhatTheCLIDid() async throws {
-        try await withHubCLI { cli, _ in
+    @Test func pauseReachesEveryMachineAndEventsShowWhatTheCLIDid() async throws {
+        try await CLIHarness.withHubCLI { cli, _ in
             let paused = await cli.run(["pause", "30"])
             #expect(paused.status == 0, "\(paused.errText)")
             #expect(paused.out.contains { $0.hasPrefix("\(HubRig.peerName): paused until") })
@@ -102,9 +87,8 @@ struct HubCLITests {
         }
     }
 
-    @Test(.enabled(if: DaemonCapabilities.hasAuth, DaemonCapabilities.authSkipReason))
-    func followPrintsEventsThatArriveWhileItRuns() async throws {
-        try await withHubCLI { cli, _ in
+    @Test func followPrintsEventsThatArriveWhileItRuns() async throws {
+        try await CLIHarness.withHubCLI { cli, _ in
             let other = try cli.sibling()
             async let followed = cli.run(["events", "--follow", "--timeout", "5", "--since", "1m"])
             try await Task.sleep(for: .milliseconds(800))

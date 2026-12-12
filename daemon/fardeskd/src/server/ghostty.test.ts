@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { expectApiError } from "../../test/support/apiAssert.js";
 import { startTestDaemon } from "../../test/support/daemon.js";
-import { waitUntil } from "../../test/support/env.js";
+import { sleep, waitUntil } from "../../test/support/env.js";
 import { appendUserLine, FAST_INTERVALS, seedSession, useRig } from "../../test/support/terminalRig.js";
 import type { Seeded } from "../../test/support/terminalRig.js";
 import { writePlainWrapper } from "../../test/support/terminals.js";
@@ -61,7 +61,7 @@ describe("reply into a Ghostty terminal", () => {
   it("stays takeover while the process is not in any Ghostty terminal", async () => {
     const pid = rig.daemon.home.spawnLive();
     const { id } = await seed(pid, NO_INBOX);
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await sleep(500);
     expect(replyModeOf(id)).toBe("takeover");
   });
 

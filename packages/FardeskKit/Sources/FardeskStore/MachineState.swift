@@ -153,10 +153,46 @@ public struct MachineState: Equatable, Sendable, Identifiable {
         return label
     }
 
-    /// The machine refused the change: the row shows the label it had.
-    public mutating func putBackLabel(_ label: SessionLabel, id: String) {
+    /// `labelNow`, with what undoes it when the machine refuses (`putBackLabel`); nil for an unknown chat.
+    public mutating func showLabelNow(_ request: LabelRequest, id: String) -> RowUndo? {
+        guard let before = labelNow(request, id: id) else { return nil }
+        return { $0.putBackLabel(before, undoing: request, id: id) }
+    }
+
+    /// The machine refused `request`: each part it set (name, colour, pin) goes back to `before`, but only while the row
+    /// still shows what it set. A change made since (another call, another device) stays (#341).
+    public mutating func putBackLabel(_ before: SessionLabel, undoing request: LabelRequest, id: String) {
         guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
-        sessions[index].label = label
+        let shown = sessions[index].label
+        let name = request.name.map { $0 == shown.name } ?? false
+        let color = request.color.map { $0 == shown.color } ?? false
+        let pinned = request.pinned.map { $0 == shown.pinned } ?? false
+        sessions[index].label = SessionLabel(
+            name: name ? before.name : shown.name, color: color ? before.color : shown.color,
+            pinned: pinned ? before.pinned : shown.pinned, image: shown.image,
+            nameSource: name ? before.nameSource : shown.nameSource, imageSource: shown.imageSource, emoji: shown.emoji
+        )
+    }
+
+    /// What undoes an optimistic row change when the machine refuses it (`AppModel.optimistically`).
+    public typealias RowUndo = (inout MachineState) -> Void
+
+    /// A mute or a Dismiss was chosen: the row shows the new value of that field now. Returns what undoes it when the
+    /// machine refuses: the old value goes back only while the row still shows this one, so a change made since stays.
+    /// Nil for an unknown chat.
+    public mutating func showNow<Value: Equatable>(_ field: WritableKeyPath<SessionSummary, Value>, _ value: Value, id: String) -> RowUndo? {
+        guard let before = sessions.first(where: { $0.id == id })?[keyPath: field] else { return nil }
+        set(field, of: id, to: value)
+        return { $0.set(field, of: id, to: before, whileShowing: value) }
+    }
+
+    private mutating func set<Value: Equatable>(
+        _ field: WritableKeyPath<SessionSummary, Value>, of id: String, to value: Value, whileShowing shown: Value? = nil
+    ) {
+        guard var session = sessions.first(where: { $0.id == id }) else { return }
+        if let shown, session[keyPath: field] != shown { return }
+        session[keyPath: field] = value
+        apply(.session(session))
     }
 
     /// "End this chat" was tapped: the row says so now.

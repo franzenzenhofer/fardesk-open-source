@@ -30,8 +30,8 @@ struct ReinstallTests {
                 #expect(second.phase == .ready)
                 #expect(second.machines.endpoints == [endpoint])
                 #expect(try sandbox.machinesFile.load().endpoints == [endpoint], "the list is back on disk too")
-                let online = try await waitUntil { await MainActor.run { (try? second.state.machine(id: endpoint.id))?.isOnline == true } }
-                #expect(online, "the old token still opens the machine, no scan needed")
+                // The old token still opens the machine, no scan needed.
+                try await second.waitUntilOnline(endpoint.id)
                 second.stop()
             }
         }

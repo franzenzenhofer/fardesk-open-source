@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -35,5 +35,15 @@ describe("json state files", () => {
     const blocker = join(dir, "blocker");
     writeFileSync(blocker, "a file where a directory is needed");
     expect(() => { writeJsonState(join(blocker, "x.json"), {}); }).toThrow();
+  });
+
+  it("leaves no temp file behind when the rename fails, and the file in the way untouched (DPA-6)", () => {
+    const dir = makeTempDir();
+    const inTheWay = join(dir, "x.json");
+    mkdirSync(inTheWay);
+    writeFileSync(join(inTheWay, "kept"), "old");
+    expect(() => { writeJsonState(inTheWay, { items: ["a"] }); }).toThrow();
+    expect(readdirSync(dir)).toEqual(["x.json"]);
+    expect(readFileSync(join(inTheWay, "kept"), "utf8")).toBe("old");
   });
 });

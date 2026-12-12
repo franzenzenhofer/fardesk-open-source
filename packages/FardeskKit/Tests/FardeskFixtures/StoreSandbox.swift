@@ -31,12 +31,13 @@ public struct StoreSandbox: Sendable {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     }
 
-    /// Runs `body`, then deletes every keychain item the test created. The directory stays in /tmp.
+    /// Runs `body`, then deletes every keychain item the test created and removes the directory from /tmp.
     public static func with<Result: Sendable>(
         isolation: isolated (any Actor)? = #isolation,
         _ body: (StoreSandbox) async throws -> Result
     ) async throws -> Result {
         let sandbox = try StoreSandbox()
+        defer { removeTemporaryDirectory(sandbox.root) }
         do {
             let result = try await body(sandbox)
             try sandbox.keychainTokens.deleteAll()
@@ -70,7 +71,8 @@ public struct StoreSandbox: Sendable {
         hubPollTimeout: TimeInterval = 4,
         hubFailureGrace: TimeInterval = 0,
         offlineProbeTimeout: TimeInterval = 1.5,
-        connectivityBannerTiming: SpinnerTiming = ConnectivityBannerClock.immediate
+        connectivityBannerTiming: SpinnerTiming = ConnectivityBannerClock.immediate,
+        cacheWriteDelay: TimeInterval = 0.02
     ) -> AppModelConfiguration {
         AppModelConfiguration(
             machinesFile: machinesFile,
@@ -89,7 +91,7 @@ public struct StoreSandbox: Sendable {
             hubPollTimeout: hubPollTimeout,
             hubFailureGrace: hubFailureGrace,
             offlineProbeTimeout: offlineProbeTimeout,
-            cacheWriteDelay: 0.02,
+            cacheWriteDelay: cacheWriteDelay,
             machineOrderFile: machineOrderFile,
             updatePollInterval: updatePollInterval,
             updateGiveUpAfter: updateGiveUpAfter,

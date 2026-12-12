@@ -23,14 +23,26 @@ struct QueryEncodingAndStreamResilienceTests {
         #expect(request.url?.absoluteString == "http://100.64.0.2:7777/v1/machine")
     }
 
-    @Test func oneFrameThatCannotBeDecodedIsSkippedAndReported() {
+    @Test func oneFrameThatCannotBeDecodedIsSkippedAndReported() throws {
         let reasons = Mutex<[String]>([])
         let stream = EventStream(api: api) { reason in reasons.withLock { $0.append(reason) } }
-        #expect(stream.decodeOrSkip(.string("not json")) == nil)
-        #expect(stream.decodeOrSkip(.string(#"{"type":"hello"}"#)) == nil, "a hello without its machine cannot be read")
+        #expect(try stream.decodeOrSkip(.string("not json")) == nil)
+        #expect(try stream.decodeOrSkip(.string(#"{"type":"session"}"#)) == nil, "a session without its summary cannot be read")
         #expect(reasons.withLock { $0.count } == 2)
-        #expect(stream.decodeOrSkip(.string(#"{"type":"from-the-future"}"#)) == StreamEvent.unknown, "an unknown type is still tolerated")
+        #expect(try stream.decodeOrSkip(.string(#"{"type":"from-the-future"}"#)) == StreamEvent.unknown, "an unknown type is still tolerated")
         #expect(reasons.withLock { $0.count } == 2)
+    }
+
+    /// The hello carries the whole state: skipping it would leave the machine "connecting" for good (#345).
+    @Test func aHelloThatCannotBeDecodedIsNotSkipped() throws {
+        let reasons = Mutex<[String]>([])
+        let stream = EventStream(api: api) { reason in reasons.withLock { $0.append(reason) } }
+        let error = try #require(throws: FardeskAPIError.self) { _ = try stream.decodeOrSkip(.string(#"{"type":"hello"}"#)) }
+        guard case .decoding = error else {
+            Issue.record("expected a decoding error, got \(error)")
+            return
+        }
+        #expect(reasons.withLock { $0.isEmpty })
     }
 
     @Test func theBackoffStartsOverOnlyAfterAConnectionStayedUp() {

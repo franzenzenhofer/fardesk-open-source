@@ -11,6 +11,8 @@
 //   FAKE_PI_NO_FILE=1      never writes the session file
 //   FAKE_PI_EXIT=<code>    ends at once with this code, before it answers anything (after writing FAKE_PI_STDERR, if set)
 //   FAKE_PI_STDERR=<text>  written to its error output first
+//   FAKE_PI_DIE_ON=<type>[:<message>]  ends with code 3 (after writing FAKE_PI_STDERR) on the first command of this type
+//                          (and with this message, when given), without answering it
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -101,6 +103,11 @@ reader.on("line", (line) => {
   const command = JSON.parse(line);
   log(command);
   if (process.env.FAKE_PI_SILENT || process.env.FAKE_PI_EXIT) return;
+  const [dieType, dieMessage] = (process.env.FAKE_PI_DIE_ON ?? "").split(":");
+  if (command.type === dieType && (dieMessage === undefined || command.message === dieMessage)) {
+    process.stderr.write(process.env.FAKE_PI_STDERR ?? "", () => process.exit(3));
+    return;
+  }
   const handler = handlers[command.type];
   if (handler === undefined) send({ type: "response", id: command.id, command: command.type, success: false, error: `unknown command ${command.type}` });
   else send({ type: "response", id: command.id, command: command.type, success: true, data: handler(command) });

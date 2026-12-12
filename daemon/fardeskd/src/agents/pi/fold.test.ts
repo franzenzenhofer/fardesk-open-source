@@ -144,6 +144,12 @@ describe("tool rows", () => {
     expect(rows[4]).toMatchObject({ kind: "tool", status: "running", title: "Using edit..." });
   });
 
+  it("titles a tool named like a member of every object as any other unknown tool", () => {
+    const calls = [call("p1", "constructor", {}), call("p2", "toString", { path: "/work/project/a.ts" })];
+    const fold = folded([HEADER, piLine.user("u", null, "go"), message("a", "u", { role: "assistant", content: calls, stopReason: "toolUse" }), result("r1", "a", "p2", false)]);
+    expect(fold.activities().map((row) => (row.kind === "tool" ? row.title : row.kind))).toEqual(["user", "Using constructor...", "Used a.ts"]);
+  });
+
   it("skips a call or a result that names no id, and survives a result without a duration", () => {
     const fold = folded([HEADER, piLine.user("u", null, "go"), message("a", "u", { role: "assistant", content: [{ type: "toolCall", name: "bash" }, call("k", "bash", { command: "ls" })], stopReason: "toolUse" }), message("r", "a", { role: "toolResult" }), message("r2", "r", { role: "toolResult", toolCallId: "k" })]);
     expect(fold.activities().filter((row) => row.kind === "tool")).toMatchObject([{ status: "ok", durationMs: null }]);

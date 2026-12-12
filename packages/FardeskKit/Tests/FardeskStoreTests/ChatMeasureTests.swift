@@ -1,6 +1,7 @@
 import FardeskDemo
 import FardeskModels
 @testable import FardeskStore
+import FardeskTestDaemon
 import Foundation
 import Testing
 
@@ -208,8 +209,7 @@ struct ChatMeasureModelTests {
         #expect(box.takeStreamed(drawnAt: Date()) == nil, "no screen, no measurement")
         box.isOnScreen = true
         #expect(await model.submit(OutgoingMessage(text: "time me"), to: ref) == .sent)
-        let deadline = Date().addingTimeInterval(5)
-        while box.feed.activities.count == rows, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        try await eventually("the sent row in the feed", timeout: .seconds(5)) { box.feed.activities.count != rows }
         #expect(box.revision > revision)
         #expect(box.waitsForDraw)
         let waited = try #require(box.takeStreamed(drawnAt: Date().addingTimeInterval(0.1)))

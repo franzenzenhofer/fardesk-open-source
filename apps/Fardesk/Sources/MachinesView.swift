@@ -57,7 +57,7 @@ struct MachinesView: View {
         }) {
             NewSessionView(preset: coordinator.newSessionPreset, replacing: coordinator.newSessionReplaces)
         }
-        .sheet(isPresented: Binding(get: { coordinator.terminalTarget != nil }, set: { if !$0 { coordinator.terminalTarget = nil } })) {
+        .sheet(isPresented: Bindable(coordinator).terminalTarget.isPresent()) {
             if let ref = coordinator.terminalTarget { TerminalCommandSheet(ref: ref) }
         }
         // A chat a Try again started (a resume, a fork) opens once.

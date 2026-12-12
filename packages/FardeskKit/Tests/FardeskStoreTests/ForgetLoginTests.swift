@@ -41,6 +41,18 @@ struct ForgetLoginTests {
         }
     }
 
+    /// #425: a logout ends every Live Activity at once, not only the pinned one after the widget's quiet second.
+    @Test func aWipeTellsTheExtensionsThatNobodyIsLoggedIn() async throws {
+        try await StoreSandbox.with { sandbox in
+            let (model, _) = try await sandbox.startedModelWithDeadMachines(["Studio"])
+            var loggedOut = 0
+            model.onLoggedOut = { loggedOut += 1 }
+            model.wipe()
+            #expect(loggedOut == 1, "the writer's submitLoggedOut (endAll) runs once per wipe")
+            model.stop()
+        }
+    }
+
     @Test func forgettingOneMachineTakesItsMessagesAndCachedChatsAndLeavesTheOthers() async throws {
         try await StoreSandbox.with { sandbox in
             let (model, machines) = try await sandbox.startedModelWithDeadMachines(["Studio", "Laptop"])
@@ -60,6 +72,41 @@ struct ForgetLoginTests {
             #expect(sandbox.cache.loadFeed(machineID: laptop.machineID, sessionID: "s1") != nil)
             #expect(seen.last?.machines.map(\.id) == [laptop.machineID], "the badge list, widget and Live Activity follow")
             model.stop()
+        }
+    }
+
+    /// #338: the machine list decides what exists, so it is saved first; a token the Keychain refuses to delete is
+    /// reported on its own and does not bring the machine back at the next start.
+    @Test func aTokenThatCannotBeDeletedDoesNotBringTheForgottenMachineBack() async throws {
+        try await StoreSandbox.with { sandbox in
+            struct Refused: Error {}
+            let file = sandbox.fileTokens
+            let tokens = TokenStore(
+                load: file.load, save: file.save, delete: { _ in throw Refused() }, storedMachineIDs: file.storedMachineIDs,
+                deleteAll: file.deleteAll
+            )
+            let (model, machines) = try await sandbox.startedModelWithDeadMachines(["Studio", "Laptop"], tokens: tokens)
+            model.stop()
+
+            model.removeMachine(id: machines[0].id)
+            model.cacheWriter.flush()
+
+            #expect(try sandbox.machinesFile.load().endpoints.map(\.id) == [machines[1].id], "the saved list no longer has it")
+            #expect(model.lastError?.contains("login") == true, "the failed token delete is reported: \(model.lastError ?? "nothing")")
+        }
+    }
+
+    /// #339: reports queued under the old login name its machines; they must not reach a machine paired later.
+    @Test func aQueuedReportIsGoneAfterAWipe() async throws {
+        try await StoreSandbox.with { sandbox in
+            let (model, _) = try await sandbox.startedModelWithDeadMachines(["Studio"])
+            model.stop()
+            model.enqueueReport(message: "from the old login", area: "test", code: nil, machineID: nil)
+            #expect(!model.configuration.telemetry.pending.isEmpty)
+
+            model.wipeEverything(reason: nil)
+
+            #expect(model.configuration.telemetry.pending.isEmpty)
         }
     }
 

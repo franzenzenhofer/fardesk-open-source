@@ -7,7 +7,6 @@ import FardeskTestDaemon
 import Foundation
 import Testing
 
-@Suite(.enabled(if: DaemonCapabilities.hasAuth, DaemonCapabilities.authSkipReason))
 struct AuthCommandTests {
     @Test(arguments: ["login", "rotate-password"])
     func thePasswordCommandsAreGone(command: String) async throws {
@@ -45,11 +44,21 @@ struct AuthCommandTests {
             let result = await cli.run(["revoke", "--all", "--all-machines", "--json"])
             #expect(result.status == 0 && result.outText.contains("\"revoked\":1"))
             let next = await cli.run(["devices"])
-            #expect(next.status == 0)
+            #expect(next.status == 1, "every machine failed: a script must see it (#346)")
             #expect(next.errText.contains("(token_revoked)"))
             let tokens = TokenStore.file(url: cli.tokensURL)
             let any = try tokens.hasAnyToken()
             #expect(!any)
+        }
+    }
+
+    /// #346: a watch whose every machine failed for good ends with status 1, not as a clean end.
+    @Test func aWatchWhoseEveryMachineRefusesEndsWithStatusOne() async throws {
+        try await CLIHarness.withPairedDaemon { cli, _ in
+            #expect(await cli.run(["revoke", "--all", "--all-machines"]).status == 0)
+            let watch = await cli.run(["sessions", "--watch"])
+            #expect(watch.status == 1, "\(watch.errText)")
+            #expect(watch.errText.contains("box"))
         }
     }
 }

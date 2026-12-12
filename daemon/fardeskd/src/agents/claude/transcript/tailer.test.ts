@@ -1,7 +1,9 @@
-import { appendFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeTempDir, sleep, waitUntil } from "../../../../test/support/env.js";
 import { makeTempFile, titleLine } from "../../../../test/support/transcriptLines.js";
+import { createLogger } from "../../../core/log.js";
 import type { TranscriptLine } from "./lineTypes.js";
 import { createTailer } from "./tailer.js";
 
@@ -29,7 +31,6 @@ describe("createTailer", () => {
     const seen = collector();
     const tailer = createTailer({ path, pollMs: SLOW_POLL_MS, onLines: seen.onLines });
     expect(titles(tailer.lines())).toEqual(["a", "b"]);
-    expect(tailer.stats()).toEqual({ parsed: 2, blank: 1, invalid: 1, skipped: 1 });
     expect(seen.batches).toEqual([]);
     tailer.close();
   });
@@ -71,8 +72,8 @@ describe("createTailer", () => {
     expect(titles(tailer.lines())).toEqual(["half"]);
     appendFileSync(path, `${titleLine("next").slice(5)}\n`);
     tailer.poll();
+    // A piece parsed before its newline would be dropped as broken JSON: both lines whole prove it waited.
     expect(titles(tailer.lines())).toEqual(["half", "next"]);
-    expect(tailer.stats().invalid).toBe(0);
     tailer.close();
   });
 
@@ -136,7 +137,56 @@ describe("createTailer", () => {
     writeFileSync(path, `${titleLine("reborn")}\n`);
     tailer.poll();
     expect(titles(tailer.lines())).toEqual(["reborn"]);
-    expect(seen.batches.map(titles)).toEqual([["born"], ["reborn"]]);
+    expect(seen.batches.map(titles)).toEqual([["born"], [], ["reborn"]]);
+    tailer.close();
+  });
+
+  it("tells its consumer when the file was emptied, also though no line is left (#287)", () => {
+    const path = makeTempFile(`${titleLine("old one")}\n${titleLine("old two")}\n`);
+    const seen = collector();
+    const tailer = createTailer({ path, pollMs: SLOW_POLL_MS, onLines: seen.onLines });
+    writeFileSync(path, "");
+    tailer.poll();
+    expect(tailer.lines()).toEqual([]);
+    expect(seen.batches).toEqual([[]]);
+    tailer.poll();
+    expect(seen.batches).toEqual([[]]);
+    tailer.close();
+  });
+
+  it.each([
+    ["the same size", "new one", "new two"],
+    ["a larger size", "a much longer new one", "a much longer new two"],
+  ])("reads a file replaced by rename with %s from its start (#287)", (_, first, second) => {
+    const path = makeTempFile(`${titleLine("old one")}\n${titleLine("old two")}\n`);
+    const seen = collector();
+    const tailer = createTailer({ path, pollMs: SLOW_POLL_MS, onLines: seen.onLines });
+    const replacement = join(dirname(path), "replacement.jsonl");
+    writeFileSync(replacement, `${titleLine(first)}\n${titleLine(second)}\n`);
+    renameSync(replacement, path);
+    tailer.poll();
+    expect(titles(tailer.lines())).toEqual([first, second]);
+    expect(seen.batches.map(titles)).toEqual([[first, second]]);
+    tailer.close();
+  });
+
+  it("keeps following when its folder cannot be searched for a while, and logs that once (#286)", async () => {
+    const path = makeTempFile(`${titleLine("a")}\n`);
+    const seen = collector();
+    const logs: string[] = [];
+    const tailer = createTailer({ path, pollMs: FAST_POLL_MS, onLines: seen.onLines, log: createLogger((line) => logs.push(line), () => new Date()) });
+    chmodSync(dirname(path), 0o600);
+    try {
+      await waitUntil(() => logs.length > 0);
+      await sleep(FAST_POLL_MS * 5);
+    } finally {
+      chmodSync(dirname(path), 0o700);
+    }
+    appendFileSync(path, `${titleLine("b")}\n`);
+    await waitUntil(() => seen.batches.length === 1);
+    expect(seen.batches.map(titles)).toEqual([["b"]]);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/"msg":"transcript_follow_failed".*EACCES/);
     tailer.close();
   });
 

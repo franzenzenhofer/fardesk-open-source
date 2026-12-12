@@ -20,7 +20,7 @@ struct CompactColourRow: View {
                     .labelsHidden()
                     .accessibilityIdentifier("colour-custom-picker")
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 0)], alignment: .leading, spacing: 0) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: Metrics.touchTarget), spacing: 0)], alignment: .leading, spacing: 0) {
                 ForEach(LabelPalette.quick, id: \.color) { preset in quickColour(preset) }
             }
             if session.label.color != nil {
@@ -38,7 +38,7 @@ struct CompactColourRow: View {
         return Button { apply(preset.color) } label: {
             Circle().fill(preset.color.swatch).frame(width: 28, height: 28)
                 .overlay { if isPicked { Image(systemName: "checkmark").font(.body.bold()).foregroundStyle(preset.color.markColor) } }
-                .frame(width: 44, height: 44)
+                .frame(width: Metrics.touchTarget, height: Metrics.touchTarget)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(preset.name)

@@ -6,16 +6,16 @@ import SwiftUI
 struct DangerZone: View {
     @Environment(AppModel.self) private var model
     @State private var confirmsReset = false
-    /// True from the confirmation until the call returns; the button stays off meanwhile.
-    @State private var isWorking = false
+    /// Busy from the confirmation until the call returns; the button stays off meanwhile.
+    @State private var busy = BusyRun()
 
     var body: some View {
         Section {
             Button("Reset Fardesk", role: .destructive) { confirmsReset = true }
                 .disabledInDemo(.logOut)
-                .disabled(isWorking)
+                .disabled(busy.isRunning)
                 .accessibilityIdentifier("settings-reset")
-            if isWorking {
+            if busy.isRunning {
                 SpinnerLine("Working...")
             }
         } footer: {
@@ -24,23 +24,16 @@ struct DangerZone: View {
         .confirmationDialog("Reset Fardesk?", isPresented: $confirmsReset, titleVisibility: .visible) {
             Button("Reset Fardesk", role: .destructive) {
                 let token = AppServices.shared.apnsToken
-                run {
-                    await AppServices.shared.stopRelay()
-                    await model.resetFardesk(apnsToken: token, settings: .ofThisApp())
+                $busy.run {
+                    await BiometricGate.run(.wipe) {
+                        await AppServices.shared.stopRelay()
+                        await model.resetFardesk(apnsToken: token, settings: .ofThisApp())
+                    }
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This device signs out of every machine and deletes all settings and cached chats. Fardesk starts as new. Pair again to use your machines.")
-        }
-    }
-
-    private func run(_ call: @escaping @MainActor () async -> Void) {
-        guard !isWorking else { return }
-        isWorking = true
-        Task {
-            await BiometricGate.run(.wipe, call)
-            isWorking = false
         }
     }
 }

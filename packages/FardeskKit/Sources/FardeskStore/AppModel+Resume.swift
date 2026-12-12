@@ -9,8 +9,5 @@ extension AppModel {
     }
 
     /// Asks Claude to write a summary and continue from it.
-    public func compact(_ ref: SessionRef) async -> SessionRef? {
-        let id = ref.sessionID
-        return try? await runStart(origin: ref, action: "compact the chat", intro: "Writing a summary") { try await $0.compact(sessionID: id) }.get()
-    }
+    public func compact(_ ref: SessionRef) async -> SessionRef? { await start(.compact, ref) }
 }

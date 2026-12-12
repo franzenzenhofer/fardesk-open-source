@@ -1,3 +1,4 @@
+import FardeskClient
 import FardeskStore
 import Foundation
 
@@ -49,7 +50,7 @@ public struct CLIContext: Sendable {
         hostName: String,
         now: @escaping @Sendable () -> Date = { Date() },
         timeZone: TimeZone = .current,
-        requestTimeout: TimeInterval = 15,
+        requestTimeout: TimeInterval = FardeskAPI.defaultTimeout,
         tailscaleIsOn: @escaping @Sendable () -> Bool = TailscaleInterface.isUp
     ) {
         self.output = output
@@ -94,9 +95,9 @@ public struct CLIContext: Sendable {
 }
 
 public enum CLIError: Error, Equatable, Sendable, LocalizedError {
-    /// Wrong or missing arguments: exit code 2.
+    /// Wrong or missing arguments: exit code 64 (`ExitStatus.usage`).
     case usage(String)
-    /// The command could not do what was asked: exit code 1.
+    /// The command could not do what was asked: exit code 1 (`ExitStatus.failure`).
     case failed(String)
 
     public var errorDescription: String? {

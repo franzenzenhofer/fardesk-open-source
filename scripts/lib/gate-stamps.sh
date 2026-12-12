@@ -4,11 +4,11 @@
 # Needs ROOT (the repository root) set by the caller.
 
 # Every lane name `gates.sh --lane <name>` accepts, in the order the help prints them.
-GATE_LANES="dry check-tree check-internal cross-version bats daemon swift ats"
+GATE_LANES="dry check-tree check-internal cross-version bats relay daemon swift ats"
 # Leak and DRY checks have no input list: they run on every quick run, never from a stamp.
 GATE_ALWAYS_LANES="dry check-tree check-internal"
 # Lanes that need the private gate script; a checkout without it (the public copy) has only the others.
-GATE_PRIVATE_LANES="check-tree check-internal cross-version bats"
+GATE_PRIVATE_LANES="check-tree check-internal cross-version bats relay"
 
 # The one table. A directory counts with every file below it (not node_modules, dist, .build); a name may be a glob.
 gate_lane_inputs() {
@@ -19,6 +19,8 @@ gate_lane_inputs() {
     ats) echo "apps/Fardesk/project.yml apps/Fardesk/Config/WidgetsInfo.plist packages/FardeskKit daemon/fardeskd/src daemon/fardeskd/package.json scripts/check-ats.sh scripts/lib/ats-probe.swift" ;;
     cross-version) echo "daemon/fardeskd/src daemon/fardeskd/package.json daemon/fardeskd/package-lock.json packages/FardeskKit internal VERSION scripts/lib" ;;
     bats) echo "internal scripts deploy public VERSION .gitignore apps/Fardesk/Sources packages/FardeskKit/Sources" ;;
+    # The relay Worker lives in the private part (its sources, tests and package files), plus the daemon files its wire check compares.
+    relay) echo "internal daemon/fardeskd/src/contract daemon/fardeskd/src/push" ;;
     *) echo "" ;;
   esac
 }
@@ -47,17 +49,21 @@ xcodebuild $(xcodebuild -version 2>&1 | tr '\n' ' ' || true)"
 
 # gate_input_hash <lane>: SHA-256 over the tool versions and the path + SHA-256 of every input file of the lane.
 gate_input_hash() {
-  local lane="$1" spec file
-  (
-    cd "$ROOT"
-    gate_tool_versions
-    for spec in $(gate_lane_inputs "$lane"); do
-      for file in $spec; do
-        [ -e "$file" ] || continue
-        find "$file" -type f -not -path '*/node_modules/*' -not -path '*/dist/*' -not -path '*/.build/*' -not -name .DS_Store
-      done
-    done | LC_ALL=C sort -u | tr '\n' '\0' | xargs -0 shasum -a 256 2> /dev/null || true
-  ) | shasum -a 256 | cut -d' ' -f1
+  local lane="$1" spec file hash
+  hash="$(
+    set -o pipefail
+    {
+      cd "$ROOT" || exit 1
+      gate_tool_versions
+      for spec in $(gate_lane_inputs "$lane"); do
+        for file in $spec; do
+          [ -e "$file" ] || continue
+          find "$file" -type f -not -path '*/node_modules/*' -not -path '*/dist/*' -not -path '*/.build/*' -not -name .DS_Store || exit 1
+        done
+      done | LC_ALL=C sort -u | tr '\n' '\0' | xargs -0 shasum -a 256
+    } | shasum -a 256 | cut -d' ' -f1
+  )" || return 1
+  printf '%s\n' "$hash"
 }
 
 gate_stamp_file() { printf '%s\n' "$ROOT/trash/gate-stamps/$1"; }
@@ -71,6 +77,7 @@ gate_stamp_write() {
 # gate_stamp_fresh <lane> <hash>: true when the last green run saw exactly these inputs.
 gate_stamp_fresh() {
   local stamp
+  [ -n "$2" ] || return 1
   stamp="$(gate_stamp_file "$1")"
   [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$2" ]
 }

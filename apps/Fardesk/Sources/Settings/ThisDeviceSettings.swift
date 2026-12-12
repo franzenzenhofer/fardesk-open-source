@@ -7,7 +7,8 @@ struct ThisDeviceSettings: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @State private var registration: Registration?
-    @State private var pairedSince: [(machine: String, since: Date)] = []
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var pairedSince = PairedSince()
 
     /// Where notifications stand on this device, in words a non-specialist can act on.
     enum Registration: Equatable {
@@ -55,9 +56,9 @@ struct ThisDeviceSettings: View {
             } footer: {
                 SettingsFooter(registration?.explanation ?? "The name is how your machines list this device.")
             }
-            if !pairedSince.isEmpty {
+            if !pairedSince.rows.isEmpty {
                 Section {
-                    ForEach(pairedSince, id: \.machine) { item in
+                    ForEach(pairedSince.rows) { item in
                         LabeledContent(item.machine, value: item.since.formatted(date: .abbreviated, time: .omitted))
                     }
                 } header: {
@@ -69,10 +70,13 @@ struct ThisDeviceSettings: View {
             }
         }
         .settingsTitle("This device")
-        .task {
+        // Read again each time the app comes back to the front: the owner may have just turned notifications on in
+        // System Settings, and this screen does not appear again for that.
+        .task(id: scenePhase) {
             #if os(macOS)
             registration = .notOnThisMac
             #else
+            guard scenePhase == .active else { return }
             let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
             registration = .from(status, hasToken: AppServices.shared.apnsToken != nil)
             #endif
@@ -83,12 +87,7 @@ struct ThisDeviceSettings: View {
     /// When each machine first knew this device: the machine's own list of signed-in devices, this device's row.
     private func readPairedSince() async {
         guard !model.isDemo else { return }
-        for await machine in model.deviceUpdates() {
-            guard let own = machine.devices.first(where: \.current) else { continue }
-            pairedSince.removeAll { $0.machine == machine.machineName }
-            pairedSince.append((machine: machine.machineName, since: own.createdAt))
-            pairedSince.sort { $0.machine < $1.machine }
-        }
+        for await machine in model.deviceUpdates() { pairedSince.apply(machine) }
     }
 
     private static var systemSettingsURL: URL? {

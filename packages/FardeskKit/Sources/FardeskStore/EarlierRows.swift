@@ -15,5 +15,5 @@ public struct EarlierRows: Equatable, Sendable {
         boundaryID = previousFirstID
     }
 
-    public var label: String { count == 1 ? "1 earlier message loaded" : "\(count) earlier messages loaded" }
+    public var label: String { "\(Plural.count(count, "earlier message")) loaded" }
 }

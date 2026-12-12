@@ -18,20 +18,20 @@ struct ResponsivenessBatch2Tests {
         try await HubRig.with { rig in
             try await StoreSandbox.with { sandbox in
                 let model = try await sandbox.startedHubModel(for: rig)
-                let settled = try await waitUntil {
-                    await MainActor.run { model.streams.count == 2 && (try? model.state.machine(id: HubIdentity.machineID(name: HubRig.peerName)))?.isOnline == true }
+                let peer = HubIdentity.machineID(name: HubRig.peerName)
+                try await eventually("two streams open, the peer online", every: .milliseconds(50)) {
+                    model.streams.count == 2 && model.machineIsOnline(peer)
                 }
-                #expect(settled)
                 await model.pollHub()
                 await model.pollHub()
-                let woken = Counter()
+                let woken = ChangeCounter()
                 withObservationTracking {
                     _ = model.state
                     _ = model.machines
                     _ = model.hubStatus
                     _ = model.needsYou
                     _ = model.connectivityBanner
-                } onChange: { woken.increment() }
+                } onChange: { woken.bump() }
                 await model.pollHub()
                 await model.pollHub()
                 #expect(woken.value == 0, "an unchanged poll changes nothing a screen shows")
@@ -83,7 +83,7 @@ struct ResponsivenessBatch2Tests {
 
     @Test func theTailscaleInterfaceIsReadWhenConnectionsChangeNotOnEveryUpdate() async throws {
         try await StoreSandbox.with { sandbox in
-            let reads = Counter()
+            let reads = ChangeCounter()
             let endpoint = Fixtures.endpoint("Studio")
             var list = MachineList()
             list.add(endpoint)
@@ -91,7 +91,7 @@ struct ResponsivenessBatch2Tests {
             try sandbox.keychainTokens.save("token", endpoint.id)
             let config = AppModelConfiguration(
                 machinesFile: sandbox.machinesFile, tokens: sandbox.keychainTokens, cache: sandbox.cache, deviceName: "t",
-                requestTimeout: 1, tailscaleIsOn: { reads.increment(); return true }, telemetryFile: sandbox.telemetryFile,
+                requestTimeout: 1, tailscaleIsOn: { reads.bump(); return true }, telemetryFile: sandbox.telemetryFile,
                 connectivityBannerTiming: ConnectivityBannerClock.immediate
             )
             let model = AppModel(configuration: config)
@@ -177,11 +177,4 @@ struct ResponsivenessBatch2Tests {
         let api = FardeskAPI(baseURL: URL(string: "http://127.0.0.1:1")!, token: nil, timeout: 15)
         #expect(EventStream(api: api).makeRequest().timeoutInterval >= 60, "the stream timeout is not the 15 s of a plain call")
     }
-}
-
-private final class Counter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var count = 0
-    func increment() { lock.withLock { count += 1 } }
-    var value: Int { lock.withLock { count } }
 }

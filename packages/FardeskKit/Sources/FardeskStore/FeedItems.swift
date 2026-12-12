@@ -22,23 +22,22 @@ public enum FeedItems {
         parse: (String) -> [ParsedMarkdown]
     ) -> FeedRender {
         let began = ContinuousClock.now
-        let delivered = input.outbox.delivered
         let carried = previous.map { unchangedRows($0, of: input, from: start) } ?? 0
         var rows: [FeedItem] = []
         rows.reserveCapacity(input.blocks.count - start)
         let remeasure = previous.map { $0.style != style } ?? false
         if let previous, carried > 0 {
             rows += previous.rows[..<carried]
-            if previous.outbox.delivered != delivered || remeasure {
-                for index in rows.indices { rows[index] = kept(rows[index], delivered: delivered, remeasure ? style : nil) }
+            if remeasure {
+                for index in rows.indices { rows[index] = rows[index].measured(in: style) }
             }
         }
         var reuse = FeedRowLookup(previous?.rows ?? [], from: carried)
         for block in input.blocks[(start + carried)...] {
             if let found = reuse.item(block.id), found.block == block {
-                rows.append(kept(found, delivered: delivered, remeasure ? style : nil))
+                rows.append(remeasure ? found.measured(in: style) : found)
             } else {
-                rows.append(FeedItem(block: block, delivered: delivered, style: style, parse: parse))
+                rows.append(FeedItem(block: block, style: style, parse: parse))
             }
         }
         let isFirstScreen = start > 0
@@ -49,11 +48,11 @@ public enum FeedItems {
         )
     }
 
-    /// The same rows with other outbox facts: messages in flight placed again, "got it" marks updated. No block is built,
-    /// nothing is parsed, so this is safe on the main actor in the turn of a send.
+    /// The same rows with other outbox facts: messages in flight placed again. No block is built, nothing is parsed, so
+    /// this is safe on the main actor in the turn of a send. A row's own state comes from its block, so the rows stay.
     public static func restate(_ render: FeedRender, outbox: FeedInput.OutboxFacts) -> FeedRender {
         let began = ContinuousClock.now
-        let rows = render.outbox.delivered == outbox.delivered ? render.rows : render.rows.map { $0.restated(delivered: outbox.delivered) }
+        let rows = render.rows
         return FeedRender(
             version: render.version, style: render.style,
             items: arrange(rows, outbox.placement, unanchoredAtEnd: !render.isFirstScreen),
@@ -91,12 +90,6 @@ public enum FeedItems {
             if case .assistant(_, let text) = blocks[start] { characters += text.utf8.count }
         }
         return start
-    }
-
-    /// A row carried over: the new state, and measured again when the style is another one (`measuring`).
-    private static func kept(_ row: FeedItem, delivered: Set<String>, _ measuring: FeedStyle?) -> FeedItem {
-        let restated = row.restated(delivered: delivered)
-        return measuring.map { restated.measured(in: $0) } ?? restated
     }
 
     /// How many leading rows of `previous` are rows of `input`'s blocks as they are: none when either is a first screen.

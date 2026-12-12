@@ -1,3 +1,4 @@
+import FardeskClient
 import FardeskFixtures
 import FardeskModels
 import Foundation
@@ -159,5 +160,26 @@ struct OutboxHeldTests {
         let waitingID = outbox.message(waiting)?.clientMessageId ?? ""
         outbox.reconcile(ref, rows: [try question("r1", after: 1, state: "pending", messages: held(waitingID))])
         #expect(outbox.message(waiting)?.state == .queued(waitingFor: nil))
+    }
+
+    /// #326: "Don't send" reached the phone over the stream, then the first send's call failed late. The refusal stays and
+    /// nothing is planned to go out again.
+    @MainActor @Test func aLateSendErrorKeepsTheDontSendAnswer() async throws {
+        try await StoreSandbox.with { sandbox in
+            let (model, machines) = try await sandbox.startedModelWithDeadMachines(["Studio"])
+            model.apply(try Fixtures.event("helloWithSessions"), from: machines[0].id)
+            let chat = SessionRef(machineID: machines[0].id, sessionID: "s1")
+            let id = model.outbox.add(OutgoingMessage(text: "Run the tests again."), to: chat, kind: .reply, at: tapped)
+            let attempt = model.outbox.startAttempt(id, at: tapped)
+            let pending = try #require(model.outbox.message(id))
+            let notSent = #"[{"clientMessageId":"\#(pending.clientMessageId)","state":"not_sent","reason":"\#(reason)"}]"#
+            model.outbox.reconcile(chat, rows: [try question("r1", after: 1, state: "answered", messages: notSent)])
+            let end = SendAttemptEnd(attempt: attempt, started: tapped, wentToBackground: false)
+            await model.sendFailed(FardeskAPIError.transport(URLError(.timedOut)), pending, end)
+            let after = try #require(model.outbox.message(id))
+            #expect(after.state == .failed(reason) && after.notSentOnAnswer, "the owner's answer stays")
+            #expect(model.resendTimers[chat] == nil, "nothing goes out again")
+            model.stop()
+        }
     }
 }

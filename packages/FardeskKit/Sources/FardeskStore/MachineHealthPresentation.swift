@@ -11,7 +11,7 @@ public struct MachineHealthPresentation: Equatable, Sendable {
         hooksLine = health.homesWithoutHooks.isEmpty ? nil
             : "Approvals from \(health.homesWithoutHooks.joined(separator: ", ")) do not reach this phone."
         unreadableLine = health.unreadableSessions > 0
-            ? "\(health.unreadableSessions) \(health.unreadableSessions == 1 ? "chat" : "chats") could not be read."
+            ? "\(Plural.count(health.unreadableSessions, "chat")) could not be read."
             : nil
         guard hooksLine != nil || unreadableLine != nil else { return nil }
     }

@@ -20,6 +20,7 @@ import { pollUntil } from "../foreign/timing.js";
 import { capturePane, sendEnter, sendEscape, sendLiteral } from "../foreign/tmux.js";
 import type { TmuxOptions } from "../foreign/tmux.js";
 import { terminalDeps } from "./actions.js";
+import { AT_COMPUTER, openRequests } from "./atComputer.js";
 import { answerPlanAtTerminal, planAnswerOf, planChoicesOnScreen } from "./planAtTerminal.js";
 import type { KeyPad } from "./planAtTerminal.js";
 import type { ActionDeps } from "./actions.js";
@@ -37,7 +38,6 @@ export type TerminalAnswers = AgentAnswers & ScreenDialogs & {
   planOffer(sessionId: string, requestId: string): Promise<PlanChoice[]>;
 };
 
-const AT_COMPUTER = "answer it at the computer";
 /** Ghostty's names of the keys a dialog takes: "digit1" ... "digit9", and Enter. */
 const GHOSTTY_DIGIT = "digit";
 const GHOSTTY_ENTER = "enter";
@@ -70,29 +70,46 @@ const paneTarget = (deps: ActionDeps, pane: PanePlacement): TmuxOptions => ({ tm
  */
 type KeyTarget = { sessionId: string; placement: Placement; stillOpen: () => Promise<boolean> };
 
-async function pressInPane(deps: ActionDeps, pane: PanePlacement, key: TerminalKey, stillOpen: KeyTarget["stillOpen"]): Promise<void> {
+/** The keys of one terminal, for a permission, a question and a plan alike: a KeyPad without the screen, plus Escape. */
+type TerminalKeys = Omit<KeyPad, "read"> & { escape(): Promise<void> };
+
+function paneKeys(deps: ActionDeps, pane: PanePlacement): TerminalKeys {
   const target = paneTarget(deps, pane);
+  const text = async (words: string): Promise<void> => sendLiteral({ ...target, text: words });
+  const enter = async (): Promise<void> => sendEnter(target);
+  return { digit: text, enter, text, textAndEnter: async (words): Promise<void> => { await text(words); await enter(); }, escape: async (): Promise<void> => sendEscape(target) };
+}
+
+function ghosttyKeys(deps: ActionDeps, terminalId: string): TerminalKeys {
+  const press = async (key: string): Promise<void> => deps.ghostty.press(terminalId, key);
+  return {
+    digit: async (digit): Promise<void> => press(`${GHOSTTY_DIGIT}${digit}`),
+    enter: async (): Promise<void> => press(GHOSTTY_ENTER),
+    text: null,
+    textAndEnter: async (words): Promise<void> => deps.ghostty.type(terminalId, words),
+    escape: async (): Promise<void> => deps.ghostty.escape(terminalId),
+  };
+}
+
+function keysOf(deps: ActionDeps, sessionId: string, placement: Placement): TerminalKeys {
+  if (placement.kind === "pane") return paneKeys(deps, placement);
+  if (placement.kind === "ghostty") return ghosttyKeys(deps, placement.terminalId);
+  throw new FardeskError("conflict", `the terminal of session ${sessionId} cannot be typed into: ${AT_COMPUTER}`);
+}
+
+/** Escape alone; words or a number key, then Enter only while the dialog is still open (Ghostty types words with Enter). */
+async function pressAt(deps: ActionDeps, { sessionId, placement, stillOpen }: KeyTarget, key: TerminalKey): Promise<void> {
+  const keys = keysOf(deps, sessionId, placement);
   if (key.kind === "escape") {
-    await sendEscape(target);
+    await keys.escape();
     return;
   }
-  await sendLiteral({ ...target, text: key.kind === "text" ? key.text : key.digit });
-  if (await stillOpen()) await sendEnter(target);
-}
-
-async function pressInGhostty(deps: ActionDeps, terminalId: string, key: TerminalKey, stillOpen: KeyTarget["stillOpen"]): Promise<void> {
-  if (key.kind === "text") await deps.ghostty.type(terminalId, key.text);
-  else if (key.kind === "escape") await deps.ghostty.escape(terminalId);
-  else {
-    await deps.ghostty.press(terminalId, `${GHOSTTY_DIGIT}${key.digit}`);
-    if (await stillOpen()) await deps.ghostty.press(terminalId, GHOSTTY_ENTER);
-  }
-}
-
-async function pressAt(deps: ActionDeps, { sessionId, placement, stillOpen }: KeyTarget, key: TerminalKey): Promise<void> {
-  if (placement.kind === "pane") await pressInPane(deps, placement, key, stillOpen);
-  else if (placement.kind === "ghostty") await pressInGhostty(deps, placement.terminalId, key, stillOpen);
-  else throw new FardeskError("conflict", `the terminal of session ${sessionId} cannot be typed into: ${AT_COMPUTER}`);
+  if (key.kind === "select") await keys.digit(key.digit);
+  else if (keys.text === null) {
+    await keys.textAndEnter(key.text);
+    return;
+  } else await keys.text(key.text);
+  if (await stillOpen()) await keys.enter();
 }
 
 /**
@@ -179,39 +196,57 @@ function markOf(handed: HandedOff, sessionId: string): QuestionMark {
   return mark;
 }
 
-const OPEN_REQUEST_STATES: readonly string[] = ["pending", "terminal"];
-
 /**
  * A key goes into a terminal only while this is the session's one open request. With two open at once (parallel tool
  * calls, or requests brought back after a restart) the terminal shows one dialog, and the words of the other request
  * can stand above it: "1" could allow another command than the one the phone showed (security review of 2026-12-01).
  */
 function requireOnlyOpenRequest(broker: Broker, sessionId: string): void {
-  const open = broker.activities(sessionId).filter((activity) => "state" in activity && OPEN_REQUEST_STATES.includes(activity.state));
+  const open = openRequests(broker, sessionId);
   if (open.length > 1) throw new FardeskError("conflict", `session ${sessionId} has ${open.length} open requests, so nothing was typed into its terminal: ${AT_COMPUTER}`);
+}
+
+/** A request that waits at the computer, and its chat. */
+type AtTerminal = { sessionId: string; handed: HandedOff };
+type RequestIds = { sessionId: string; requestId: string };
+
+/**
+ * One answer at a time per chat (#304): it holds the chat's turn from the checks through the keys to the dialog seen
+ * closed. A second answer while the turn is taken types nothing and gets a conflict: its checks would pass on the same
+ * screen, and its key would land in the chat once the first one closed the dialog.
+ */
+async function inTurn(turns: Set<string>, sessionId: string, work: () => Promise<void>): Promise<void> {
+  if (turns.has(sessionId)) throw new FardeskError("conflict", `another answer is being typed into the terminal of session ${sessionId} right now, so nothing was typed for this one: look at the chat again`);
+  turns.add(sessionId);
+  try {
+    await work();
+  } finally {
+    turns.delete(sessionId);
+  }
+}
+
+/**
+ * Answers a request through the broker while the phone is asked; one that waits at the computer is typed into its
+ * dialog, inside the chat's turn, with the request looked up again there.
+ */
+function viaTerminal(broker: Broker, turns: Set<string>): (ids: RequestIds, viaBroker: () => void, typed: (at: AtTerminal) => Promise<void>) => Promise<void> {
+  return async ({ sessionId, requestId }, viaBroker, typed): Promise<void> => {
+    if (broker.handedOff(sessionId, requestId) === null) {
+      viaBroker();
+      return;
+    }
+    await inTurn(turns, sessionId, async () => {
+      const handed = broker.handedOff(sessionId, requestId);
+      if (handed === null) throw new FardeskError("conflict", `request ${requestId} of session ${sessionId} no longer waits at the computer, so nothing was typed: look at the chat again`);
+      await typed({ sessionId, handed });
+    });
+  };
 }
 
 /** The screen and the keys of a terminal, for the plan dialog (#204). */
 function keyPadOf(deps: ActionDeps, sessionId: string, placement: Placement): KeyPad {
-  const read = async (): Promise<string> => (await screenOf(deps, sessionId, placement)).text;
-  if (placement.kind === "pane") {
-    const target = paneTarget(deps, placement);
-    const text = async (words: string): Promise<void> => sendLiteral({ ...target, text: words });
-    const enter = async (): Promise<void> => sendEnter(target);
-    return { read, digit: text, enter, text, textAndEnter: async (words): Promise<void> => { await text(words); await enter(); } };
-  }
-  if (placement.kind === "ghostty") {
-    const { terminalId } = placement;
-    const press = async (key: string): Promise<void> => deps.ghostty.press(terminalId, key);
-    return {
-      read,
-      digit: async (digit): Promise<void> => press(`${GHOSTTY_DIGIT}${digit}`),
-      enter: async (): Promise<void> => press(GHOSTTY_ENTER),
-      text: null,
-      textAndEnter: async (words): Promise<void> => deps.ghostty.type(terminalId, words),
-    };
-  }
-  throw new FardeskError("conflict", `the terminal of session ${sessionId} cannot be typed into: ${AT_COMPUTER}`);
+  const { digit, enter, text, textAndEnter } = keysOf(deps, sessionId, placement);
+  return { read: async (): Promise<string> => (await screenOf(deps, sessionId, placement)).text, digit, enter, text, textAndEnter };
 }
 
 /** A plan that waits at the computer (#204): its dialog is read on the screen, the answer's option typed, then confirmed closed. */
@@ -250,13 +285,8 @@ async function typePrompt(deps: ActionDeps, sessionId: string, text: string): Pr
  * any, is typed as the next prompt. Escape only while the screen shows this question's dialog and it is the session's
  * one open request (L-2). Marked before the wait: the closed dialog soon ends the request another way.
  */
-async function chatOn(deps: ActionDeps, broker: Broker, ids: { sessionId: string; requestId: string }, message: string | undefined): Promise<void> {
-  const { sessionId, requestId } = ids;
-  const handed = broker.handedOff(sessionId, requestId);
-  if (handed === null) {
-    broker.chat(sessionId, requestId, message);
-    return;
-  }
+async function chatOn(deps: ActionDeps, broker: Broker, { sessionId, handed }: AtTerminal, message: string | undefined): Promise<void> {
+  const { requestId } = handed.activity;
   if (handed.activity.kind !== "question") throw new FardeskError("invalid_request", `request ${requestId} is a ${handed.activity.kind}, not a question`);
   requireOnlyOpenRequest(broker, sessionId);
   const mark = markOf(handed, sessionId);
@@ -287,14 +317,8 @@ export function watchHandOffs(parts: { bus: Pick<Bus, "subscribe">; broker: Brok
 }
 
 /** A permission or a plan: answered for the hook while the phone is asked, else typed into the dialog at the computer. */
-async function decideOn(deps: ActionDeps, broker: Broker, ids: { sessionId: string; requestId: string }, given: { decision: PermissionDecision; message: string | undefined }): Promise<void> {
-  const { sessionId, requestId } = ids;
+async function decideOn(deps: ActionDeps, broker: Broker, { sessionId, handed }: AtTerminal, given: { decision: PermissionDecision; message: string | undefined }): Promise<void> {
   const { decision, message } = given;
-  const handed = broker.handedOff(sessionId, requestId);
-  if (handed === null) {
-    broker.decide(sessionId, requestId, decision, message);
-    return;
-  }
   requireTypable(handed, sessionId, "permission");
   requireOnlyOpenRequest(broker, sessionId);
   if (handed.shape?.kind === "plan") {
@@ -312,14 +336,8 @@ async function decideOn(deps: ActionDeps, broker: Broker, ids: { sessionId: stri
 }
 
 /** An option of a single-choice question that waits at the computer: its number, typed only into its own dialog (L-2). */
-async function answerOn(deps: ActionDeps, broker: Broker, ids: { sessionId: string; requestId: string }, given: { option: string; details: AnswerDetails | undefined }): Promise<void> {
-  const { sessionId, requestId } = ids;
+async function answerOn(deps: ActionDeps, broker: Broker, { sessionId, handed }: AtTerminal, given: { option: string; details: AnswerDetails | undefined }): Promise<void> {
   const { option, details } = given;
-  const handed = broker.handedOff(sessionId, requestId);
-  if (handed === null) {
-    broker.answer(sessionId, requestId, option, details);
-    return;
-  }
   requireTypable(handed, sessionId, "question");
   if (details?.notes !== undefined) throw new FardeskError("conflict", `notes cannot be typed into the terminal dialog of session ${sessionId}: ${AT_COMPUTER}`);
   const { shape } = handed;
@@ -331,6 +349,8 @@ async function answerOn(deps: ActionDeps, broker: Broker, ids: { sessionId: stri
 }
 
 export function createTerminalAnswers(deps: ActionDeps, broker: Broker): TerminalAnswers {
+  const turns = new Set<string>();
+  const answer = viaTerminal(broker, turns);
   return {
     reach: async (sessionId) => reachOf(await placementOf(deps, sessionId)),
     async planOffer(sessionId, requestId): Promise<PlanChoice[]> {
@@ -338,21 +358,25 @@ export function createTerminalAnswers(deps: ActionDeps, broker: Broker): Termina
       if (shape?.kind !== "plan") return [];
       return planChoicesOnScreen(keyPadOf(deps, sessionId, await placementOf(deps, sessionId)), shape.mark, KEY_SETTLE_MS);
     },
-    decide: async (sessionId, requestId, decision, message) => decideOn(deps, broker, { sessionId, requestId }, { decision, message }),
-    chat: async (sessionId, requestId, message) => chatOn(deps, broker, { sessionId, requestId }, message),
-    answer: async (sessionId, requestId, option, details) => answerOn(deps, broker, { sessionId, requestId }, { option, details }),
-    ...createScreenDialogs(deps, broker, screenAccess(deps)),
+    decide: async (sessionId, requestId, decision, message) =>
+      answer({ sessionId, requestId }, () => { broker.decide(sessionId, requestId, decision, message); }, async (at) => decideOn(deps, broker, at, { decision, message })),
+    chat: async (sessionId, requestId, message) =>
+      answer({ sessionId, requestId }, () => { broker.chat(sessionId, requestId, message); }, async (at) => chatOn(deps, broker, at, message)),
+    answer: async (sessionId, requestId, option, details) =>
+      answer({ sessionId, requestId }, () => { broker.answer(sessionId, requestId, option, details); }, async (at) => answerOn(deps, broker, at, { option, details })),
+    ...createScreenDialogs(deps, broker, screenAccess(deps, turns)),
   };
 }
 
 /** The readers and the checked key press, for a dialog no request describes (#255). A terminal that cannot be read: null. */
-function screenAccess(deps: ActionDeps): ScreenAccess {
+function screenAccess(deps: ActionDeps, turns: Set<string>): ScreenAccess {
   return {
     async read(sessionId): Promise<string | null> {
       const placement = await placementOf(deps, sessionId);
       if (placement.kind === "none") return null;
       return (await screenOf(deps, sessionId, placement).catch(() => null))?.text ?? null;
     },
-    press: async (sessionId, check, key) => keyOnScreen(deps, sessionId, check, key),
+    // A key into a dialog no request describes takes the same turn: never at once with an answer typed into that chat.
+    press: async (sessionId, check, key) => inTurn(turns, sessionId, async () => keyOnScreen(deps, sessionId, check, key)),
   };
 }

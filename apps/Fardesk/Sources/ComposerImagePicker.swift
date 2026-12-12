@@ -7,7 +7,8 @@ import UIKit
 #endif
 
 /// The "+" button of the composer. Its menu offers Photo Library, Camera (iPhone and iPad with a camera)
-/// and Files. Everything chosen is converted (pictures downscaled, files read) and handed on.
+/// and Files. Everything chosen is converted (pictures downscaled, files read) and handed on; the composer decides what
+/// still fits when it arrives (#417), `remainingSlots` only limits what the system pickers offer.
 struct ComposerAddMenu: View {
     let remainingSlots: Int
     let onAddImages: ([ComposerImage]) -> Void
@@ -46,7 +47,10 @@ struct ComposerAddMenu: View {
         }
         #if os(iOS)
         .cameraCover(isPresented: $showsCamera) { data in
-            guard let data, let image = await Self.convert(data) else { return }
+            guard let data, let image = await Self.convert(data) else {
+                if let message = ComposerImageSizing.unreadableMessage(count: 1) { onError(message) }
+                return
+            }
             onAddImages([image])
         }
         #endif
@@ -56,16 +60,22 @@ struct ComposerAddMenu: View {
     private func loadPhotos(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
         picked = []
-        let limit = remainingSlots
+        // The picker's selection limit is only a hint: what fits is decided when the pictures arrive (onAddImages).
         Task {
             var images: [ComposerImage] = []
-            for item in items.prefix(limit) {
+            var unreadable = 0
+            for item in items {
+                // An iCloud original with no connection or a file that does not decode is counted and said below.
                 guard let data = try? await item.loadTransferable(type: Data.self),
                     let image = await Self.convert(data)
-                else { continue }
+                else {
+                    unreadable += 1
+                    continue
+                }
                 images.append(image)
             }
             if !images.isEmpty { onAddImages(images) }
+            if let message = ComposerImageSizing.unreadableMessage(count: unreadable) { onError(message) }
         }
     }
 

@@ -7,7 +7,14 @@ import Foundation
 extension AppModel {
     // MARK: Shared with the extensions
 
+    /// Whether the machine is still in the app. An answer or a failure that arrives after the owner forgot the machine
+    /// (or the hub stopped listing it) belongs to nothing on screen: it is dropped, without a notice (#340).
+    func isListed(_ machineID: UUID) -> Bool {
+        state.machines.contains { $0.id == machineID }
+    }
+
     func apply(_ event: StreamEvent, from machineID: UUID) {
+        guard isListed(machineID) else { return }
         Breadcrumbs.mark("apply event")
         defer { Breadcrumbs.mark("idle") }
         if case .activity(let sessionID, let activity) = event {
@@ -36,6 +43,7 @@ extension AppModel {
     }
 
     func markOffline(_ machineID: UUID, after error: (any Error)? = nil) {
+        guard isListed(machineID) else { return }
         // A failed attempt is news even when the machine was offline already: it counts for the banner again.
         defer { heardFrom(machineID) }
         do {
@@ -60,9 +68,7 @@ extension AppModel {
     /// started the call on a machine that was reachable until now. Any other failure alerts only
     /// for a user-started call. Every alert names the machine and the action; `failure` gives it Try again and Report.
     func handleFailure(_ error: any Error, machineID: UUID, action: String, origin: CallOrigin, failure: FailureContext? = nil) {
-        if error.isTokenRevoked { return wipeEverything(reason: "This device was signed out. Log in again.") }
-        if error.isDeviceMoved { return wipeEverything(reason: error.deviceMovedMessage) }
-        if error.isCancellation { return }
+        if wipeIfSignedOut(error) || error.isCancellation { return }
         if let problem = error.machineOfflineMessage { return markMachineOffline(machineID, problem: problem) }
         report(error, area: action, machineID: machineID)
         let wasReachable = (try? state.machine(id: machineID))?.isOnline == true

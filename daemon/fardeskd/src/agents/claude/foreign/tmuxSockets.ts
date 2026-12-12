@@ -2,6 +2,7 @@
 import { readdirSync, statSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
+import { mapLimited } from "../../../core/limited.js";
 
 const DEFAULT_TMUX_DIR = "/tmp";
 
@@ -45,24 +46,9 @@ const PROBE_TIMEOUT_MS = 300;
  */
 export const PROBE_CONCURRENCY = 16;
 
-/** `work` applied to every item, results in the items' order, with at most `limit` calls running at a time. */
-export async function mapBounded<T, R>(items: readonly T[], work: (item: T) => Promise<R>, limit = PROBE_CONCURRENCY): Promise<R[]> {
-  const results: R[] = new Array<R>(items.length);
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    while (next < items.length) {
-      const index = next;
-      next += 1;
-      results[index] = await work(items[index] as T);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), items.length) }, worker));
-  return results;
-}
-
 /** The sockets of `paths` on which a server answers, in their order; at most `limit` probes (descriptors) at a time. */
 export async function acceptingSockets(paths: readonly string[], accepts: (path: string) => Promise<boolean> = socketAccepts, limit = PROBE_CONCURRENCY): Promise<string[]> {
-  const alive = await mapBounded(paths, accepts, limit);
+  const alive = await mapLimited(paths, limit, accepts);
   return paths.filter((_, index) => alive[index]);
 }
 

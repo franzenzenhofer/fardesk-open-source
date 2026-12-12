@@ -6,7 +6,6 @@ import SwiftUI
 struct MachinesSettings: View {
     @Environment(AppModel.self) private var model
     @State private var showsAddMachine = false
-    @State private var showsPairOther = false
 
     var body: some View {
         List {
@@ -31,12 +30,7 @@ struct MachinesSettings: View {
                 }
             }
             if model.isHubMode, model.pairOtherDeviceMachine(nil) != nil {
-                Section {
-                    Button("Pair another device", systemImage: "qrcode") { showsPairOther = true }
-                        .accessibilityIdentifier("settings-pair-other-device")
-                } footer: {
-                    SettingsFooter("Shows a code. A new device scans it to get every machine of \(model.hubDisplayName).")
-                }
+                PairOtherDeviceSection(machineID: nil, gets: "get every machine of \(model.hubDisplayName)")
             }
             if model.showsUpdateLine {
                 Section { UpdateSettingsRow() }
@@ -52,7 +46,25 @@ struct MachinesSettings: View {
         }
         .settingsTitle("Machines")
         .sheet(isPresented: $showsAddMachine) { PairingSheet() }
-        .sheet(isPresented: $showsPairOther) { PairOtherDeviceSheet(machineID: nil) }
+    }
+}
+
+/// "Pair another device": the button that shows a pairing code for a new device, and what the new device gets. On a hub
+/// it is in Settings > Machines (`machineID` nil: every machine of the hub), else on each machine's page.
+struct PairOtherDeviceSection: View {
+    let machineID: UUID?
+    /// What the new device gets by scanning, after "A new device scans it to".
+    let gets: String
+    @State private var showsPairOther = false
+
+    var body: some View {
+        Section {
+            Button("Pair another device", systemImage: "qrcode") { showsPairOther = true }
+                .accessibilityIdentifier("settings-pair-other-device")
+        } footer: {
+            SettingsFooter("Shows a code. A new device scans it to \(gets).")
+        }
+        .sheet(isPresented: $showsPairOther) { PairOtherDeviceSheet(machineID: machineID) }
     }
 }
 
@@ -62,7 +74,6 @@ struct MachineDetailView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var confirmsRemoval = false
-    @State private var showsPairOther = false
 
     var body: some View {
         Group {
@@ -105,12 +116,7 @@ struct MachineDetailView: View {
                 GhosttyControlSection(machineID: machineID, presentation: ghostty)
             }
             if !model.isHubMode, model.pairOtherDeviceMachine(machineID) != nil {
-                Section {
-                    Button("Pair another device", systemImage: "qrcode") { showsPairOther = true }
-                        .accessibilityIdentifier("settings-pair-other-device")
-                } footer: {
-                    SettingsFooter("Shows a code. A new device scans it to pair with \(presentation.name).")
-                }
+                PairOtherDeviceSection(machineID: machineID, gets: "pair with \(presentation.name)")
             }
             if !model.isHubMode {
                 Section {
@@ -122,7 +128,6 @@ struct MachineDetailView: View {
                 }
             }
         }
-        .sheet(isPresented: $showsPairOther) { PairOtherDeviceSheet(machineID: machineID) }
         .confirmationDialog("Remove \(presentation.name)?", isPresented: $confirmsRemoval, titleVisibility: .visible) {
             Button("Remove this machine", role: .destructive) {
                 Task {

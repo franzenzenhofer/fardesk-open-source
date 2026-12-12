@@ -6,12 +6,12 @@ Wants=network-online.target
 [Service]
 # A login shell wraps the daemon (deploy/fardeskd-run.sh), as zsh does on macOS: the daemon and the Claude sessions it
 # starts get the user's own environment from the login profile.
-ExecStart=/bin/bash -l __INSTALL_DIR__/deploy/fardeskd-run.sh __NODE__ __INSTALL_DIR__/dist/main.js
+ExecStart=/bin/bash -l "__EXEC_DIR__/deploy/fardeskd-run.sh" "__NODE__" "__EXEC_DIR__/dist/main.js"
 WorkingDirectory=__INSTALL_DIR__
-Environment=PATH=__PATH__
+Environment="PATH=__PATH__"
 # An update runs the installer from inside the daemon; the installer restarts this unit and must survive it.
 KillMode=process
-Environment=FARDESK_LABEL=__LABEL__
+Environment="FARDESK_LABEL=__LABEL__"
 Restart=always
 RestartSec=5
 StandardOutput=append:__LOG_DIR__/fardeskd.out.log

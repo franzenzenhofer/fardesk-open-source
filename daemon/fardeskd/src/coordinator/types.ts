@@ -10,10 +10,10 @@ export type MachineFacts = Pick<Machine, "name" | "version"> & {
   agents?: readonly { id: string; displayName: string; capabilities: readonly string[] }[] | undefined;
 };
 
-/** One machine as the coordinator sees it: this daemon (Services) or a peer daemon over HTTP. */
 /** The calls that update a machine; the rest of the endpoint is about its sessions. */
 export type UpdateKeys = "machine" | "renameMachine" | "updatePackage" | "updateSignature" | "startUpdate";
 
+/** One machine as the coordinator sees it: this daemon (Services) or a peer daemon over HTTP. */
 export type MachineEndpoint = RequestAnswers & {
   sessions(): Promise<SessionSummary[]>;
   /** Every session the machine knows, also old ended ones. */
@@ -58,8 +58,10 @@ export type ChatImage = { mediaType: "image/jpeg" | "image/png"; bytes: Uint8Arr
 /** A chat image with who writes it: an automatic write never replaces a picture the user chose. */
 export type WrittenImage = { image: ChatImage; by: LabelWriter };
 
-/** `agent` is the coding agent of the session and `can` what it allows now (its capabilities: message, interrupt, resume, ...). */
-/** `family`, `name` and `emoji` ("main + companion") only when the chat has one: chats with one family belong to one project. */
+/**
+ * `agent` is the coding agent of the session and `can` what it allows now (its capabilities: message, interrupt, resume, ...).
+ * `family`, `name` and `emoji` ("main + companion") only when the chat has one: chats with one family belong to one project.
+ */
 export type SessionRow = Pick<SessionSummary, "id" | "title" | "status" | "waitingFor" | "summary" | "updatedAt"> & { machine: string; agent: string; can: string[]; dismissed?: true; family?: string; name?: string; emoji?: string };
 
 /** A coding agent of a machine and everything it can do there. */
@@ -78,13 +80,17 @@ export type SearchRow = SessionRow & { cwd: string };
 export type SessionSearch = { machines: MachineReport[]; matching: number; sessions: SearchRow[] };
 export type SearchQuery = { text: string; machine: string | null; limit: number };
 
-/** One open permission request or question of a session. what = the command or question text. */
+/**
+ * One open permission request or question of a session. what = the command or question text. `unreadable`: a waiting
+ * session whose requests could not be read (it ended meanwhile, its machine did not answer); `what` says why, there is
+ * nothing to answer.
+ */
 export type PendingRequest = {
   machine: string;
   sessionId: string;
   title: string;
   requestId: string;
-  kind: "permission" | "question" | "dialog";
+  kind: "permission" | "question" | "dialog" | "unreadable";
   what: string;
   options: string[];
   /** Only a plan request ("Ready to code?"): the whole plan; `options` then are the plan decisions, `revise` needs a message. */

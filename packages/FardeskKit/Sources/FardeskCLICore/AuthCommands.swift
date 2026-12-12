@@ -15,7 +15,7 @@ struct PairCommand: AsyncParsableCommand {
     func run(context: CLIContext) async throws {
         var step = PairingStep.tailscale
         do {
-            guard context.tailscaleIsOn() else { throw CLIError.failed(TailscaleRequirement.offMessage) }
+            guard context.tailscaleIsOn() else { throw CLIError.failed(TailscaleRequirement.offMessage(on: .computer)) }
             step = .readLink
             try await pair(context: context, step: &step)
         } catch {
@@ -77,16 +77,9 @@ struct DevicesCommand: AsyncParsableCommand {
 
     func run(context: CLIContext) async throws {
         let workspace = try await Workspace.open(context: context, format: output.format)
-        var machines: [DevicesRenderer.Machine] = []
-        for endpoint in try workspace.endpoints(machine: target.machine) {
-            do {
-                let list = try await workspace.call(endpoint, quick: true) { try await $0.authDevices() }
-                machines.append(DevicesRenderer.Machine(name: endpoint.name, devices: list.devices))
-            } catch {
-                workspace.report(MachineProblem(machine: endpoint.name, error: error))
-            }
-        }
-        workspace.print(try DevicesRenderer.render(machines, options: workspace.options))
+        let lists = await workspace.ask(try workspace.endpoints(machine: target.machine), quick: true) { try await $0.authDevices() }
+        let machines = lists.answers.map { DevicesRenderer.Machine(name: $0.endpoint.name, devices: $0.value.devices) }
+        try lists.finish { workspace.print(try DevicesRenderer.render(machines, options: workspace.options)) }
     }
 
     mutating func run() async throws { try await run(context: .current) }
@@ -115,17 +108,9 @@ struct RevokeCommand: AsyncParsableCommand {
     func run(context: CLIContext) async throws {
         let workspace = try await Workspace.open(context: context, format: output.format)
         let endpoints = allMachines ? workspace.machines.endpoints : [try workspace.singleEndpoint(machine: target.machine)]
-        var lines: [RevokeRenderer.Line] = []
-        for endpoint in endpoints {
-            do {
-                let result = try await workspace.call(endpoint) { try await $0.revoke(device: device) }
-                lines.append(RevokeRenderer.Line(machine: endpoint.name, revoked: result.revoked))
-            } catch {
-                workspace.report(MachineProblem(machine: endpoint.name, error: error))
-            }
-        }
-        workspace.print(try RevokeRenderer.render(lines, options: workspace.options))
-        guard lines.count == endpoints.count else { throw CLIError.failed("Not every machine could be reached") }
+        let asked = await workspace.ask(endpoints) { try await $0.revoke(device: device) }
+        let lines = asked.answers.map { RevokeRenderer.Line(machine: $0.endpoint.name, revoked: $0.value.revoked) }
+        try asked.finish { workspace.print(try RevokeRenderer.render(lines, options: workspace.options)) }
     }
 
     mutating func run() async throws { try await run(context: .current) }

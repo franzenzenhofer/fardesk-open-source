@@ -35,7 +35,7 @@ export type StoreDeps = {
   /** The waits at the computer the owner dismissed (#260), pruned to the waits that go on after every refresh. Absent: none. */
   dismissals?: {
     isDismissed(sessionId: string, attentionId: string): boolean;
-    keepCurrent(current: ReadonlyMap<string, string | undefined>): void;
+    keepCurrent(current: ReadonlyMap<string, string | undefined>, present: ReadonlySet<string>): void;
   };
   /** The family of every chat (sessions/familyStore.ts). Absent: no chat has a family (a bare store in a test). */
   families?: FamilyStore;

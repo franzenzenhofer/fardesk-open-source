@@ -15,6 +15,13 @@ FARDESK_REMOTE_CONFIG="~/$FARDESK_CONFIG_REL"
 FARDESK_REMOTE_HELPER_DIR=".config/fardesk/deploy"
 # What a remote step needs next to its own script (the restart runs detached, see deploy/detach.sh).
 FARDESK_HELPER_FILES=(fardesk-config.sh detach.sh detach.mjs with-result.sh restart-service.sh)
+# The config keys the hub link writes with set-config.sh (scripts/setup/20-link-hub.sh): the peer list on the hub (a
+# JSON array of {name,url}, every url http on a tailnet address) and, on a member, the hub's tailnet address, from
+# which alone (and from the member itself) its master token counts.
+# shellcheck disable=SC2016
+FARDESK_PEERS_FILTER='.peers = $peers'
+# shellcheck disable=SC2016
+FARDESK_HUB_ADDRESS_FILTER='.hubAddress = $address'
 
 # fardesk_config_path: the daemon config of this user; FARDESK_CONFIG overrides it everywhere.
 fardesk_config_path() {
@@ -75,6 +82,13 @@ fardesk_restart_daemon() {
   run_detached "$node" 60 "$log_dir/restart.log" /bin/bash "$FARDESK_DEPLOY_DIR/restart-service.sh"
 }
 
+# fardesk_status_answers TEXT: true when TEXT, the whole output of a `fardeskd status`, says the daemon answers. The
+# caller keeps the output in a variable first: piped into `grep -q`, the reader stops at the first match and the status
+# command can fail on the closed pipe, which pipefail reads as "no answer".
+fardesk_status_answers() {
+  [[ "$1" == *"daemon: answers"* ]]
+}
+
 # fardesk_wait_answers SECONDS COMMAND [ARGS...]: runs COMMAND (a `fardeskd status`, local or over ssh) until its output
 # says "daemon: answers", by the clock, for at most SECONDS. The last output is in FARDESK_LAST_STATUS and the time it
 # took in FARDESK_WAITED. On a loaded machine one status call takes seconds, so a count of tries is no deadline (#247).
@@ -84,7 +98,7 @@ fardesk_wait_answers() {
   while :; do
     FARDESK_LAST_STATUS="$("$@" 2>&1 || true)"
     FARDESK_WAITED=$((SECONDS - started))
-    [[ "$FARDESK_LAST_STATUS" == *"daemon: answers"* ]] && return 0
+    fardesk_status_answers "$FARDESK_LAST_STATUS" && return 0
     [ "$FARDESK_WAITED" -lt "$seconds" ] || return 1
     sleep 1
   done

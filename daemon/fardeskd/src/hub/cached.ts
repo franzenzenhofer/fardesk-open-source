@@ -1,5 +1,6 @@
 // Answers GET /v1/machine, /v1/sessions and the newest activity page of a session from the hub's cache.
 import { MAX_ANSWER_BYTES, readPeerText } from "../core/boundedRead.js";
+import { parseJsonOrNull } from "../core/json.js";
 import { PEER_REQUEST_TIMEOUT_MS } from "../core/time.js";
 import type { PeerMonitor } from "./monitor.js";
 import { MAX_CACHED_ROWS } from "./cache.js";
@@ -20,18 +21,19 @@ function requestedLimit(search: URLSearchParams, limits: PageLimits): number | n
   return Number.isInteger(limit) && limit > 0 ? Math.min(limit, limits.max) : null;
 }
 
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
-
 /** The peer's answer, byte for byte: what the hub cannot cache or understand goes to the client as it is (VERSIONING.md). */
 function raw(response: Response, text: string): Response {
   const contentType = response.headers.get("content-type");
   return new Response(text, { status: response.status, headers: contentType === null ? {} : { "content-type": contentType } });
+}
+
+type Fetched = { response: Response; text: string; answer: Response };
+
+/** One activity page from the peer: its answer as the client would get it, plus the text for the cache to read. */
+async function fetchActivity(peer: PeerMonitor, sessionId: string, limit: number): Promise<Fetched> {
+  const response = await peer.call({ method: "GET", path: `/v1/sessions/${sessionId}/activity?limit=${limit}`, timeoutMs: PEER_REQUEST_TIMEOUT_MS });
+  const text = await readPeerText(response, MAX_ANSWER_BYTES, peer.name);
+  return { response, text, answer: raw(response, text) };
 }
 
 async function activityFromPeer(peer: PeerMonitor, sessionId: string, limit: number): Promise<Response> {
@@ -39,23 +41,17 @@ async function activityFromPeer(peer: PeerMonitor, sessionId: string, limit: num
   const fetchLimit = Math.min(limit, MAX_CACHED_ROWS);
   const seen: { answer: Response | null } = { answer: null };
   const fetchFirst = async (): Promise<PeerActivityPage | null> => {
-    const response = await peer.call({ method: "GET", path: `/v1/sessions/${sessionId}/activity?limit=${fetchLimit}`, timeoutMs: PEER_REQUEST_TIMEOUT_MS });
-    const text = await readPeerText(response, MAX_ANSWER_BYTES, peer.name);
-    seen.answer = raw(response, text);
+    const { response, text, answer } = await fetchActivity(peer, sessionId, fetchLimit);
+    seen.answer = answer;
     if (!response.ok) return null;
-    const page = peerActivityPageSchema.safeParse(parseJson(text));
+    const page = peerActivityPageSchema.safeParse(parseJsonOrNull(text));
     return page.success ? page.data : null;
   };
   const cached = await peer.cache.loadFeed(key, fetchFirst);
   const page = cached ? peer.cache.page(key, limit) : null;
   if (page !== null) return json(page);
   // Not cached: an error answer, a page this hub cannot read, or a request that shared another's fetch. Ask for the page itself.
-  return seen.answer ?? (await fetchAgain(peer, sessionId, fetchLimit));
-}
-
-async function fetchAgain(peer: PeerMonitor, sessionId: string, limit: number): Promise<Response> {
-  const response = await peer.call({ method: "GET", path: `/v1/sessions/${sessionId}/activity?limit=${limit}`, timeoutMs: PEER_REQUEST_TIMEOUT_MS });
-  return raw(response, await readPeerText(response, MAX_ANSWER_BYTES, peer.name));
+  return seen.answer ?? (await fetchActivity(peer, sessionId, fetchLimit)).answer;
 }
 
 async function activity(peer: PeerMonitor, sessionId: string, search: URLSearchParams, limits: PageLimits): Promise<Response | null> {

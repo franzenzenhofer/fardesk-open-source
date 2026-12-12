@@ -76,8 +76,10 @@ export function createClaudeHome(): ClaudeHome {
     spawnLive: () => spawnLiveChild(children),
     killLive: async (pid) => killChild(children, pid),
     deadPid: () => spawnSync(process.execPath, ["-e", ""]).pid,
+    /** Ends the live children and removes the home's folder: a test run leaves no home behind in the temp folder. */
     dispose(): void {
       for (const child of children.values()) child.kill("SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
     },
   };
 }

@@ -21,7 +21,7 @@ struct HubPairingTests {
     }
 
     private func isOnline(_ model: AppModel, _ name: String) async -> Bool {
-        await MainActor.run { (try? model.state.machine(id: HubIdentity.machineID(name: name)))?.isOnline == true }
+        await MainActor.run { model.machineIsOnline(HubIdentity.machineID(name: name)) }
     }
 
     private func untilHubMachinesAreIn(_ model: AppModel) async throws {

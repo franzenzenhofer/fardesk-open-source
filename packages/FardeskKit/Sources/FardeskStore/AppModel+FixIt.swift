@@ -84,6 +84,9 @@ public enum FixItPlan: Equatable, Sendable {
 extension AppModel {
     /// Starts the fixing Claude (see `FixItPlan`) and returns the session to open; nil (with a notice) when nothing answers.
     public func fixIt(_ ref: SessionRef) async -> SessionRef? {
+        // A second tap while the first helper starts would start a second helper with the same job.
+        guard fixItRuns.begin(ref) else { return nil }
+        defer { fixItRuns.end(ref) }
         guard let machine = try? state.machine(id: ref.machineID), let session = machine.sessions.first(where: { $0.id == ref.sessionID }) else { return nil }
         let hub = hubMachineID
         let hubOnline = hub.flatMap { try? state.machine(id: $0) }?.isOnline ?? false

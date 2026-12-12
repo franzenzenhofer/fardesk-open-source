@@ -28,6 +28,8 @@ extension AppModel {
             on: ref.machineID, action: "catch up the chat", origin: .background,
             { try await $0.activity(sessionID: id, before: nil, limit: limit) }
         ) else { return }
+        // Forgotten while the read was on its way: its rows would bring the chat back into memory and onto disk (#340).
+        guard isListed(ref.machineID) else { return }
         refreshFeed(with: page, of: ref, readAt: readAt)
     }
 }

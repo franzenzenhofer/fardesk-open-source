@@ -8,6 +8,7 @@
 // The rule for names: a name that is a common word (commonWords.ts) is never a hit. Any other name of four or more
 // characters is a hit anywhere, also inside a longer word; a name of two or three characters only as a whole word. A
 // part of a folder path (a chat's folder, a Claude home) is a hit only as a whole word (#267).
+import { FIELD_SEPARATOR, LONG_HEX_SOURCE, LONG_RUN_SOURCE, SECRET_FIELD_NAMES, SLASHED_RUN_SOURCE, VALUE_CHAR, secretShaped, slashedSecret } from "../failures/redact.js";
 import { isCommonWord } from "./commonWords.js";
 
 /** What the scrubber knows of this computer. Every list may be empty. */
@@ -47,7 +48,6 @@ const NEUTRAL_ACCOUNTS = new Set(["dev", "someone", "runner", "user", "username"
 const NEUTRAL_MAIL_DOMAINS = new Set(["example.com", "example.org", "example.net"]);
 const PUBLIC_MAIL = new Set(["git@github.com"]);
 const NOT_ADDRESSES = new Set(["127.0.0.1", "0.0.0.0", "::1", "::", "localhost"]);
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const MAX_OCTET = 255;
 /** A plain number shorter than this is a count or a port, not a name. */
 const MIN_NUMBER_DIGITS = 6;
@@ -70,7 +70,6 @@ const isAddressShape = (match: RegExpExecArray): boolean => {
   const octets = match[0].split(".").map(Number);
   return octets.every((octet) => octet <= MAX_OCTET) && !isTailnetIPv4(octets) && !NOT_ADDRESSES.has(match[0]);
 };
-const secretShaped = (run: string): boolean => !UUID.test(run) && /\d/u.test(run) && /[A-Za-z]/u.test(run);
 
 /** The shapes of private values, found without knowing the computer. */
 const SHAPES: readonly Rule[] = [
@@ -81,10 +80,11 @@ const SHAPES: readonly Rule[] = [
   { what: "a home path", replacement: "a project folder", pattern: regex(String.raw`(?:\/(?:Users|home)\/|\b[A-Za-z]:\\Users\\)([A-Za-z0-9._\-]+)`), allowed: (match) => NEUTRAL_ACCOUNTS.has((match[1] ?? "").toLowerCase()) },
   { what: "an email address", replacement: "an email address", pattern: regex(String.raw`[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,})`), allowed: (match) => NEUTRAL_MAIL_DOMAINS.has((match[1] ?? "").toLowerCase()) || PUBLIC_MAIL.has(match[0].toLowerCase()) },
   { what: "a token or key", replacement: REDACTED, pattern: regex(String.raw`\bbearer\s+${NOT_REDACTED}[^\s"',;}]+`) },
-  { what: "a token or key", replacement: REDACTED, pattern: regex(String.raw`\b(?:authorization|api[_\-]?key|access[_\-]?token|refresh[_\-]?token|token|secret|password|passwd)["']?\s*[:=]\s*["']?${NOT_REDACTED}([^\s"',;}&]{8,})`), allowed: (match) => !/\d/u.test(match[1] ?? "") },
+  { what: "a token or key", replacement: REDACTED, pattern: regex(String.raw`\b(?:${SECRET_FIELD_NAMES})${FIELD_SEPARATOR}${NOT_REDACTED}(${VALUE_CHAR}{8,})`), allowed: (match) => !/\d/u.test(match[1] ?? "") },
   { what: "a token or key", replacement: REDACTED, pattern: regex(String.raw`\b(?:gh[pousr]_|github_pat_|sk-ant-|sk-|xox[abprs]-|AKIA)[A-Za-z0-9_\-]{8,}`, "gu") },
-  { what: "a token or key", replacement: REDACTED, pattern: regex(String.raw`\b[0-9a-f]{32,}\b`) },
-  { what: "a token or key", replacement: REDACTED, pattern: regex(String.raw`[A-Za-z0-9_\-+=]{32,}`, "gu"), allowed: (match) => !secretShaped(match[0]) },
+  { what: "a token or key", replacement: REDACTED, pattern: regex(LONG_HEX_SOURCE) },
+  { what: "a token or key", replacement: REDACTED, pattern: regex(LONG_RUN_SOURCE, "gu"), allowed: (match) => !secretShaped(match[0]) },
+  { what: "a token or key", replacement: REDACTED, pattern: regex(SLASHED_RUN_SOURCE, "gu"), allowed: (match) => !slashedSecret(match[0]) },
   { what: "a token or key", replacement: REDACTED, pattern: regex(String.raw`-----BEGIN [A-Z ]*PRIVATE KEY-----`, "gu") },
   { what: "a pairing link", replacement: "a pairing link", pattern: regex(String.raw`fardesk:\/\/pair\?\S*`) },
   { what: "an id", replacement: "an id", pattern: regex(String.raw`\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`) },

@@ -4,9 +4,10 @@ import FardeskModels
 import Foundation
 
 extension StoreSandbox {
-    /// Puts a machine "box" at a local test server's port into the machine list, with a token: the next model talks to it.
-    func addBox(port: UInt16) throws -> MachineEndpoint {
-        let endpoint = MachineEndpoint(name: "box", url: URL(string: "http://127.0.0.1:\(port)")!)
+    /// Puts a machine ("box" unless named) at a local test server's port into the machine list, with a token: the next
+    /// model talks to it.
+    func addBox(port: UInt16, name: String = "box") throws -> MachineEndpoint {
+        let endpoint = MachineEndpoint(name: name, url: URL(string: "http://127.0.0.1:\(port)")!)
         var list = try machinesFile.load()
         list.add(endpoint)
         try machinesFile.save(list)
@@ -16,14 +17,16 @@ extension StoreSandbox {
 
     /// A started model whose paired machines nobody answers for (port 9 refuses connections): a stream per machine keeps
     /// reconnecting, every call fails with a transport error. Each machine has its own address, so each has its own id.
+    /// The tokens go into `tokens` (the sandbox keychain unless given), which the model then uses.
     @MainActor
-    func startedModelWithDeadMachines(_ names: [String]) async throws -> (AppModel, [MachineEndpoint]) {
+    func startedModelWithDeadMachines(_ names: [String], tokens: TokenStore? = nil) async throws -> (AppModel, [MachineEndpoint]) {
         let endpoints = names.enumerated().map { index, name in
             MachineEndpoint(name: name, url: URL(string: "http://127.0.0.\(index + 1):9")!)
         }
         try machinesFile.save(MachineList(endpoints: endpoints))
-        for endpoint in endpoints { try keychainTokens.save("x", endpoint.id) }
-        let model = AppModel(configuration: configuration())
+        let store = tokens ?? keychainTokens
+        for endpoint in endpoints { try store.save("x", endpoint.id) }
+        let model = AppModel(configuration: configuration(tokens: store))
         await model.start()
         return (model, endpoints)
     }

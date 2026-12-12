@@ -22,6 +22,12 @@ struct FollowStopTests {
         #expect(decide(.working, .assistantText, idleFor: nil) == .keepGoing)
     }
 
+    /// A status a newer daemon added (a compacting or starting state) is no proof the turn ended (#347).
+    @Test func anUnknownStatusKeepsGoingUntilTheTimeout() {
+        #expect(decide(.unknown, .assistantText, idleFor: 30) == .keepGoing)
+        #expect(decide(.unknown, .assistantText, idleFor: 30, elapsed: 600) == .timedOut)
+    }
+
     @Test func anIdleGapAfterAToolRowKeepsGoingHoweverLongItLasts() {
         #expect(decide(.idle, .other, idleFor: 0.5) == .keepGoing)
         #expect(decide(.idle, .other, idleFor: 30) == .keepGoing)

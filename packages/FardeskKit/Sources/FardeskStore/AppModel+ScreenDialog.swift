@@ -6,13 +6,20 @@ import Foundation
 extension AppModel {
     /// The computer reads such dialogs from the screen.
     public func readsScreenDialogs(on machineID: UUID) -> Bool {
-        (try? state.machine(id: machineID))?.machine?.supports(.screenDialogs) == true
+        machineAnnounces(.screenDialogs, on: machineID)
     }
 
-    /// What the computer reads on the chat's screen now; nil when it does not answer (the card stays as it is).
+    /// What the computer reads on the chat's screen now; nil when it does not read screens or the card stopped asking
+    /// (the read was cancelled). A read that fails is "no dialog shown" with the reason: the card must not keep offering
+    /// the choices of a dialog that may be gone.
     public func screenDialog(_ ref: SessionRef) async -> ScreenDialogResult? {
         guard readsScreenDialogs(on: ref.machineID) else { return nil }
-        return try? await service(forMachine: ref.machineID).screenDialog(sessionID: ref.sessionID)
+        do {
+            return try await service(forMachine: ref.machineID).screenDialog(sessionID: ref.sessionID)
+        } catch {
+            guard !Task.isCancelled else { return nil }
+            return ScreenDialogResult(shown: false, dialog: nil, reason: ErrorText.detail(error))
+        }
     }
 
     /// Types `digit` into the dialog `dialogID` the card showed. Nil when it was typed; else the computer's own words why

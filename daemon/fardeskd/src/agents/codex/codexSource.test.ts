@@ -1,11 +1,14 @@
 import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { codexLine, createCodexHome } from "../../../test/support/codexHome.js";
 import type { CodexTestHome } from "../../../test/support/codexHome.js";
+import { createLogger } from "../../core/log.js";
 import { STALE_LOCK_MS, createCodexSource } from "./codexSource.js";
 import type { CodexSource } from "./codexSource.js";
 
 const NOW = Date.UTC(2026, 10, 24, 10, 0, 0);
+const quiet = createLogger(() => undefined, () => new Date(NOW));
 const RECENT_MS = 180_000;
 const T = (second: number): string => `2026-11-24T09:59:${String(second).padStart(2, "0")}.000Z`;
 
@@ -14,7 +17,7 @@ type Rig = { home: CodexTestHome; source: CodexSource; clock: { now: number } };
 function rig(limit = 50, scanMs = 0): Rig {
   const home = createCodexHome();
   const clock = { now: NOW };
-  const source = createCodexSource({ homes: () => [{ path: home.dir, name: "codex-test" }], limit, recentMs: RECENT_MS, scanMs, now: () => clock.now });
+  const source = createCodexSource({ homes: () => [{ path: home.dir, name: "codex-test" }], limit, recentMs: RECENT_MS, scanMs, now: () => clock.now, log: quiet });
   return { home, source, clock };
 }
 
@@ -130,7 +133,7 @@ describe("codex source listing and feed", () => {
   it("lists nothing for a home that was removed from the list", () => {
     const home = createCodexHome();
     const homes = [{ path: home.dir, name: "h" }];
-    const source = createCodexSource({ homes: () => homes, limit: 5, recentMs: RECENT_MS, scanMs: 0, now: () => NOW });
+    const source = createCodexSource({ homes: () => homes, limit: 5, recentMs: RECENT_MS, scanMs: 0, now: () => NOW, log: quiet });
     home.addThread({ id: "a", updatedAtMs: NOW - 3_600_000 });
     expect(source.refresh()).toHaveLength(1);
     homes.length = 0;
@@ -141,7 +144,7 @@ describe("codex source listing and feed", () => {
     const home = createCodexHome();
     const homes = [{ path: home.dir, name: "h" }];
     const clock = { now: NOW };
-    const source = createCodexSource({ homes: () => homes, limit: 5, recentMs: RECENT_MS, scanMs: 10_000, now: () => clock.now });
+    const source = createCodexSource({ homes: () => homes, limit: 5, recentMs: RECENT_MS, scanMs: 10_000, now: () => clock.now, log: quiet });
     home.addThread({ id: "a", updatedAtMs: NOW - 3_600_000 });
     expect(source.refresh()).toHaveLength(1);
     homes.length = 0;
@@ -157,6 +160,22 @@ describe("codex source listing and feed", () => {
     expect(source.refresh()).toHaveLength(2);
     home.removeThread("a");
     expect(source.refresh().map((view) => view.id)).toEqual(["b"]);
+  });
+
+  it("lists the later homes when one cannot be read, keeps that home's last chats, and logs it once", () => {
+    const [broken, fine] = [createCodexHome(), createCodexHome()];
+    const lines: string[] = [];
+    const homes = [{ path: broken.dir, name: "broken" }, { path: fine.dir, name: "fine" }];
+    const source = createCodexSource({ homes: () => homes, limit: 5, recentMs: RECENT_MS, scanMs: 0, now: () => NOW, log: createLogger((line) => lines.push(line), () => new Date(NOW)) });
+    broken.addThread({ id: "a", updatedAtMs: NOW - 3_600_000 });
+    fine.addThread({ id: "b", updatedAtMs: NOW - 3_600_000 });
+    expect(source.refresh().map((view) => view.id).toSorted()).toEqual(["a", "b"]);
+    // a newer state database that is not one: Codex moved on, or the file is damaged
+    writeFileSync(join(broken.dir, "state_6.sqlite"), "not a database");
+    fine.addThread({ id: "c", updatedAtMs: NOW - 3_000_000 });
+    expect(source.refresh().map((view) => view.id).toSorted()).toEqual(["a", "b", "c"]);
+    expect(source.refresh().map((view) => view.id).toSorted()).toEqual(["a", "b", "c"]);
+    expect(lines.filter((line) => line.includes("codex_refresh_failed"))).toEqual([expect.stringContaining('"home":"broken"')]);
   });
 
   it("limits the listing to the newest chats plus the loaded ones", () => {

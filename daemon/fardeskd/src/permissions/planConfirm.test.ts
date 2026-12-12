@@ -42,7 +42,8 @@ describe("a plan answered from the phone", () => {
     broker.toolFinished("s1", { ...call, input: { plan: "another plan" } });
     broker.toolFinished("s1", call);
     expect(broker.reopenUnconfirmed("s1")).toEqual([]);
-    expect(broker.activities("s1")[0]).toMatchObject({ state: "allowed" });
+    // Confirmed and done with: its transcript row is the record now, the broker holds nothing of it (#305).
+    expect(broker.activities("s1")).toEqual([]);
   });
 
   it("is confirmed when the session leaves its wait or ends", () => {

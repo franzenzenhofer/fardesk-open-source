@@ -96,4 +96,11 @@ describe("the generated chat picture", () => {
     const own = { ...NO_LABEL, image: "0123456789abcdef" };
     expect(withAutoImage(own, A)).toBe(own);
   });
+
+  it("leaves the emoji pair the user chose as it is, not marked automatic (DSC-17)", () => {
+    const users = { ...NO_LABEL, emoji: { main: "🦊", companion: "🌙" } };
+    expect(withAutoImage(users, A)).toBe(users);
+    const chosenForHim = { ...users, imageSource: "auto" as const };
+    expect(withAutoImage(chosenForHim, A)).toEqual({ ...chosenForHim, image: autoImageHash(A) });
+  });
 });

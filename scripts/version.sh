@@ -11,19 +11,78 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FILE="$ROOT/VERSION"
-version="$(tr -d '[:space:]' < "$FILE")"
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION must be MAJOR.MINOR.PATCH, got '$version'" >&2; exit 1; }
+APP="$ROOT/apps/Fardesk/Config/Version.xcconfig"
+MANIFEST="$ROOT/daemon/fardeskd/package.json"
+LOCKFILE="$ROOT/daemon/fardeskd/package-lock.json"
+CLI="$ROOT/packages/FardeskKit/Sources/FardeskCLICore/FardeskCLI.swift"
+FILES=("$APP" "$MANIFEST" "$LOCKFILE" "$CLI")
+LOCK="$ROOT/trash/version.lock"
+COMMITTING=0
 
-sync() {
-  local v="$1"
-  sed -i '' -E "s/^MARKETING_VERSION = .*/MARKETING_VERSION = $v/" "$ROOT/apps/Fardesk/Config/Version.xcconfig"
-  sed -i '' -E "s/^  \"version\": \"[0-9.]+\",/  \"version\": \"$v\",/" "$ROOT/daemon/fardeskd/package.json"
-  sed -i '' -E "1,10s/^(  \"version\": |      \"version\": )\"[0-9.]+\",/\1\"$v\",/" "$ROOT/daemon/fardeskd/package-lock.json"
-  sed -i '' -E "s/public static let version = \"[0-9.]+\"/public static let version = \"$v\"/" \
-    "$ROOT/packages/FardeskKit/Sources/FardeskCLICore/FardeskCLI.swift"
-  grep -q "^MARKETING_VERSION = $v$" "$ROOT/apps/Fardesk/Config/Version.xcconfig" || { echo "app version not written" >&2; exit 1; }
-  grep -q "\"version\": \"$v\"" "$ROOT/daemon/fardeskd/package.json" || { echo "daemon version not written" >&2; exit 1; }
-  grep -q "version = \"$v\"" "$ROOT/packages/FardeskKit/Sources/FardeskCLICore/FardeskCLI.swift" || { echo "CLI version not written" >&2; exit 1; }
+version_error() { echo "version.sh: $*" >&2; exit 1; }
+
+finish_sync() {
+  local status=$? file name
+  if [[ "$status" -ne 0 && "$COMMITTING" -eq 1 ]]; then
+    for file in "${FILES[@]}"; do
+      name="${file##*/}"
+      # A missing draft was already moved into place.
+      if [[ ! -e "$STAGE/next/$name" ]]; then
+        mv -f "$STAGE/old/$name" "$file" ||
+          echo "version.sh: could not restore $file; its backup is in $STAGE/old" >&2
+      fi
+    done
+  fi
+  mv "$LOCK" "$STAGE/lock" || version_error "could not release $LOCK"
+}
+
+start_sync() {
+  mkdir -p "$ROOT/trash"
+  STAGE="$(mktemp -d "$ROOT/trash/version-XXXXXX")"
+  mkdir "$LOCK" || version_error "could not acquire $LOCK"
+  trap finish_sync EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  mkdir "$STAGE/old" "$STAGE/next"
+  if [[ "$1" != sync ]]; then FILES+=("$FILE"); fi
+}
+
+stage_edit() {
+  local file="$1" name="${1##*/}"
+  sed -E "$2" "$STAGE/old/$name" > "$STAGE/next/$name"
+}
+
+check_version_line() {
+  grep -Fx "$2" > /dev/null || version_error "version not written in $1"
+}
+
+sync_version() {
+  local v="$1" file name lock_header
+  for file in "${FILES[@]}"; do
+    [[ -f "$file" && ! -L "$file" && -w "$file" && -w "${file%/*}" ]] || version_error "missing or not writable: $file"
+    name="${file##*/}"
+    cp -p "$file" "$STAGE/old/$name"
+    cp -p "$STAGE/old/$name" "$STAGE/next/$name"
+  done
+  stage_edit "$APP" "s/^MARKETING_VERSION = .*/MARKETING_VERSION = $v/"
+  stage_edit "$MANIFEST" "s/^  \"version\": \"[0-9.]+\",/  \"version\": \"$v\",/"
+  stage_edit "$LOCKFILE" "1,10s/^(  \"version\": |      \"version\": )\"[0-9.]+\",/\1\"$v\",/"
+  stage_edit "$CLI" "s/public static let version = \"[0-9.]+\"/public static let version = \"$v\"/"
+  check_version_line "$APP" "MARKETING_VERSION = $v" < "$STAGE/next/${APP##*/}"
+  check_version_line "$MANIFEST" "  \"version\": \"$v\"," < "$STAGE/next/${MANIFEST##*/}"
+  lock_header="$(head -n 10 "$STAGE/next/${LOCKFILE##*/}")"
+  check_version_line "$LOCKFILE" "  \"version\": \"$v\"," <<< "$lock_header"
+  check_version_line "$LOCKFILE" "      \"version\": \"$v\"," <<< "$lock_header"
+  grep -F "public static let version = \"$v\"" "$STAGE/next/${CLI##*/}" > /dev/null ||
+    version_error "version not written in $CLI"
+
+  if [[ "$v" != "$version" ]]; then printf '%s\n' "$v" > "$STAGE/next/VERSION"; fi
+  COMMITTING=1
+  for file in "${FILES[@]}"; do
+    mv -f "$STAGE/next/${file##*/}" "$file" || version_error "could not replace $file"
+  done
+  COMMITTING=0
 }
 
 # is_newer <a> <b>: a > b, comparing major, minor and patch numerically (SemVer precedence, no pre-release part).
@@ -38,14 +97,17 @@ is_newer() {
   return 1
 }
 
+case "${1:-show}" in sync | set | bump) start_sync "$1" ;; esac
+version="$(tr -d '[:space:]' < "$FILE")"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION must be MAJOR.MINOR.PATCH, got '$version'" >&2; exit 1; }
+
 case "${1:-show}" in
   show) echo "$version" ;;
   set)
     next="${2:-}"
     [[ "$next" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: version.sh set MAJOR.MINOR.PATCH" >&2; exit 2; }
     is_newer "$next" "$version" || { echo "refusing: $next is not higher than $version" >&2; exit 1; }
-    echo "$next" > "$FILE"
-    sync "$next"
+    sync_version "$next"
     echo "set $version -> $next"
     ;;
   is-newer)
@@ -53,11 +115,10 @@ case "${1:-show}" in
     [[ "$other" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: version.sh is-newer MAJOR.MINOR.PATCH" >&2; exit 2; }
     is_newer "$version" "$other" || { echo "VERSION $version is not higher than $other: raise it first (bash scripts/version.sh bump, or set a new minor/major)" >&2; exit 1; }
     ;;
-  sync) sync "$version"; echo "synced $version" ;;
+  sync) sync_version "$version"; echo "synced $version" ;;
   bump)
     next="${version%.*}.$(( ${version##*.} + 1 ))"
-    echo "$next" > "$FILE"
-    sync "$next"
+    sync_version "$next"
     echo "bumped $version -> $next"
     ;;
   *) echo "usage: version.sh show|sync|bump|set <x.y.z>|is-newer <x.y.z>" >&2; exit 1 ;;

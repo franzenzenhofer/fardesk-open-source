@@ -90,6 +90,43 @@ enum DebugFlags {
     static let composerBanner = text("FardeskComposerBanner")
     static let demoDrafts = text("FardeskDemoDrafts")
 
+    /// Screenshots and the flow tour: `-FardeskDemo YES` goes straight into the demo (the real model never starts),
+    /// `-FardeskDemoActions YES` lets the demo's buttons act on the pretend machines. Off in a Release build.
+    static let demo = flag("FardeskDemo")
+    static let demoActions = flag("FardeskDemoActions")
+
+    /// UI tests: `-FardeskCleanStart YES` a clean install on a fresh folder and keychain service, `-FardeskHubDown YES`
+    /// a hub whose requests go nowhere, `-FardeskTailscale on|off` Tailscale declared (the simulator shares the host
+    /// network), `-FardeskHubOverride <http url>` a hub that is not there, `-FardeskUITest YES` a note in the hang log.
+    /// Off in a Release build.
+    static let cleanStart = flag("FardeskCleanStart")
+    static let hubDown = flag("FardeskHubDown")
+    static let tailscale = text("FardeskTailscale")
+    static let hubOverride = text("FardeskHubOverride")
+    static let uiTest = flag("FardeskUITest")
+
+    /// `-FardeskBlockMain 4` blocks the main thread that many seconds after launch, to see the watchdog report it.
+    /// Zero in a Release build.
+    static let blockMainSeconds = decimal("FardeskBlockMain")
+
+    /// `-FardeskNoExtensionSync YES` leaves the widget and Live Activity writer unwired, `-FardeskNoPushPrompt YES`
+    /// keeps the notification prompt off a fresh simulator's first screen. Off in a Release build.
+    static let noExtensionSync = flag("FardeskNoExtensionSync")
+    static let noPushPrompt = flag("FardeskNoPushPrompt")
+
+    /// Screens without clicking: `-FardeskPairLink <link>` pairs at launch, `-FardeskScannedLink <link>` acts as the
+    /// scanned code, `-FardeskScreen new|settings|info|terminal` opens that sheet, `-FardeskOpenSession <id prefix>`
+    /// opens that chat. Nil in a Release build.
+    static let pairLink = text("FardeskPairLink")
+    static let scannedLink = text("FardeskScannedLink")
+    static let screen = text("FardeskScreen")
+    static let openSession = text("FardeskOpenSession")
+
+    /// The Mac snapshot tool: `-FardeskSnapshotTo <png path>` writes the window there and quits,
+    /// `-FardeskSnapshotSize 1180x900` sizes the window first. Nil in a Release build.
+    static let snapshotTo = text("FardeskSnapshotTo")
+    static let snapshotSize = text("FardeskSnapshotSize")
+
     private static func text(_ key: String) -> String? {
         #if DEBUG
         UserDefaults.standard.string(forKey: key)
@@ -109,6 +146,14 @@ enum DebugFlags {
     private static func number(_ key: String) -> Int {
         #if DEBUG
         UserDefaults.standard.integer(forKey: key)
+        #else
+        0
+        #endif
+    }
+
+    private static func decimal(_ key: String) -> Double {
+        #if DEBUG
+        UserDefaults.standard.double(forKey: key)
         #else
         0
         #endif

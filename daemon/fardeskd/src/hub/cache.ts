@@ -1,6 +1,8 @@
 // What the hub remembers of one peer: its machine, its sessions and the latest activity rows of some sessions.
+import { z } from "zod";
 import type { SessionSummary } from "../contract/schema.js";
 import { BROKER_ID_PREFIX } from "../permissions/broker.js";
+import { keepsRequest } from "../sessions/feed.js";
 import type { PeerActivity, PeerActivityPage, PeerMachine, PeerStreamEvent } from "./tolerantPeer.js";
 
 export const MAX_CACHED_ROWS = 200;
@@ -15,7 +17,6 @@ export type PeerCache = {
   apply(event: PeerStreamEvent): void;
   /** The newest `limit` cached rows of the session, or null when no page of it was fetched yet. */
   page(sessionId: string, limit: number): PeerActivityPage | null;
-  seed(sessionId: string, page: PeerActivityPage): void;
   /**
    * Fetches the first page of a session's feed and installs it. Events that arrive while the page is on its way are
    * held back and merged after it (by row id), so the newest row is never lost; concurrent callers share one fetch, so
@@ -59,9 +60,12 @@ function reconcile(state: State, next: SessionSummary[], readStartedAt: number):
   const listed = new Set(next.map((session) => session.id));
   const removed = [...state.sessions.keys()].filter((id) => !listed.has(id) && !isNewerThanRead(state, id, readStartedAt));
   const changed = next.filter((session) => !isNewerThanRead(state, session.id, readStartedAt) && differs(state.sessions.get(session.id), session));
+  // The feed goes with its session (#301): kept, it would take every later row of that id until the next hello. A first
+  // page still on its way keeps its held rows: dropping them would install that page without them.
   for (const id of removed) {
     state.sessions.delete(id);
     state.touched.delete(id);
+    state.feeds.delete(id);
   }
   for (const session of changed) state.sessions.set(session.id, session);
   if (removed.length > 0) return { kind: "removed", sessions: [...state.sessions.values()] };
@@ -78,16 +82,25 @@ function upsert(feed: Feed, activity: PeerActivity): void {
   }
 }
 
-// The peer's own feed lists a broker request (`req-...` id) only while it is pending: once answered, the
-// transcript row of the same tool call (its own `toolu_` id) is the one record. The stream still carries the
-// resolved request, so the cache must drop it, or an answered question shows twice (F5, 2026-11-16).
-function isResolvedRequest(activity: PeerActivity): boolean {
-  const isRequest = activity.kind === "permission" || activity.kind === "question" || activity.kind === "dialog";
-  return isRequest && activity.id.startsWith(BROKER_ID_PREFIX) && activity["state"] !== "pending";
+/** The facts of a request row that the keep rule reads; anything else on the row passes through untouched. */
+const requestFactsSchema = z.looseObject({
+  kind: z.enum(["permission", "question", "dialog"]),
+  state: z.string(),
+  messages: z.array(z.looseObject({ state: z.string(), sessionId: z.string().optional() })).optional(),
+});
+
+// The peer's own feed lists a broker request (`req-...` id) only while its page keeps it (open, or a settled cold
+// question the transcript cannot show): otherwise the transcript row of the same tool call (its own `toolu_` id) is the
+// one record. The stream still carries every resolved request, so the cache applies the member's own rule (keepsRequest),
+// or an answered question shows twice (F5, 2026-11-16) and a request at the terminal goes missing (#301).
+function isDroppedRequest(activity: PeerActivity, sessionId: string): boolean {
+  if (!activity.id.startsWith(BROKER_ID_PREFIX)) return false;
+  const request = requestFactsSchema.safeParse(activity);
+  return request.success && !keepsRequest(request.data, sessionId);
 }
 
-function applyActivity(feed: Feed, activity: PeerActivity): void {
-  if (!isResolvedRequest(activity)) {
+function applyActivity(feed: Feed, sessionId: string, activity: PeerActivity): void {
+  if (!isDroppedRequest(activity, sessionId)) {
     upsert(feed, activity);
     return;
   }
@@ -111,7 +124,7 @@ function applyEvent(state: State, event: PeerStreamEvent): void {
     state.touched.set(event.session.id, Date.now());
   } else if (event.type === "activity") {
     const feed = state.feeds.get(event.sessionId);
-    if (feed !== undefined) applyActivity(feed, event.activity);
+    if (feed !== undefined) applyActivity(feed, event.sessionId, event.activity);
     else state.held.get(event.sessionId)?.push(event.activity);
   }
 }
@@ -119,7 +132,7 @@ function applyEvent(state: State, event: PeerStreamEvent): void {
 function install(state: State, sessionId: string, page: PeerActivityPage): void {
   const feed: Feed = { rows: [...page.items], hasMore: page.nextBefore !== null };
   state.feeds.set(sessionId, feed);
-  for (const activity of state.held.get(sessionId) ?? []) applyActivity(feed, activity);
+  for (const activity of state.held.get(sessionId) ?? []) applyActivity(feed, sessionId, activity);
 }
 
 function loadFeed(state: State, sessionId: string, fetchFirst: () => Promise<PeerActivityPage | null>): Promise<boolean> {
@@ -164,9 +177,6 @@ export function createPeerCache(): PeerCache {
       if (feed === undefined) return null;
       const holdsLess = feed.rows.length < Math.min(limit, MAX_CACHED_ROWS);
       return holdsLess && feed.hasMore ? null : pageOf(feed, limit);
-    },
-    seed(sessionId, page): void {
-      state.feeds.set(sessionId, { rows: [...page.items], hasMore: page.nextBefore !== null });
     },
     loadFeed: (sessionId, fetchFirst) => loadFeed(state, sessionId, fetchFirst),
     reconcileSessions: (sessions, readStartedAt) => reconcile(state, sessions, readStartedAt),

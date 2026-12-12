@@ -92,7 +92,7 @@ public enum RevokeRenderer {
     public static func render(_ lines: [Line], options: RenderOptions) throws -> String {
         switch options.format {
         case .json: try JSONOutput.compact(lines.map { Row(machine: $0.machine, revoked: $0.revoked) })
-        case .human: lines.map { "\($0.machine): revoked \($0.revoked) \($0.revoked == 1 ? "device" : "devices")" }.joined(separator: "\n")
+        case .human: lines.map { "\($0.machine): revoked \(Plural.count($0.revoked, "device"))" }.joined(separator: "\n")
         }
     }
 }

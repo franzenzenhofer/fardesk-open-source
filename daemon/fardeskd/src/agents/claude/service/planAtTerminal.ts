@@ -8,6 +8,7 @@ import type { PlanOption } from "../../../permissions/dialogScreen.js";
 import { checkPlanDecision } from "../../../permissions/plan.js";
 import type { PlanAnswer } from "../../../permissions/plan.js";
 import { sleep } from "../foreign/sleep.js";
+import { AT_COMPUTER } from "./atComputer.js";
 
 /** The screen and the keys of one terminal. `text`: words without Enter; null where words only go in with Enter (Ghostty). */
 export type KeyPad = {
@@ -18,7 +19,6 @@ export type KeyPad = {
   textAndEnter(text: string): Promise<void>;
 };
 
-const AT_COMPUTER = "answer it at the computer";
 /** How many letters of the change must stand in the dialog's option before Enter sends it. */
 const CHANGE_CHECK_LENGTH = 20;
 /** How often the dialog is looked for after a hand-off: it may still be drawing. */

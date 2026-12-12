@@ -44,10 +44,26 @@ function sendDialogs() {
   }
 }
 
+// FAKE_SILENT=1: a claude that runs and never answers, not even the start handshake (a hung MCP server, a login prompt).
+const silent = process.env.FAKE_SILENT === "1";
+// /clear starts a new conversation under a new id (reported by the next init frame); /compact ends with a compact boundary.
+let clears = 0;
+function sendCommandResult(command) {
+  if (command === "/clear") {
+    clears += 1;
+    send({ type: "system", subtype: "init", session_id: `${SESSION_ID}-cleared-${clears}`, uuid: "00000000-0000-4000-8000-0000000000a2", cwd: process.cwd(), tools: [], model: "fake", permissionMode: "default" });
+  } else {
+    send({ type: "system", subtype: "compact_boundary", session_id: SESSION_ID, uuid: "00000000-0000-4000-8000-0000000000a3", compact_metadata: { trigger: "manual", pre_tokens: 0 } });
+  }
+}
+
 createInterface({ input: process.stdin }).on("line", (line) => {
   appendFileSync(log, `${line}\n`);
   const message = JSON.parse(line);
-  if (message.type === "control_request") {
+  if (silent) return;
+  if (message.type === "user" && (message.message.content === "/clear" || message.message.content === "/compact")) {
+    sendCommandResult(message.message.content);
+  } else if (message.type === "control_request") {
     send({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: {} } });
   } else if (message.type === "user" && !started) {
     started = true;

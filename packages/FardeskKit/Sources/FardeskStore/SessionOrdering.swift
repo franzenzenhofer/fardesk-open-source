@@ -12,18 +12,41 @@ public enum SessionOrdering {
     /// finished turn does not jump groups), then ended. Inside a group the newest `sortedAt` (the last event that
     /// matters to the user, never the daemon's per-line `updatedAt`) comes first, then title, then id.
     public static func listOrder(_ sessions: [SessionSummary], sortedAt: [String: Date]) -> [SessionSummary] {
-        sessions.sorted { lhs, rhs in
-            let (leftGroup, rightGroup) = (listGroup(lhs), listGroup(rhs))
-            if leftGroup != rightGroup { return leftGroup < rightGroup }
-            let (leftTime, rightTime) = (sortedAt[lhs.id] ?? lhs.updatedAt, sortedAt[rhs.id] ?? rhs.updatedAt)
-            if leftTime != rightTime { return leftTime > rightTime }
-            let (leftTitle, rightTitle) = (lhs.displayTitle.lowercased(), rhs.displayTitle.lowercased())
-            if leftTitle != rightTitle { return leftTitle < rightTitle }
-            return lhs.id < rhs.id
-        }
+        // The group, the time and the lowercased title once per session, not on every comparison of the sort.
+        sessions
+            .map { SortKey(session: $0, sortedAt: sortedAt) }
+            .sorted { lhs, rhs in
+                if lhs.group != rhs.group { return lhs.group < rhs.group }
+                if lhs.time != rhs.time { return lhs.time > rhs.time }
+                if lhs.title != rhs.title { return lhs.title < rhs.title }
+                return lhs.session.id < rhs.session.id
+            }
+            .map(\.session)
     }
 
-    private static func listGroup(_ session: SessionSummary) -> Int {
-        SessionBadge(session: session).listGroup
+    /// Newest first by `at` (a missing time falls back to `updatedAt`), ties by id: the order of every list of chats that
+    /// has no groups (the stopped chats the list leaves out, Older chats).
+    public static func newestFirst(_ sessions: [SessionSummary], at times: [String: Date] = [:]) -> [SessionSummary] {
+        // Typed steps: the one-expression form made Xcode's Swift 6.2 give up type-checking under load (gates of 2026-12-12).
+        let keyed: [(session: SessionSummary, time: Date)] = sessions.map { ($0, times[$0.id] ?? $0.updatedAt) }
+        let ordered = keyed.sorted { lhs, rhs in
+            if lhs.time != rhs.time { return lhs.time > rhs.time }
+            return lhs.session.id < rhs.session.id
+        }
+        return ordered.map(\.session)
+    }
+
+    private struct SortKey {
+        let session: SessionSummary
+        let group: Int
+        let time: Date
+        let title: String
+
+        init(session: SessionSummary, sortedAt: [String: Date]) {
+            self.session = session
+            group = SessionBadge(session: session).listGroup
+            time = sortedAt[session.id] ?? session.updatedAt
+            title = session.displayTitle.lowercased()
+        }
     }
 }

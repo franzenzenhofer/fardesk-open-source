@@ -1,18 +1,6 @@
 import FardeskModels
 import Foundation
 
-extension MachineState {
-    /// A mute or unmute was chosen: the row shows it now. Returns the state it had (to undo a refusal); nil for an unknown chat.
-    @discardableResult
-    public mutating func muteNow(_ muted: Bool, id: String) -> Bool? {
-        guard var session = sessions.first(where: { $0.id == id }) else { return nil }
-        let before = session.muted
-        session.muted = muted
-        apply(.session(session))
-        return before
-    }
-}
-
 extension AppModel {
     /// The machine's models for the Change model menu, without "default"; empty while its info has not arrived.
     public func changeModelChoices(on machineID: UUID) -> [String] {

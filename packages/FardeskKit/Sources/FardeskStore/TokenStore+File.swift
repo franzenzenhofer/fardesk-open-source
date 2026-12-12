@@ -36,10 +36,13 @@ private struct TokenFile: Sendable {
 
     func read() throws -> [String: String] {
         guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
-        guard let tokens = try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: url)) else {
+        // A file that cannot be read throws its own error (permissions, I/O); only bytes that are no token list are "corrupt".
+        let data = try Data(contentsOf: url)
+        do {
+            return try JSONDecoder().decode([String: String].self, from: data)
+        } catch is DecodingError {
             throw TokenStoreError.corruptTokenFile(path: url.path)
         }
-        return tokens
     }
 
     func write(_ tokens: [String: String]) throws {

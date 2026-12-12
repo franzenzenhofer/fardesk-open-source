@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { ClaudeHomeEntry } from "./claudeHomes.js";
-import { expandHome } from "./config.js";
+import { expandHome } from "./homePath.js";
 
 const DEFAULT_CODEX_FOLDER = ".codex";
 

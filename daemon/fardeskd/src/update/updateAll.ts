@@ -16,12 +16,18 @@ export type PackageCheck = (bytes: Uint8Array, signature: string | null) => Rele
 
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : "request failed");
 
+/** Throws `invalid_request` when `version` is no release number: a machine that tells one cannot be ranked. */
+function assertVersion(version: string): void {
+  // The comparison is where the version rules live; comparing the version with itself only parses it.
+  compareVersions(version, version);
+}
+
 async function inspect(member: FleetMember): Promise<Seen> {
   const base = { name: member.name, endpoint: member.endpoint };
   if (member.endpoint === null) return { ...base, version: null, problem: `${member.name} is not linked to this hub (no token in coordinator.peerTokens)` };
   try {
     const { version } = await member.endpoint.machine();
-    compareVersions(version, version);
+    assertVersion(version);
     return { ...base, version, problem: null };
   } catch (error) {
     return { ...base, version: null, problem: `${member.name} could not be read: ${reasonOf(error)}` };
@@ -30,9 +36,11 @@ async function inspect(member: FleetMember): Promise<Seen> {
 
 type Readable = Seen & { version: string; endpoint: MachineEndpoint };
 
+const isReadable = (entry: Seen): entry is Readable => entry.version !== null && entry.endpoint !== null;
+
 /** Every machine that told its version, newest first (the given order among equals): the holders to take a package from. */
 function ranked(seen: Seen[]): Readable[] {
-  const readable = seen.filter((entry): entry is Readable => entry.version !== null && entry.endpoint !== null);
+  const readable = seen.filter(isReadable);
   if (readable.length === 0) throw new FardeskError("unsupported", "no machine could be read, so there is nothing to update from");
   return [...readable].sort((a, b) => compareVersions(b.version, a.version));
 }
@@ -81,20 +89,23 @@ function skippedRow(entry: Seen, version: string, reason: string): UpdateAllMach
   return { ...base, result: "failed", message: `${entry.name} was skipped as the source of the update: ${reason}` };
 }
 
-async function push(target: Seen, version: string, pack: Package): Promise<UpdateAllMachine> {
+async function push(target: Readable, version: string, pack: Package): Promise<UpdateAllMachine> {
   const base = { name: target.name, from: target.version };
   try {
-    await target.endpoint?.startUpdate(pack.bytes, pack.sha256, pack.signature);
+    await target.endpoint.startUpdate(pack.bytes, pack.sha256, pack.signature);
     return { ...base, result: "started", message: `installing ${version}, restarts when done` };
   } catch (error) {
     return { ...base, result: "failed", message: `${target.name} refused the update: ${reasonOf(error)}` };
   }
 }
 
-function settled(entry: Seen, version: string): UpdateAllMachine | null {
+/** The row of a machine that gets no update, or the machine itself when it is older than `version` and can take one. */
+function settled(entry: Seen, version: string): UpdateAllMachine | Readable {
   if (entry.problem !== null) return { name: entry.name, from: null, result: "failed", message: entry.problem };
-  if (entry.version !== null && !isOlder(entry.version, version)) return { name: entry.name, from: entry.version, result: "current", message: `already on ${entry.version}` };
-  return null;
+  // inspect() sets a problem for every machine it could not read, so a machine without one has a version and an endpoint.
+  if (!isReadable(entry)) throw new FardeskError("internal", `${entry.name} has no problem, but no version or no link either`);
+  if (!isOlder(entry.version, version)) return { name: entry.name, from: entry.version, result: "current", message: `already on ${entry.version}` };
+  return entry;
 }
 
 /**
@@ -106,12 +117,12 @@ export async function updateAll(fleet: FleetMember[], localName: string, check: 
   const { holder, pack, skipped } = await findSource(ranked(seen), check);
   const version = holder.version;
   const results = new Map<string, UpdateAllMachine>();
-  const outdated: Seen[] = [];
+  const outdated: Readable[] = [];
   for (const entry of seen) {
     const reason = skipped.get(entry.name);
     const done = reason === undefined ? settled(entry, version) : skippedRow(entry, version, reason);
-    if (done === null) outdated.push(entry);
-    else results.set(entry.name, done);
+    if ("result" in done) results.set(entry.name, done);
+    else outdated.push(done);
   }
   if (pack !== null) {
     const peers = outdated.filter((entry) => entry.name !== localName);

@@ -1,6 +1,8 @@
 import { Agent, request as httpRequest } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { startTestDaemon } from "../../test/support/daemon.js";
+import { freePort } from "../../test/support/env.js";
+import { createLogger } from "../core/log.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { createApp } from "./app.js";
 import { KEEP_ALIVE_TIMEOUT_MS, startServer } from "./listen.js";
@@ -54,5 +56,17 @@ describe("startServer", () => {
     daemon = await startTestDaemon();
     const options = { address: "127.0.0.1", port: daemon.server.port, pingMs: 1000 };
     await expect(startServer(createApp(daemon.services), options, daemon.services.bus, daemon.services)).rejects.toThrow(/EADDRINUSE/);
+  });
+
+  it("logs a server error after the start instead of letting the start's handler swallow it", async () => {
+    daemon = await startTestDaemon();
+    const lines: string[] = [];
+    const log = createLogger((line) => lines.push(line), () => new Date("2026-12-10T08:00:00.000Z"));
+    const options = { address: "127.0.0.1", port: await freePort(), pingMs: 1000, log };
+    const running = await startServer(createApp(daemon.services), options, daemon.services.bus, daemon.services);
+    running.server.emit("error", new Error("accept failed"));
+    await running.close();
+    expect(lines).toEqual([expect.stringContaining('"msg":"server_error"') as string]);
+    expect(lines[0]).toContain("accept failed");
   });
 });

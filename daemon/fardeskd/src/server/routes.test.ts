@@ -98,15 +98,30 @@ describe("read routes", () => {
     expect(defaulted.items.length).toBe(Math.min(all.items.length, daemon.config.activityPageLimit.default));
   });
 
-  it("clamps the page size to the configured maximum", async () => {
+  it("clamps the page size to the configured maximum: a larger limit answers the maximum number of rows (#306)", async () => {
+    await daemon.close();
+    daemon = await startTestDaemon({ activityPageLimit: { default: 1, max: 3 } });
     const id = await seed("01-simple-session", null);
-    const page = parsed(activityPageSchema, (await daemon.call("GET", `/v1/sessions/${id}/activity?limit=100000`)).json);
-    expect(page.items.length).toBeLessThanOrEqual(daemon.config.activityPageLimit.max);
+    const page = parsed(activityPageSchema, (await daemon.call("GET", `/v1/sessions/${id}/activity?limit=1000000000`)).json);
+    expect(page.items.length).toBe(3);
+    expect(page.nextBefore).not.toBeNull();
+  });
+
+  it("ignores a query parameter it does not know on every read route, as a newer app may send one (#307)", async () => {
+    const id = await seed("01-simple-session", null);
+    const all = parsed(activityPageSchema, (await daemon.call("GET", `/v1/sessions/${id}/activity`)).json);
+    const tolerant = parsed(activityPageSchema, (await daemon.call("GET", `/v1/sessions/${id}/activity?future=1`)).json);
+    expect(tolerant).toEqual(all);
+    const sessions = parsed(sessionSummarySchema.array(), (await daemon.call("GET", "/v1/sessions?scope=all&future=1")).json);
+    expect(sessions.map((session) => session.id)).toEqual([id]);
+    const found = await daemon.call("GET", "/v1/folders/search?q=DEV&future=1");
+    expect(found.status).toBe(200);
+    expect(parsed(folderSearchSchema, found.json).folders.length).toBeGreaterThan(0);
   });
 
   it("rejects bad activity queries and unknown sessions", async () => {
     const id = await seed("01b-minimal-session", null);
-    for (const query of ["limit=0", "limit=abc", "limit=1.5", "before=nope", "unknown=1"]) {
+    for (const query of ["limit=0", "limit=abc", "limit=1.5", "before=nope"]) {
       await expectApiError(daemon, "GET", `/v1/sessions/${id}/activity?${query}`, 400, "invalid_request");
     }
     await expectApiError(daemon, "GET", "/v1/sessions/nope/activity", 404, "not_found");

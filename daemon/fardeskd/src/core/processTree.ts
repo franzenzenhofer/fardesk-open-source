@@ -20,21 +20,36 @@ export function parseProcessTable(output: string): ProcessTable {
   return table;
 }
 
-// One read of the process table at a time per runner: callers that arrive while a read runs share its answer instead
-// of starting another `ps`. On 2026-11-21 an overloaded machine made each `ps` take minutes, every poll started a new
-// one, and thousands piled up. Only this read-only query is shared; commands with side effects never are.
-const inFlight = new WeakMap<RunCommand, Promise<ProcessTable>>();
+// One read of the process table at a time per runner, and at most one queued behind it: on 2026-11-21 an overloaded
+// machine made each `ps` take minutes, every poll started a new one, and thousands piled up. Callers that arrive while a
+// read runs share the queued read, which starts once the running one has ended: the running one may have listed the
+// processes before the caller asked, so a process started just before the call was missing from its answer (a chat that
+// had just moved to a new pane was not found in it). Only this read-only query is shared; commands with side effects never are.
+type Reads = { read: Promise<ProcessTable>; next: Promise<ProcessTable> | null };
+const inFlight = new WeakMap<RunCommand, Reads>();
+const PS_ARGS = ["-A", "-o", "pid=,ppid=,tty=,comm="];
+// The queued read waits for the end of the running one only; the running one's callers get its error.
+const ignore = (): void => undefined;
+
+function startRead(run: RunCommand): Promise<ProcessTable> {
+  const reads: Reads = { read: run("ps", PS_ARGS).then(parseProcessTable), next: null };
+  inFlight.set(run, reads);
+  // A queued read keeps the slot until it has started and taken it over, so callers in between share it too.
+  const settled = (): void => {
+    if (inFlight.get(run) === reads && reads.next === null) inFlight.delete(run);
+  };
+  void reads.read.then(settled, settled);
+  return reads.read;
+}
 
 export async function readProcessTable(run: RunCommand): Promise<ProcessTable> {
-  const running = inFlight.get(run);
-  if (running !== undefined) return running;
-  const read = run("ps", ["-A", "-o", "pid=,ppid=,tty=,comm="])
-    .then(parseProcessTable)
-    .finally(() => {
-      inFlight.delete(run);
-    });
-  inFlight.set(run, read);
-  return read;
+  const reads = inFlight.get(run);
+  if (reads === undefined) return startRead(run);
+  // A queued read that could not even start frees the slot, so the next caller starts afresh.
+  reads.next ??= reads.read.then(ignore, ignore).then(() => startRead(run)).finally(() => {
+    if (inFlight.get(run) === reads) inFlight.delete(run);
+  });
+  return reads.next;
 }
 
 /** Executable name without path and without the leading dash of a login shell. */

@@ -1,48 +1,5 @@
 import Foundation
 
-/// How a recording in the composer ends: the check mark sends, tapping the text edits, the X discards.
-public enum VoiceFinish: Equatable, Sendable {
-    case send
-    case edit
-    case cancel
-}
-
-/// What the composer does with the transcript and the recorded file once recording has ended.
-public enum VoiceOutcome: Equatable, Sendable {
-    /// Send the transcript now, with the audio when the user asked for it.
-    case sendNow
-    /// Put the transcript into the text field for editing; the audio stays pending.
-    case moveToField
-    /// Drop the transcript and the audio.
-    case discard
-}
-
-/// The two states of the composer's voice mode. Pure: the audio code only reports into it.
-public struct VoiceComposerFlow: Equatable, Sendable {
-    public private(set) var isRecording = false
-
-    public init() {}
-
-    /// Recording begins. False when it was already recording (the tap is ignored).
-    @discardableResult
-    public mutating func start() -> Bool {
-        guard !isRecording else { return false }
-        isRecording = true
-        return true
-    }
-
-    /// Recording ends. Nil when nothing was recording.
-    public mutating func finish(_ how: VoiceFinish) -> VoiceOutcome? {
-        guard isRecording else { return nil }
-        isRecording = false
-        switch how {
-        case .send: return .sendNow
-        case .edit: return .moveToField
-        case .cancel: return .discard
-        }
-    }
-}
-
 /// Text for the elapsed-time label while recording.
 public enum ElapsedLabel {
     /// "0:07", "12:03", "1:02:09".
@@ -128,12 +85,24 @@ public enum ComposerImageSizing {
     public static func pngIsSmaller(pngBytes: Int, jpegBytes: Int) -> Bool {
         pngBytes <= jpegBytes
     }
+
+    /// The composer's line for chosen pictures that could not be loaded or decoded (an iCloud original with no
+    /// connection, a broken file): never dropped without a word, like the files (#344). Nil when all came.
+    public static func unreadableMessage(count: Int) -> String? {
+        guard count > 0 else { return nil }
+        return count == 1
+            ? "1 picture could not be read and was not attached."
+            : "\(count) pictures could not be read and were not attached."
+    }
 }
 
 /// When the composer's send button is live.
 public enum ComposerSendRule {
-    public static func canSend(text: String, imageCount: Int, fileCount: Int = 0) -> Bool {
-        imageCount > 0 || fileCount > 0 || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    /// One rule for the Send button, Return and Stop and send (#413): something to send (text, a picture, a file or a
+    /// usable voice recording) and the draft's files all back (`ready`, #414).
+    public static func canSend(text: String, attachmentCount: Int, hasAudio: Bool = false, ready: Bool = true) -> Bool {
+        let hasContent = attachmentCount > 0 || hasAudio || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return ready && hasContent
     }
 
     /// The field after a sent message: the keyboard can put the sent text back when Send is tapped during an open
@@ -167,9 +136,56 @@ public enum ComposerSendRule {
             && fieldWords.dropLast() == messageWords.dropLast()
     }
 
-    /// The field when its text changes: emptied when the sent text came back within the window after the send.
-    public static func fieldOnChange(current: String, lastSent: String?, sentAt: Date?, now: Date) -> String {
-        guard let lastSent, let sentAt, now.timeIntervalSince(sentAt) <= returnWindow else { return current }
-        return isSentTextBack(current: current, sent: lastSent) ? "" : current
+    /// The field after a send that failed: the failed text goes back into an empty field; next to text typed since, both
+    /// stay, the failed text first (#328). Nothing the owner typed is overwritten.
+    public static func textAfterFailedSend(current: String, failed: String) -> String {
+        let typed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lost = failed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if typed.isEmpty { return failed }
+        if lost.isEmpty { return current }
+        return failed + "\n" + current
+    }
+}
+
+/// What the composer remembers of its last send, to tell the keyboard putting the sent text back from new typing.
+/// The keyboard puts it back in one edit into the emptied field (from empty to more than one character); typing comes
+/// one character at a time and is never taken for it, also when it is the start of the sent text (#328). The watch is
+/// open while the send is on its way and for `ComposerSendRule.returnWindow` after the tap and after the send ended.
+public struct SentTextEcho: Equatable, Sendable {
+    private var text: String?
+    private var since: Date?
+    private var sending = false
+
+    public init() {}
+
+    /// Send was tapped with `text` in the field.
+    public mutating func sent(_ text: String, at now: Date) {
+        self.text = text
+        since = now
+        sending = true
+    }
+
+    /// The send was accepted: the keyboard may still commit its suggestion, the window starts again.
+    public mutating func delivered(at now: Date) {
+        sending = false
+        since = now
+    }
+
+    /// The send failed and its text goes back into the field: that is no echo to remove.
+    public mutating func failed() {
+        text = nil
+        since = nil
+        sending = false
+    }
+
+    /// The field after its text changed from `old` to `new`: emptied only when the keyboard put the sent text (or what
+    /// it makes of it, `ComposerSendRule.isSentTextBack`) back in one jump while the watch is open.
+    public func field(old: String, new: String, now: Date) -> String {
+        guard let text, let since, sending || now.timeIntervalSince(since) <= ComposerSendRule.returnWindow else {
+            return new
+        }
+        let isJump = old.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && new.trimmingCharacters(in: .whitespacesAndNewlines).count > 1
+        return isJump && ComposerSendRule.isSentTextBack(current: new, sent: text) ? "" : new
     }
 }

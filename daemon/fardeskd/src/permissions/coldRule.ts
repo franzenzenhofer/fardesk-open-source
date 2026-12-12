@@ -3,6 +3,7 @@
 // subscription with a large limit never reaches, so the daemon asks the owner before it sends such a message.
 import type { SessionSummary } from "../contract/schema.js";
 import type { Config } from "../config/config.js";
+import { wholeMinutes } from "../core/elapsed.js";
 
 export type ColdLimits = Config["coldResume"];
 export type ColdFacts = Pick<SessionSummary, "contextTokens" | "cacheExpiresAt" | "lastTurnAt">;
@@ -12,6 +13,8 @@ export type Cold = { inactiveSince: number; contextTokens: number };
 export type ColdVerdict = "warm" | "small" | Cold;
 
 const MINUTE_MS = 60_000;
+const MINUTES_PER_HOUR = 60;
+const MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR;
 
 /**
  * Cold = the cache of the last turn has expired, the last turn is at least `afterMinutes` old, and the chat holds at least
@@ -25,17 +28,20 @@ export function coldVerdict(facts: ColdFacts, limits: ColdLimits, nowMs: number)
   return contextTokens < limits.minTokens ? "small" : { inactiveSince, contextTokens };
 }
 
-/** The idle time in words: "45 min", "3 h", "2 d". */
+/** The idle time in words, by the app's rule (whole units cut, days from 24 h): "45 min", "3 h", "2 d". */
 export function idleWords(inactiveSince: number, nowMs: number): string {
-  const minutes = Math.max(1, Math.round((nowMs - inactiveSince) / MINUTE_MS));
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.round(minutes / 60);
-  return hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} d`;
+  const minutes = wholeMinutes(nowMs - inactiveSince);
+  if (minutes < MINUTES_PER_HOUR) return `${minutes} min`;
+  if (minutes < MINUTES_PER_DAY) return `${Math.floor(minutes / MINUTES_PER_HOUR)} h`;
+  return `${Math.floor(minutes / MINUTES_PER_DAY)} d`;
 }
+
+/** From here the rounded thousands would read "1000k", so the words switch to millions (as in the app). */
+const THOUSANDS_BELOW = 999_500;
 
 /** The size in words: "950", "150k", "1.2M". */
 export function tokenWords(tokens: number): string {
   if (tokens < 1000) return String(tokens);
-  if (tokens < 1_000_000) return `${Math.round(tokens / 1000)}k`;
+  if (tokens < THOUSANDS_BELOW) return `${Math.round(tokens / 1000)}k`;
   return `${(tokens / 1_000_000).toFixed(1)}M`;
 }

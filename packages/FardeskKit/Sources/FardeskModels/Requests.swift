@@ -51,11 +51,15 @@ public struct ChatRequest: Codable, Sendable, Hashable {
 }
 
 /// Body that sends a prompt to the coordinator session.
+/// `clientMessageId` (optional, #325): the outbox id, the same on every try; a daemon that knows it runs a repeated id
+/// once, an older one ignores it.
 public struct CoordinatorRequest: Codable, Sendable, Hashable {
     public let prompt: String
+    public let clientMessageId: String?
 
-    public init(prompt: String) {
+    public init(prompt: String, clientMessageId: String? = nil) {
         self.prompt = prompt
+        self.clientMessageId = clientMessageId
     }
 }
 

@@ -9,13 +9,14 @@ import type { App } from "./context.js";
 import { parseBody, parseWith } from "./validate.js";
 
 const FILENAME_HEADER = "x-fardesk-filename";
-const telemetryQuerySchema = z.strictObject({
+// Query strings are read tolerantly (VERSIONING.md): a key a newer app adds is dropped, not refused (#307).
+const telemetryQuerySchema = z.object({
   since: z.iso.datetime().optional(),
   kind: z.enum(["error", "event"]).optional(),
   limit: z.coerce.number().int().min(1).max(MAX_TELEMETRY_LIMIT).default(DEFAULT_TELEMETRY_LIMIT),
 });
 
-const attachmentQuerySchema = z.strictObject({ path: z.string().min(1) });
+const attachmentQuerySchema = z.object({ path: z.string().min(1) });
 
 export function registerIntakeRoutes(app: App, services: Services): void {
   app.post("/v1/telemetry", async (c) => c.json(services.reportTelemetry((await parseBody(c, telemetryBatchSchema)).reports)));
