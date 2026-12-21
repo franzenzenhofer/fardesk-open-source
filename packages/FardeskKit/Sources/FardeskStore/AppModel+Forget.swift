@@ -36,11 +36,12 @@ extension AppModel {
         stepLogs = [:]
         startedSessions = [:]
         continuedChats = [:]
-        fixHelpers = [:]
+        repairs.forgetAll()
         pendingImageRequests = PendingImageRequests()
         browsed = [:]
         recentFolderAnswers = [:]
         machineUpdates = [:]
+        updateIntents = [:]
         repairingHooks = []
         updateRun = nil
         feeds.removeAll()
@@ -80,7 +81,7 @@ extension AppModel {
         stepLogs = stepLogs.filter { $0.key.machineID != machineID }
         startedSessions = startedSessions.filter { $0.key.machineID != machineID && $0.value.machineID != machineID }
         continuedChats = continuedChats.filter { $0.key.machineID != machineID }
-        fixHelpers = fixHelpers.filter { $0.key.machineID != machineID && $0.value.helper.machineID != machineID }
+        repairs.forget(machine: machineID)
         notices = notices.filter { !$0.key.belongs(to: machineID) }
         for scope in noticeClears.keys where scope.belongs(to: machineID) { noticeClears[scope]?.cancel() }
         noticeClears = noticeClears.filter { !$0.key.belongs(to: machineID) }
@@ -88,6 +89,7 @@ extension AppModel {
         pendingImageRequests.requests = pendingImageRequests.requests.filter { $0.key.machineID != machineID }
         recentFolderAnswers[machineID] = nil
         machineUpdates[machineID] = nil
+        updateIntents[machineID] = nil
         repairingHooks.remove(machineID)
         feeds.removeAll(on: machineID)
         dirtyFeeds = dirtyFeeds.filter { $0.machineID != machineID }

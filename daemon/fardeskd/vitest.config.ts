@@ -1,5 +1,3 @@
-import { realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { defineConfig } from "vitest/config";
 
 // Pragmatic floor: cannot regress far, but the last lines of glue are not chased.
@@ -10,12 +8,13 @@ const WORKERS = Math.max(1, Math.min(4, Number(process.env.FARDESK_TEST_WORKERS)
 
 export default defineConfig({
   test: {
-    // Every delivery (inbox socket, tmux, osascript) must stay inside the temp dir: see src/core/sandbox.ts.
+    // Every delivery (inbox socket, tmux, osascript) must stay inside the run's temp folder: see src/core/sandbox.ts.
+    // test/support/globalSetup.ts makes that folder and sets TMPDIR and FARDESK_TEST_SANDBOX to it (#439).
     // Test homes and folders live in the temp dir, which production treats as automation: point the automation
     // roots at a folder no test uses, so the suites see their sessions. src/agents/claude/sessions/automation.test.ts sets its own.
     // FARDESK_LABEL empty: a shell started by an owner's daemon inherits the daemon's label, and the updater would then
     // treat the test daemon as an install that can update itself (update.test.ts failed so on 2026-12-12).
-    env: { FARDESK_TEST_SANDBOX: realpathSync(tmpdir()), FARDESK_LABEL: "", FARDESK_AUTOMATION_ROOTS: "/fardesk-test-no-automation-root", CODEX_HOME: "/fardesk-test-no-codex-home", PI_CODING_AGENT_DIR: "/fardesk-test-no-pi-home", PI_CODING_AGENT_SESSION_DIR: "/fardesk-test-no-pi-home" },
+    env: { FARDESK_LABEL: "", FARDESK_AUTOMATION_ROOTS: "/fardesk-test-no-automation-root", CODEX_HOME: "/fardesk-test-no-codex-home", PI_CODING_AGENT_DIR: "/fardesk-test-no-pi-home", PI_CODING_AGENT_SESSION_DIR: "/fardesk-test-no-pi-home" },
     include: ["src/**/*.test.ts"],
     // Takes away the socket files of test tmux servers that are gone, before and after the run (EBADF of 2026-12-02).
     globalSetup: ["test/support/globalSetup.ts"],

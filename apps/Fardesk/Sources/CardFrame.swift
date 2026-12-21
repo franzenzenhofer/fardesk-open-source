@@ -87,7 +87,7 @@ struct CardStack: View {
         case .report:
             if let report { FailureWaysView(failure: report, look: .card, showsTryAgain: false) }
         case _ where button.focusesComposer:
-            FocusComposerButton(title: button.title, identifier: button.identifier)
+            FocusComposerButton(title: button.title, identifier: button.identifier, ref: ref, requestID: button.requestID)
         default:
             let busy = button.kind.pendingKeys.contains(where: gate.isChosen)
             CardChoiceButton(text: busy ? button.busyTitle ?? button.title : button.title, isBusy: busy, role: FardeskButtonRole(button.role)) {
@@ -150,14 +150,21 @@ final class ComposerFocus {
     func request() { requests += 1 }
 }
 
-/// "Chat about this" and "Tell Claude what to change": it puts the cursor in the composer, where the owner types.
+/// "Chat about this" and "Tell Claude what to change": it puts the cursor in the composer, where the owner types, and
+/// binds the card's request id as the chosen target, so the typed answer goes to exactly this card, not whichever is first.
 struct FocusComposerButton: View {
     @Environment(ComposerFocus.self) private var focus: ComposerFocus?
+    @Environment(AppModel.self) private var model
     let title: String
     let identifier: String
+    let ref: SessionRef
+    let requestID: String?
 
     var body: some View {
-        Button { focus?.request() } label: { ChoiceLabel(text: title, isBusy: false) }
+        Button {
+            model.feeds.chooseCard(requestID: requestID, for: ref)
+            focus?.request()
+        } label: { ChoiceLabel(text: title, isBusy: false) }
             .buttonStyle(.fardeskSecondary)
             .accessibilityIdentifier(identifier)
     }

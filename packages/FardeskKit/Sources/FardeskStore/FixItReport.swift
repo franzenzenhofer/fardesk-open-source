@@ -52,19 +52,35 @@ public struct FixItWatch: Equatable, Sendable {
 }
 
 extension AppModel {
-    /// Called after every session update: tells the stuck chats whose helper is done, then forgets the pair.
+    /// Called after every session update of a machine: moves on every repair whose helper runs there. A helper that waits
+    /// brings its choice to the device that asked (#564); a helper that is done hands over to the app's own check (#565).
     func reportFinishedFixes(on machineID: UUID) {
-        guard (try? state.machine(id: machineID))?.isOnline == true else { return }
-        for (stuck, watch) in fixHelpers where watch.helper.machineID == machineID {
-            var next = watch
+        guard machineAnswers(machineID) else { return }
+        for run in repairs.runs.values {
+            guard var watch = run.watch, watch.helper.machineID == machineID else { continue }
             let helper = (try? state.machine(id: machineID))?.sessions.first { $0.id == watch.helper.sessionID }
-            switch next.update(with: helper) {
+            followDecision(run, helper: watch.helper, status: helper?.status)
+            switch watch.update(with: helper) {
             case .wait:
-                fixHelpers[stuck] = next
-            case .report(let text):
-                fixHelpers[stuck] = nil
-                showNotice(ActionFeedback(text: text, state: .info, opens: watch.helper), in: .session(stuck))
+                repairs.setWatch(watch, for: run.id, run.target)
+            case .report(let line):
+                repairs.setWatch(nil, for: run.id, run.target)
+                Task { await verifyAfterHelper(run, said: line) }
             }
+        }
+    }
+
+    /// The helper waits for a permission, a question or a plan: the repair shows it where Fix it was tapped and loads the
+    /// helper's feed, so its request card answers there through the normal answer path; it works again: back to helping.
+    private func followDecision(_ run: RepairRun, helper: SessionRef, status: SessionStatus?) {
+        switch (run.phase, status) {
+        case (.helping, .waiting?):
+            repairs.set(.needsDecision(helper: helper), for: run.id, run.target)
+            Task { await openSession(helper) }
+        case (.needsDecision, .working?):
+            repairs.set(.helping(helper: helper), for: run.id, run.target)
+        default:
+            break
         }
     }
 }

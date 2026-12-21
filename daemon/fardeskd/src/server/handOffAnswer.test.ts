@@ -127,7 +127,7 @@ describe("a question that timed out", () => {
     expect(request).toMatchObject({ kind: "question", state: "terminal", typable: false });
     const response = await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/answer/${request.requestId}`, { option: "Tea" });
     expect(response.status).toBe(409);
-    expect(JSON.stringify(response.json)).toContain("at the computer");
+    expect(JSON.stringify(response.json)).toContain("Fix it");
     await sleep(100);
     expect(typedText()).toBe("");
   });
@@ -315,7 +315,7 @@ describe("a permission whose dialog is taller than the terminal (#254)", () => {
     const response = await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/permission/${request.requestId}`, { decision: "allow" });
     expect(response.status).toBe(409);
     expect(JSON.stringify(response.json)).toContain("taller than the terminal");
-    expect(JSON.stringify(response.json)).toContain("answer it at the computer");
+    expect(JSON.stringify(response.json)).toContain("tap Fix it to take the chat over");
     await sleep(100);
     expect(typedText()).toBe("");
   });

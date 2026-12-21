@@ -139,11 +139,11 @@ struct FailureReportTests {
     // MARK: The controls
 
     @Test func anOlderDaemonGetsTryAgainAndNoReport() {
-        #expect(FailureWays.ways(for: Self.failure(nil), report: nil) == [.tryAgain])
-        #expect(FailureWays.ways(for: Self.failure(), report: nil) == [.tryAgain, .report])
-        #expect(FailureWays.ways(for: Self.failure(), report: .sending) == [.tryAgain, .reporting])
-        #expect(FailureWays.ways(for: Self.failure(), report: .reported(nil)) == [.tryAgain, .reported])
-        #expect(FailureWays.ways(for: Self.failure(), report: .kept) == [.tryAgain, .kept])
+        #expect(FailureWays.ways(for: Self.failure(nil), report: nil) == [.tryAgain, .fixIt])
+        #expect(FailureWays.ways(for: Self.failure(), report: nil) == [.tryAgain, .fixIt, .report])
+        #expect(FailureWays.ways(for: Self.failure(), report: .sending) == [.tryAgain, .fixIt, .reporting])
+        #expect(FailureWays.ways(for: Self.failure(), report: .reported(nil)) == [.tryAgain, .fixIt, .reported])
+        #expect(FailureWays.ways(for: Self.failure(), report: .kept) == [.tryAgain, .fixIt, .kept])
         #expect(FailureWay.report.title == "Report to the Coordinator" && FailureWay.reported.title == "Reported")
         for way in [FailureWay.report, .reporting, .reported, .kept] { #expect(way.symbol == CoordinatorPresentation.symbol) }
         #expect(!FailureWay.reported.acts && !FailureWay.kept.acts && FailureWay.report.acts)
@@ -177,7 +177,7 @@ struct FailureReportTests {
         defer { model.endDemo() }
         let (_, failure) = try await failedStart(model, on: studio)
         #expect(failure.failureId == DemoTrouble.startFailureId && failure.surface == .newChat && failure.machineID == studio)
-        #expect(model.failureWays(for: failure) == [.tryAgain, .report])
+        #expect(model.failureWays(for: failure) == [.tryAgain, .fixIt, .report])
         let starts = calls.count("new")
         // The demo's Coordinator keeps no failure records (no feature "failure-records"): the report goes to a helper chat on the Studio.
         guard case .reported(let helper?)? = await model.reportFailure(failure) else {
@@ -185,7 +185,7 @@ struct FailureReportTests {
             return
         }
         #expect(helper.machineID == studio && calls.count("new") == starts + 1)
-        #expect(model.failureWays(for: failure) == [.tryAgain, .reported])
+        #expect(model.failureWays(for: failure) == [.tryAgain, .fixIt, .reported])
         #expect(model.reportedChat(for: failure) == helper)
         #expect(await model.reportFailure(failure) == .reported(helper))
         #expect(calls.count("new") == starts + 1, "a second tap sends nothing")
@@ -201,7 +201,7 @@ struct FailureReportTests {
         let starts = calls.count("new")
         model.markOffline(studio)
         #expect(await model.reportFailure(failure) == .kept)
-        #expect(model.failureWays(for: failure) == [.tryAgain, .kept] && calls.count("new") == starts)
+        #expect(model.failureWays(for: failure) == [.tryAgain, .fixIt, .kept] && calls.count("new") == starts)
         #expect(model.configuration.cache.loadFailureReports().kept.map(\.failure.id) == [failure.id], "kept on disk")
         // Later: the Studio's live connection says hello again.
         let world = try #require(model.demo)
@@ -215,7 +215,7 @@ struct FailureReportTests {
         let (model, studio, calls) = try await demo()
         defer { model.endDemo() }
         let failure = model.failureContext(failureId: nil, machineID: studio, action: "load the chat", surface: .step, chat: nil, reason: "x") {}
-        #expect(model.failureWays(for: failure) == [.tryAgain])
+        #expect(model.failureWays(for: failure) == [.tryAgain, .fixIt])
         #expect(await model.reportFailure(failure) == nil && calls.count("new") == 0)
     }
 }

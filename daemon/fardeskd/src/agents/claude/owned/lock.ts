@@ -3,12 +3,14 @@ import { startedBefore } from "../foreign/processIdentity.js";
 import { terminate } from "../foreign/terminate.js";
 import { pollUntil } from "../foreign/timing.js";
 import { readClaudeRegistry, type LiveProcess } from "../sessions/claudeRegistry.js";
+import { isLiveClaudeProcess } from "../sessions/processFit.js";
 import { isProcessAlive } from "../../../core/processes.js";
 
 export type KillTiming = { timeoutMs: number; pollMs: number };
 
-export function liveHolders(claudeHome: string, sessionId: string): LiveProcess[] {
-  return readClaudeRegistry(claudeHome).processes.filter((process) => process.sessionId === sessionId);
+/** The processes that hold a session: the same liveness rule as the chat list, so list and takeover always agree (#445). */
+export function liveHolders(claudeHome: string, sessionId: string, isGenuine: (process: LiveProcess) => boolean = isLiveClaudeProcess): LiveProcess[] {
+  return readClaudeRegistry(claudeHome, undefined, isGenuine).processes.filter((process) => process.sessionId === sessionId);
 }
 
 export async function waitForRelease(claudeHome: string, sessionId: string, kill: KillTiming): Promise<void> {

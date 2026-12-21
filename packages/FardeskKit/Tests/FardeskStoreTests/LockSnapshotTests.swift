@@ -1,4 +1,6 @@
+import FardeskFixtures
 import FardeskModels
+import FardeskTestDaemon
 import Foundation
 import Testing
 @testable import FardeskStore
@@ -38,7 +40,7 @@ struct LockSnapshotTests {
     }
 
     @Test func storeSavesOnlyChanges() throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "lock-\(UUID().uuidString)")
+        let directory = TestRunFolder.path("lock-")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let store = LockSnapshotStore(directory: directory)
         #expect(store.read() == nil)
@@ -51,6 +53,7 @@ struct LockSnapshotTests {
 
     /// The notification extension reads the snapshot from the shared keychain (it has no App Group): same rules as the file.
     @Test func keychainStoreSavesOnlyChangesAndReadsBack() throws {
+        try TestKeychain.requireReachable()
         let item = SharedKeychainItem(service: "fardesk.test.lock-\(UUID().uuidString)", account: "snapshot")
         defer { item.remove() }
         let store = LockSnapshotStore(keychain: item)
@@ -67,9 +70,10 @@ struct LockSnapshotTests {
     /// #333: the widgets and the notification extension ask the store. No snapshot: never locked by the app, so not
     /// locked. A snapshot that is there but cannot be read: locked, the safe side of an unknown lock.
     @Test func anUnreadableSnapshotCountsAsLockedAndAMissingOneAsOpen() throws {
+        try TestKeychain.requireReachable()
         let item = SharedKeychainItem(service: "fardesk.test.lock-\(UUID().uuidString)", account: "snapshot")
         defer { item.remove() }
-        let directory = FileManager.default.temporaryDirectory.appending(path: "lock-\(UUID().uuidString)")
+        let directory = TestRunFolder.path("lock-")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let now = left.addingTimeInterval(10)
         for (store, spoil) in [
@@ -89,7 +93,7 @@ struct LockSnapshotTests {
 
     /// #333: a store that cannot be written is reported and does not stop the others.
     @Test func aFailedSaveIsReportedAndTheOtherStoresStillGetTheSnapshot() throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: "lock-\(UUID().uuidString)")
+        let root = TestRunFolder.path("lock-")
         let good = root.appending(path: "good")
         try FileManager.default.createDirectory(at: good, withIntermediateDirectories: true)
         let missingFolder = LockSnapshotStore(directory: root.appending(path: "not-there"))

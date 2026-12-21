@@ -50,6 +50,10 @@ public struct AppModelConfiguration: Sendable {
     public let drafts: (any DraftFiles)?
     /// Where the messages no computer took yet are kept across a restart (#261; nil: only in memory while the app runs).
     public let outbox: (any DraftFiles)?
+    /// The kind of device this app runs on, for the repair instruction (#560); the iOS app says `tablet` on an iPad.
+    public let devicePlatform: DevicePlatform
+    /// This device's own tailnet addresses: a Mac that is the affected computer is at it (`InitiatingDevice`).
+    public let ownAddresses: @Sendable () -> Set<String>
 
     public init(
         machinesFile: MachineListFile,
@@ -76,8 +80,12 @@ public struct AppModelConfiguration: Sendable {
         firstPageRows: Int = AppModelConfiguration.defaultFirstPageRows,
         connectivityBannerTiming: SpinnerTiming = ConnectivityBannerClock.standard,
         drafts: (any DraftFiles)? = nil,
-        outbox: (any DraftFiles)? = nil
+        outbox: (any DraftFiles)? = nil,
+        devicePlatform: DevicePlatform = .current,
+        ownAddresses: @escaping @Sendable () -> Set<String> = TailscaleInterface.addresses
     ) {
+        self.devicePlatform = devicePlatform
+        self.ownAddresses = ownAddresses
         self.drafts = drafts
         self.outbox = outbox
         self.connectivityBannerTiming = connectivityBannerTiming

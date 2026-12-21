@@ -67,6 +67,7 @@ extension AppModel {
     public func act(_ way: FailureWay, on failure: FailureContext) -> SessionRef? {
         switch way {
         case .tryAgain: tryAgain(failure)
+        case .fixIt: fix(failure)
         case .report: Task { await reportFailure(failure) }
         case .reported: return reportedChat(for: failure)
         case .reporting, .kept: break
@@ -164,13 +165,13 @@ extension AppModel {
         do {
             switch route {
             case .coordinator(let machineID):
-                let text = FailureReportText.text(failure, forCoordinator: true, app: identity, tappedAt: tappedAt, keptUntil: keptUntil)
+                let text = FailureReportText.text(failure, forCoordinator: true, app: identity, tappedAt: tappedAt, keptUntil: keptUntil, initiator: initiator(for: failure.machineID))
                 let result = try await service(forMachine: machineID).askCoordinator(prompt: text)
                 if machineID == hubMachineID { noteCoordinatorStarted(result.sessionId) }
                 recordEvent("report", "report sent to the coordinator", machineID: machineID, since: started)
                 return SessionRef(machineID: machineID, sessionID: result.sessionId)
             case .helperChat(let machineID):
-                let text = FailureReportText.text(failure, forCoordinator: false, app: identity, tappedAt: tappedAt, keptUntil: keptUntil)
+                let text = FailureReportText.text(failure, forCoordinator: false, app: identity, tappedAt: tappedAt, keptUntil: keptUntil, initiator: initiator(for: failure.machineID))
                 // The home folder: the failure may be the chat's own folder.
                 let request = NewSessionRequest(cwd: "~", prompt: text, worktree: false, model: nil)
                 let result = try await service(forMachine: machineID).newSession(request)

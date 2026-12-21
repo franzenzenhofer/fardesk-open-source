@@ -16,6 +16,6 @@ public struct MachineHealthPresentation: Equatable, Sendable {
         guard hooksLine != nil || unreadableLine != nil else { return nil }
     }
 
-    /// Only missing hooks can be repaired from the phone.
-    public var offersRepair: Bool { hooksLine != nil }
+    /// Both missing hooks and unreadable sessions can be repaired through Fix it.
+    public var offersRepair: Bool { hooksLine != nil || unreadableLine != nil }
 }

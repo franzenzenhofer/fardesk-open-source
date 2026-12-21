@@ -87,6 +87,22 @@ describe("resume, clear, compact and end", () => {
   });
 });
 
+describe("take_over_session", () => {
+  it("takes over the named session on the named machine and returns the session id that continues", async () => {
+    const { config, services } = suite.pair.local;
+    const taken: string[] = [];
+    const backend = createCoordinatorBackend(config, { ...services, takeover: (sessionId) => { taken.push(sessionId); return Promise.resolve({ sessionId: "continues-here" }); } }, () => null);
+    const result = await runTool(backend, "take_over_session", { machine: LOCAL_NAME, sessionId: "the-blocked-chat" });
+    expect(result).toEqual({ text: "took over - session continues-here", isError: false });
+    expect(taken).toEqual(["the-blocked-chat"]);
+  });
+
+  it("refuses an unknown machine, naming it, and an unlinked machine", async () => {
+    expect(await runTool(suite.backend, "take_over_session", { machine: "no-such-machine", sessionId: "x" })).toMatchObject({ isError: true, text: expect.stringContaining("unknown machine") as string });
+    expect(await runTool(suite.backend, "take_over_session", { machine: UNLINKED_NAME, sessionId: "x" })).toMatchObject({ isError: true, text: expect.stringContaining("not linked") as string });
+  });
+});
+
 describe("GET /v1/sessions?scope=all", () => {
   it("returns the full store for scope=all, the client list by default, and rejects other scopes", async () => {
     const all = await suite.pair.peer.call("GET", "/v1/sessions?scope=all");

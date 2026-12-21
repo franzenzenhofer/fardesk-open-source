@@ -21,7 +21,7 @@ public enum ParsedMarkdown: Equatable, Sendable {
     /// Inline markdown with the line breaks as written; text that does not parse stays as it is.
     public static func inline(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        return Linkify.link((try? AttributedString(markdown: text, options: options)) ?? AttributedString(text))
     }
 
     /// `inline` on the global executor, for a view that shows one text (the select-text sheet).

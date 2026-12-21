@@ -215,11 +215,29 @@ public final class TestDaemon: @unchecked Sendable {
 
 /// Removes a test's temp folder at the end of its scope. A folder that is already gone is fine (a second stop); a
 /// removal that fails is said on stderr and does not fail the test: the folder is only left behind in /tmp.
+/// Folders inside are made writable for the owner first: tests that check a failed write leave read-only folders
+/// (mode 0o500), and those made every removal fail with "Operation not permitted" (#439).
 public func removeTemporaryDirectory(_ directory: URL) {
     guard FileManager.default.fileExists(atPath: directory.path) else { return }
     do {
+        try makeFoldersWritable(in: directory)
         try FileManager.default.removeItem(at: directory)
     } catch {
         FileHandle.standardError.write(Data("test support: could not remove \(directory.path): \(error)\n".utf8))
+    }
+}
+
+/// Adds owner read, write and search to `directory` and every folder below it (never follows a link).
+private func makeFoldersWritable(in directory: URL) throws {
+    let ownerAll: Int = 0o700
+    var folders = [directory.path]
+    while let folder = folders.popLast() {
+        let attributes = try FileManager.default.attributesOfItem(atPath: folder)
+        guard attributes[.type] as? FileAttributeType == .typeDirectory else { continue }
+        let mode = (attributes[.posixPermissions] as? Int) ?? 0
+        if mode & ownerAll != ownerAll {
+            try FileManager.default.setAttributes([.posixPermissions: mode | ownerAll], ofItemAtPath: folder)
+        }
+        folders += try FileManager.default.contentsOfDirectory(atPath: folder).map { "\(folder)/\($0)" }
     }
 }

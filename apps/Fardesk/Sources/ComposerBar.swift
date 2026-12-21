@@ -39,24 +39,63 @@ struct ComposerBar: View {
     }
 
     private var field: some View {
-        // Reads only the box's own-answer target, never its feed: a streamed row does not run this body again.
-        let target = model.feeds.box(for: ref).ownAnswer
+        // Reads only the box's own-answer target and its label, never its feed: a streamed row does not run this body again.
+        let box = model.feeds.box(for: ref)
+        let target = box.ownAnswer
+        let chosenEnded = box.chosenCardEnded
         // What is typed and attached stays as the chat's draft (#194); a new chat's goes along when it moves to another id.
-        return MessageField(placeholder: target?.placeholder ?? "Reply...", draftKey: model.draftKey(for: ref)) { message in
-            await send(message, ownAnswer: target)
+        return VStack(alignment: .leading, spacing: 8) {
+            if chosenEnded {
+                targetLine(CardWords.chosenCardEnded)
+            } else if let label = box.ownAnswerLabel {
+                targetLine("\(CardWords.answering): \(label)")
+            }
+            MessageField(placeholder: target?.placeholder ?? "Reply...", draftKey: model.draftKey(for: ref)) { message in
+                await send(message, ownAnswer: target, chosenEnded: chosenEnded)
+            }
         }
+    }
+
+    /// The line above the field naming what the typed answer goes to, and the one escape hatch out of it: make the draft
+    /// a separate message when the card cannot take it (#546, #549).
+    private func targetLine(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(text).font(.footnote).foregroundStyle(.secondary).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+            Button(CardWords.sendAsMessage) { model.feeds.sendAsMessage(for: ref) }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.primary)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("send-as-message")
+        }
+        .accessibilityIdentifier("answer-target")
     }
 
     /// The message goes where the chat is: as the own answer of the open card, into a resumed chat, or as a reply. The
     /// app lock's send gate is asked on every path (`sendComposed`, #331).
-    private func send(_ message: ComposerMessage, ownAnswer: OwnAnswer?) async -> Bool {
+    private func send(_ message: ComposerMessage, ownAnswer: OwnAnswer?, chosenEnded: Bool) async -> Bool {
         voice.stop()
         let stopped = if case .resume = mode { true } else { false }
-        let target = ComposerTarget(ref: ref, stopped: stopped, ownAnswer: ownAnswer)
-        let result = await model.sendComposed(message.outgoing, to: target, gate: BiometricGate.confirm)
-        // The Coordinator's screen stays: it shows the Coordinator's chat, also under the id a /clear gave it (#246).
-        if case .cleared(let fresh) = result, !model.isCoordinator(ref) { coordinator.selection = fresh }
-        return result != .failed
+        let target = ComposerTarget(ref: ref, stopped: stopped, ownAnswer: ownAnswer, chosenCardEnded: chosenEnded)
+        // The quote above the field goes in front of the words (#448); it is read before anything awaits.
+        let key = model.draftKey(for: ref)
+        let outgoing = model.quoting(message.outgoing, in: key)
+        let result = await model.sendComposed(outgoing, to: target, gate: BiometricGate.confirm)
+        switch result {
+        case .sent:
+            model.quoteSent(in: key)
+        case .cleared(let fresh):
+            model.quoteSent(in: key)
+            // The Coordinator's screen stays: it shows the Coordinator's chat, also under the id a /clear gave it (#246).
+            if !model.isCoordinator(ref) { coordinator.selection = fresh }
+        case .blockedByAttachments:
+            model.tell(CardWords.answerCannotCarryAttachments, failed: true, in: .session(ref))
+        case .chosenCardEnded:
+            model.tell(CardWords.chosenCardEnded, failed: true, in: .session(ref))
+        case .failed:
+            break
+        }
+        if case .cleared = result { return true }
+        return result == .sent
     }
 
     private func takeoverButton(_ label: String) -> some View {

@@ -35,13 +35,11 @@ public struct PermissionPresentation: Equatable, Sendable {
     public let cardTitle: String
     public let summary: String
     public let cwdLabel: String
-    public let requiresConfirmation: Bool
 
     public init(permission: PermissionActivity) {
         cardTitle = permission.plan == nil ? Self.cardTitle(tool: permission.tool) : CardWords.readyToCode
         summary = permission.summary.isEmpty ? permission.title : permission.summary
         cwdLabel = FolderLabel.shortened(permission.cwd)
-        requiresConfirmation = SessionAction.decide(.allow, on: permission).requiresConfirmation
     }
 
     private static func cardTitle(tool: String) -> String {

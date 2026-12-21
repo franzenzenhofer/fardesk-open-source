@@ -28,7 +28,7 @@ struct DemoLimitsAndSwipeTests {
     }
 
     @Test func theDemoIsReadOnly() throws {
-        let demo = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+        let demo = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
         defer { demo.endDemo() }
         for feature in AppFeature.allCases { #expect(!demo.isAvailable(feature)) }
         #expect(!demo.isAvailable(.coordinator) && !demo.isAvailable(.logOut) && !demo.isAvailable(.addMachine))
@@ -37,7 +37,7 @@ struct DemoLimitsAndSwipeTests {
     }
 
     @Test func onlyTheFlowTourFlagLetsTheDemoAct() throws {
-        let demo = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+        let demo = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
         defer { demo.endDemo() }
         #expect(!demo.demoActionsAllowed)
         demo.demoActionsAllowed = true
@@ -45,7 +45,7 @@ struct DemoLimitsAndSwipeTests {
     }
 
     @Test func everyListedDemoControlIsGreyedAndGuardedInItsSourceFile() throws {
-        let demo = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+        let demo = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
         defer { demo.endDemo() }
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<5 { root.deleteLastPathComponent() }
@@ -66,7 +66,7 @@ struct DemoLimitsAndSwipeTests {
     }
 
     @Test func aRealModelHasEveryFeature() throws {
-        let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+        let model = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
         defer { model.endDemo() }
         model.demo = nil
         for feature in AppFeature.allCases { #expect(model.isAvailable(feature)) }

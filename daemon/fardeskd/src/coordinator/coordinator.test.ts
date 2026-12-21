@@ -142,6 +142,7 @@ describe("the MCP tools", () => {
       "resume_session",
       "clear_session",
       "compact_session",
+      "take_over_session",
       "end_session",
       "set_session_image", "set_session_emoji",
       "clear_session_image",

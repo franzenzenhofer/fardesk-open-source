@@ -1,0 +1,29 @@
+
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Haiku 5.5 · Claude API
+ ▝▝   ▝▝   ~/projects/kettle
+
+
+❯ Use the AskUserQuestion tool now, once, with one question: header 'Kettle', question 'Which tea
+  should the kettle brew for the morning meeting?', options 'Green tea' and 'Black tea'. Do nothing
+  else.
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Kettle
+
+  Which tea should the kettle brew for the morning meeting?
+    1. Green tea
+       Brew green tea for the morning meeting.
+    2. Black tea
+       Brew black tea for the morning meeting.
+  ❯ 3. Type something else
+
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in your editor · esc to cancel

@@ -356,6 +356,16 @@ function askOpening(options: BrokerOptions, input: AskInput): Opening {
   return { sessionId, toolName, toolInput, shape: terminalShapeOf(toolName, toolInput), build, waitMs, handsOff: input.fallback !== "none" };
 }
 
+/**
+ * A request that arrives again (the same tool, the same input) while its earlier copy waits at the computer: the earlier
+ * copy is not on the screen any more (Claude Code drew the dialog anew), so it ends as expired and the phone answers only
+ * the newest (#444). A request still waiting for the phone is left alone: its hook is held and answers it.
+ */
+function supersedeHandedOff(ledger: Ledger, input: AskInput): void {
+  const same = (entry: Entry): boolean => isHandedOff(entry) && entry.toolName === input.toolName && isDeepStrictEqual(entry.toolInput, input.toolInput);
+  for (const entry of ledger.entriesOf(input.sessionId).filter(same)) ledger.finish(entry, EXPIRED);
+}
+
 function dialogOpening(options: BrokerOptions, input: DialogInput): Opening {
   const build = (requestId: string): BrokerActivity => buildDialogActivity(input, requestId, options.now().toISOString());
   return { sessionId: input.sessionId, toolName: "", toolInput: null, shape: null, build, waitMs: null, handsOff: false };
@@ -535,7 +545,10 @@ function restoreKept(ledger: Ledger, store: RequestStore | undefined, stillWaits
 export function createBroker(options: BrokerOptions): Broker {
   const ledger = createLedger(options.bus, options.store);
   return {
-    ask: (input): AskHandle => startRequest(ledger, options, askOpening(options, input)),
+    ask: (input): AskHandle => {
+      supersedeHandedOff(ledger, input);
+      return startRequest(ledger, options, askOpening(options, input));
+    },
     ...dialogMethods(ledger, options),
     ...answerMethods(ledger),
     ...endMethods(ledger),

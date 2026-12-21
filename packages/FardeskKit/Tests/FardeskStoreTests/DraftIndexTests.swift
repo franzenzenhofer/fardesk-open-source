@@ -54,6 +54,36 @@ struct DraftIndexTests {
         #expect(index.entry(Self.key("big"))?.files.isEmpty == true, "the text stays even past the limit")
     }
 
+    @Test func aShortenedDraftReportsTheAttachmentsItLeavesOutInTheirOrder() {
+        var index = DraftIndex()
+        let first = Self.record(100)
+        let second = Self.record(100)
+        index.put(Self.entry(Self.key("big"), text: "x", files: [first, second], at: 1))
+        let trim = index.trim(limit: 50)
+        #expect(trim?.key == Self.key("big"), "it names the draft it shortened")
+        #expect(trim?.files == [first, second], "newest first out, reported in the draft's order")
+        #expect(index.entry(Self.key("big"))?.files.isEmpty == true)
+        #expect(index.trim(limit: 50) == nil, "nothing more to report")
+    }
+
+    @Test func theReportNamesTheDraftThatWasShortenedAndNotTheOneThatWentWholly() {
+        var index = DraftIndex()
+        index.put(Self.entry(Self.key("old"), files: [Self.record(10)], at: 1))
+        let first = Self.record(100)
+        let second = Self.record(100)
+        index.put(Self.entry(Self.key("big"), files: [first, second], at: 2))
+        let trim = index.trim(limit: 150)
+        #expect(!index.contains(Self.key("old")), "the older draft went whole")
+        #expect(trim?.key == Self.key("big") && trim?.files == [second])
+    }
+
+    @Test func aDraftThatFitsReportsNothing() {
+        var index = DraftIndex()
+        index.put(Self.entry(Self.key("small"), files: [Self.record(100)], at: 1))
+        #expect(index.trim(limit: 150) == nil, "nothing was left out")
+        #expect(index.entry(Self.key("small"))?.files.count == 1)
+    }
+
     @Test func aMovedDraftReplacesTheOneThereAndKeepsItsAge() {
         var index = DraftIndex()
         index.put(Self.entry(Self.key("start"), text: "typed", at: 5))

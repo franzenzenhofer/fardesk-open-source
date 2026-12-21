@@ -10,6 +10,9 @@ struct DemoMachineService: FardeskService {
     let world: DemoWorld
     let machineKey: String
 
+    /// The demo never keeps a message for a busy chat.
+    func queuedMessageStatus(sessionID: String, clientMessageId: String) async throws -> QueuedMessageStatus? { nil }
+
     // MARK: Reading
 
     func machine() async throws -> Machine { try world.machineInfo(machineKey) }

@@ -1,11 +1,12 @@
 import CoreGraphics
 import FardeskStore
+import FardeskTestDaemon
 import Foundation
 import Testing
 
 struct SentPictureKeyTests {
     private func pictures() -> AttachmentPictures {
-        AttachmentPictures(folder: URL.temporaryDirectory.appending(path: "sent-pictures-\(UUID().uuidString)", directoryHint: .isDirectory))
+        AttachmentPictures(folder: TestRunFolder.path("sent-pictures-"))
     }
 
     private func smallImage() throws -> CGImage {

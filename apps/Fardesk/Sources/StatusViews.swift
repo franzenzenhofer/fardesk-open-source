@@ -86,6 +86,9 @@ private struct NoticeLine: View {
             // A failure of a computer: Try again, and Report when it was recorded.
             if notice.state == .failed, let failure = notice.failure {
                 FailureWaysView(failure: failure) { model.dismissNotice(in: scope) }
+            } else if notice.state == .failed, let target = notice.repair {
+                // A local failure with no computer record still offers Fix it (#559).
+                RepairButton(target: target)
             }
         }
     }

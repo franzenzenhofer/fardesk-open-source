@@ -34,8 +34,16 @@ struct MessageField: View {
             if !isReady {
                 Text(DraftRestoreWords.loading).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("draft-loading")
             }
+            if field.contents.isImporting {
+                Text("Preparing...").font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("attachment-preparing")
+            }
             if let message = field.notice {
                 Text(message).font(.footnote).foregroundStyle(StateColor.broken).accessibilityIdentifier("attachment-error")
+            }
+            // The size limit shortened this draft (#532): what is not kept is named while the field still holds it.
+            if let draftKey, let omitted = model.drafts.omittedWarning(draftKey) {
+                Text(omitted).font(.footnote).foregroundStyle(StateColor.broken)
+                    .accessibilityIdentifier("draft-omitted-files")
             }
             #if os(iOS)
             if let message = voice.errorMessage { Text(message).font(.footnote).foregroundStyle(StateColor.broken) }
@@ -56,9 +64,18 @@ struct MessageField: View {
         }
         .keepsDraft(draftKey, field: $field, focused: $isFocused)
         .composerDemoPictures($field, isFocused: isFocused)
-        .onChange(of: draftKey, initial: true) { showing.key = draftKey }
-        .onDisappear { showing.key = nil }
+        .onChange(of: draftKey, initial: true) {
+            showing.key = draftKey
+            // The field moved to another chat: every picker read still running is cancelled; its late result is dropped
+            // when it ends, never placed in the next chat's draft (#548).
+            field.contents.cancelImports()
+        }
+        .onDisappear {
+            showing.key = nil
+            field.contents.cancelImports()
+        }
         #if os(iOS)
+        .keepsScreenAwake(.dictation, when: voice.isActive)
         .onChange(of: reader.listenRequests) { startRecording() }
         .onChange(of: voice.endedByItself) { _, ended in if ended { finishRecording(.edit) } }
         .onChange(of: AppServices.shared.voiceBlockedByLock) { _, blocked in
@@ -74,7 +91,9 @@ struct MessageField: View {
                 remainingSlots: field.contents.attachments.remainingSlots,
                 onAddImages: { add(pictures: $0) },
                 onAddFiles: { add(files: $0) },
-                onError: { field.notice = $0 }
+                onError: { field.notice = $0 },
+                beginImport: { field.contents.beginImport(for: draftKey) },
+                endImport: { field.contents.endImport($0, current: showing.key) }
             )
             HStack(alignment: .center) {
                 // SwiftUI grows the field by itself; a typed change that adds or takes a line animates with the state

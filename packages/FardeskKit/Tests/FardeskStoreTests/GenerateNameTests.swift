@@ -1,4 +1,5 @@
 import FardeskDemo
+import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
 import Foundation
@@ -8,7 +9,7 @@ import Testing
 /// machines it gives the chat a "project: current task" name that the list shows right after.
 @MainActor
 struct GenerateNameTests {
-    private func demoModel() throws -> AppModel { AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20))) }
+    private func demoModel() throws -> AppModel { AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20))) }
 
     @Test func theDemoNamesAChatProjectColonTaskAndTheListShowsIt() async throws {
         try await withDemoChat { model, ref in

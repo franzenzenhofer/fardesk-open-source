@@ -52,6 +52,11 @@ public struct PendingMessage: Identifiable, Sendable {
     public internal(set) var lastAttemptAt: Date?
     /// When this app learnt that the computer took it (its answer to the send arrived); nil before that.
     public internal(set) var computerTookItAt: Date?
+    /// When this app last asked the computer what became of this message at one check (feature `queued-watch`).
+    public internal(set) var watchAskedAt: Date?
+    /// The computer answered with a state when asked: it watches the message itself, so only the ceiling of `SentWatchdog`
+    /// applies and no guess by time.
+    public internal(set) var computerWatches = false
     /// How the last attempt that did not get through ended; nil when none failed.
     public internal(set) var lastFailure: SendFailure?
     /// The computer's failure behind "Not sent", for its Report; nil in every other state.
@@ -256,12 +261,6 @@ public struct Outbox: Sendable {
     /// The transcript row a message of this outbox became, once it arrived.
     public func rowID(ofMessage id: UUID) -> String? {
         records.first { $0.value.messageID == id }?.key
-    }
-
-    /// Reload chat: drops the bubbles of messages the computer already took (sent or delivered); the fresh page shows
-    /// them as real rows. Queued and failed ones stay, they have not left this device.
-    public mutating func dropSent(for ref: SessionRef) {
-        messages.removeAll { $0.ref == ref && ($0.state == .sent || $0.state == .delivered) }
     }
 
     public mutating func remove(_ id: UUID) {

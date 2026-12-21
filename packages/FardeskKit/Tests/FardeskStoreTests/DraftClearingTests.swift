@@ -1,6 +1,7 @@
 import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
+import FardeskTestDaemon
 import Foundation
 import Testing
 
@@ -149,6 +150,48 @@ struct DraftClearingTests {
         try await withStudioDraft { model, ref, _ in
             let taken = await model.sendOwnAnswer(.plan(requestID: "r1"), text: "unsent words", in: ref)
             #expect(!taken && model.drafts.text(DraftKey(ref)) == "unsent words")
+        }
+    }
+
+    @Test func anOwnAnswerTheComputerTookKeepsANewerDraftWithItsFile() async throws {
+        try await DialogTests().withModel(answering: { _ in
+            Thread.sleep(forTimeInterval: 0.4)
+            return DialogTests.accepted
+        }) { model, _, ref in
+            let key = model.draftKey(for: ref)
+            let newer = Self.picture
+            // The owner sends the answer, then types a new draft and adds a file while it is in flight.
+            let call = Task { await model.sendOwnAnswer(.plan(requestID: "r1"), text: "old words", in: ref) }
+            try await Task.sleep(for: .milliseconds(100))
+            model.drafts.keep(ComposerDraft(text: "new words", attachments: [newer]), for: key)
+            let taken = await call.value
+            #expect(taken, "the computer took the answer")
+            #expect(model.drafts.text(key) == "new words", "the newer draft stays")
+            #expect(model.drafts.fileIDs(key) == [newer.id], "its file stays")
+        }
+    }
+
+    @Test func anOwnAnswerTheComputerTookWithNothingNewerLeavesNoDraft() async throws {
+        try await DialogTests().withModel { model, _, ref in
+            let key = model.draftKey(for: ref)
+            model.drafts.keep(ComposerDraft(text: "old words"), for: key)
+            let taken = await model.sendOwnAnswer(.plan(requestID: "r1"), text: "old words", in: ref)
+            #expect(taken && !model.drafts.hasDraft(key), "an answer with nothing typed after it leaves no draft")
+        }
+    }
+
+    @Test func aRefusedOwnAnswerRetainsTheSubmittedWork() async throws {
+        try await DialogTests().withModel(answering: { request in
+            if request.path.hasSuffix("/permission/r1") {
+                return LocalHTTPResponse(status: "400 Bad Request", body: Data(#"{"error":{"code":"invalid_request","message":"refused"}}"#.utf8))
+            }
+            return DialogTests.accepted
+        }) { model, _, ref in
+            let key = model.draftKey(for: ref)
+            model.drafts.keep(ComposerDraft(text: "old words"), for: key)
+            let taken = await model.sendOwnAnswer(.plan(requestID: "r1"), text: "old words", in: ref)
+            #expect(!taken, "the computer refused")
+            #expect(model.drafts.text(key) == "old words", "a refusal keeps the submitted work")
         }
     }
 

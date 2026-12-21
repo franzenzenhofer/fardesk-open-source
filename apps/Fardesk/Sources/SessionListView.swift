@@ -20,6 +20,10 @@ struct SessionListView: View {
     /// keeps its filter and its scroll place while a search is on.
     @State private var search: ChatSearch?
 
+    /// What the field is: no field before this list made one, the search itself, or an index that did not open, which is
+    /// said with a retry instead of a field that swallows typing (#534).
+    private var searchField: SearchFieldState { .of(searchFeed, search) }
+
     /// The Claude homes to filter by; empty (no filter shown) while no machine has more than one home.
     private var filterGroups: [ListFilterGroup] { ListFilters.groups(machines: model.state.machines) }
 
@@ -106,7 +110,7 @@ struct SessionListView: View {
         }
         // The system search field in the navigation bar's drawer: it hides as the list scrolls, a pull back to the top
         // shows it, and a further pull reloads (the refresh below). No pull gesture of our own (round 13, decision 6).
-        .chatSearchField(search, hidesWhenScrolled: true)
+        .chatSearchField(searchField, hidesWhenScrolled: true)
         .refreshable { await model.refresh() }
         .overlay { if let search { ChatSearchResults(search: search, selection: selection, rowValues: rowValues) } }
         .safeAreaInset(edge: .bottom) { NewSessionButton() }

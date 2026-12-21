@@ -6,7 +6,7 @@ import { expectApiKilled, expectApiOk } from "../../test/support/apiAssert.js";
 import { startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { makeTempDir, sleep, waitUntil } from "../../test/support/env.js";
-import { CLAUDE_HOME, TEST_MODEL, TURN_TIMEOUT_MS, moveProjectFoldersToTrash, transcriptText } from "../../test/support/owned.js";
+import { CLAUDE_HOME, TEST_MODEL, TURN_TIMEOUT_MS, removeProjectFolders, transcriptText } from "../../test/support/owned.js";
 import { runHook } from "../../test/support/hookRun.js";
 import { buildHookCommand } from "../agents/claude/hooks/command.js";
 import { actionResultSchema } from "../contract/schema.js";
@@ -22,7 +22,7 @@ let cwd = "";
 afterEach(async () => {
   await daemon?.close();
   daemon = null;
-  moveProjectFoldersToTrash(cwd);
+  removeProjectFolders(cwd);
 });
 
 async function post(path: string, body?: unknown): Promise<string> {

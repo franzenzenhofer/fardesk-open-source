@@ -24,7 +24,9 @@ import { DEFAULT_FOLDER_LIMIT, MAX_FOLDER_LIMIT } from "../folders/search.js";
 import type { Logger } from "../core/log.js";
 import type { MessageOutcome } from "../feed/messageOutcome.js";
 import type { ActionResult, Services } from "../service/types.js";
-import { createMessageDedupe } from "./messageDedupe.js";
+import type { MessageSettle } from "../agents/types.js";
+import { FardeskError } from "../core/errors.js";
+import { createMessageDedupe, type MessageDedupe } from "./messageDedupe.js";
 import type { App } from "./context.js";
 import { registerAuthRoutes } from "./authRoutes.js";
 import { registerImageRoutes } from "./imageRoutes.js";
@@ -86,6 +88,20 @@ function readRoutes(app: App, services: Services, hooks: RouteHooks): void {
   app.get("/v1/sessions/:id/activity/:aid/detail", (c) => c.json(services.detail(c.req.param("id"), c.req.param("aid"))));
 }
 
+/** The message was answered `queued`; later the watch says it arrived or was lost. A lost one gets a failure record the app can report or fix from. */
+function queuedSettler(from: { services: Pick<Services, "recordFailure">; dedupe: MessageDedupe; log: Logger; sessionId: string; text: string; clientMessageId: string }): MessageSettle {
+  const { services, dedupe, log, sessionId, text, clientMessageId } = from;
+  return (fate, reason): void => {
+    const message = `the message did not reach the chat: ${reason}`;
+    const failureId = fate !== "lost" ? null : services.recordFailure({
+      method: "POST", path: `/v1/sessions/${sessionId}/message`, status: 501, code: "unsupported", message,
+      error: new FardeskError("unsupported", message), body: { text, clientMessageId }, secrets: [], authenticated: true,
+    });
+    log.info("queued_message_fate", { sessionId, fate, reason });
+    dedupe.settle(sessionId, clientMessageId, fate, { reason, failureId });
+  };
+}
+
 function commandRoutes(app: App, services: Services, log: Logger): void {
   const dedupe = createMessageDedupe();
   app.post("/v1/sessions/:id/message", async (c) => {
@@ -93,11 +109,18 @@ function commandRoutes(app: App, services: Services, log: Logger): void {
     const sessionId = c.req.param("id");
     // The device behind the request (through the hub: the acting device): a held message goes with it when it is revoked (L-6).
     const sender = c.get("actingDevice") ?? c.get("deviceId");
-    const deliver = (): Promise<MessageOutcome> => services.message(sessionId, request.text, request.attachments, { clientMessageId: request.clientMessageId, sender });
+    const settle = request.clientMessageId === undefined ? undefined : queuedSettler({ services, dedupe, log, sessionId, text: request.text, clientMessageId: request.clientMessageId });
+    const deliver = (): Promise<MessageOutcome> => services.message(sessionId, request.text, request.attachments, { clientMessageId: request.clientMessageId, sender, settle });
     const outcome = request.clientMessageId === undefined
       ? await deliver()
       : await dedupe.once(sessionId, request.clientMessageId, deliver, () => { log.info("message_duplicate_dropped", { sessionId }); });
     return c.json(outcome === "queued" ? { ...OK, queued: true } : OK);
+  });
+  // Feature "queued-watch" (#446): what became of a message answered `queued`.
+  app.get("/v1/sessions/:id/messages/:clientMessageId", (c) => {
+    const state = dedupe.stateOf(c.req.param("id"), c.req.param("clientMessageId"));
+    if (state === null) throw new FardeskError("not_found", "this computer does not remember that message");
+    return c.json({ ...OK, ...state });
   });
   app.post("/v1/sessions/:id/stop", async (c) => {
     await services.stop(c.req.param("id"));

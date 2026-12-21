@@ -1,4 +1,5 @@
 import FardeskDemo
+import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
 import Foundation
@@ -13,7 +14,7 @@ struct FolderSearchModelTests {
     }
 
     @Test func aComputerWithFolderBrowseIsAskedAndAnOlderOneKeepsTheRecentFolders() async throws {
-        let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+        let model = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
         defer { model.endDemo() }
         await model.start()
         let studio = try machineID(model, "Studio")

@@ -14,4 +14,11 @@ export const imageResultSchema = z.object({ ok: z.literal(true), image: z.string
  * "hub-message-queue", only in the hub's 202 answer to an app that asked for it): the computer is away and the hub keeps
  * the message until it is back; `GET /v1/hub/messages` tells what became of it.
  */
+/**
+ * `GET /v1/sessions/:id/messages/:clientMessageId` (feature "queued-watch", #446): what became of a message sent with that
+ * id. queued = a working chat has it and the transcript does not show it yet; delivered = the transcript shows it; lost =
+ * it never arrived (`reason` says why, `failureId` is the failure record to report or fix it from). 404 for an id this
+ * computer does not remember (after a restart, after an hour): the app treats that as "not known".
+ */
+export const messageStateResultSchema = z.object({ ok: z.literal(true), state: z.enum(["queued", "delivered", "lost"]), reason: z.string().optional(), failureId: z.string().optional() });
 export const messageResultSchema = z.object({ ok: z.literal(true), queued: z.boolean().optional(), heldOnHub: hubHeldSchema.optional() });

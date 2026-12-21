@@ -15,7 +15,8 @@ import { CANCEL_FOOTER, CHAT_LINE } from "./dialogScreen.js";
 export const MAX_DIALOG_CHARS = 3000;
 const MAX_CHOICES = 9;
 const TOP_RULE = /^\s*╭?[─▔]{8,}╮?\s*$/u;
-const ENTER_FOOTER = /Enter to (confirm|select|save)/u;
+/** Claude Code writes its footers with a capital letter or, since 2.1.340, in lower case. */
+const ENTER_FOOTER = /Enter to (confirm|select|save)/iu;
 const CHOICE = /^\s*(❯\s*)?([1-9])\.\s+(\S.*?)\s*$/u;
 const POINTER = "❯";
 

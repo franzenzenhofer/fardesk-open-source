@@ -79,12 +79,13 @@ struct SearchFeedTests {
     func searchesAgain() async throws {
         let probe = SyncProbe()
         let feed = try feed(probe)
-        try await feed.index.sync([SearchSample.chat("a", title: "Webhook retry")])
+        let index = try #require(feed.index)
+        try await index.sync([SearchSample.chat("a", title: "Webhook retry")])
         let search = feed.makeSearch()
         search.type("webhook")
         await search.settle()
         #expect(search.result.map(SearchSample.ids) == ["a"])
-        try await feed.index.sync([])
+        try await index.sync([])
         let machine = MachineState(endpoint: Fixtures.endpoint("Studio"))
         await probe.set(answer: 0)
         feed.chatsChanged(machines: [machine], browsed: [:])
@@ -137,7 +138,7 @@ struct SearchFeedTests {
 
     @Test("Following the demo: live and stopped hits across computers, and one computer's older chats without the window")
     func followingTheDemo() async throws {
-        let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20), olderChats: 12))
+        let model = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20), olderChats: 12))
         defer { model.endDemo() }
         let feed = try SearchFeed.following(model)
         await model.start()

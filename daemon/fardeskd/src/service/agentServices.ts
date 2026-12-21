@@ -92,12 +92,12 @@ export function agentServices(agents: Agents, broker: Broker, attachments: Attac
   const gate = cold === undefined ? null : coldMessages(broker, cold, releaseOf(agents, attachments));
   const madeFrom = madeFromOf(derived);
   return {
-    async message(sessionId, text, attachmentIds = [], { clientMessageId, sender } = {}): Promise<MessageOutcome> {
+    async message(sessionId, text, attachmentIds = [], { clientMessageId, sender, settle } = {}): Promise<MessageOutcome> {
       const message = actionOf(agents, sessionId, "message");
       const attached = attachments.resolve(sessionId, attachmentIds);
       const held = { text, attachmentIds, ...(clientMessageId === undefined ? {} : { clientMessageId }), ...(sender === undefined ? {} : { sender }) };
       if (gate?.hold(sessionId, held) === true) return "queued";
-      return message(sessionId, text, attached);
+      return message(sessionId, text, attached, settle);
     },
     stop: async (sessionId) => actionOf(agents, sessionId, "interrupt")(sessionId),
     kill: async (sessionId, closeTab = false) => actionOf(agents, sessionId, "end")(sessionId, closeTab),

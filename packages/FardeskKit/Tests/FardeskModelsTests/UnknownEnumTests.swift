@@ -29,7 +29,7 @@ struct UnknownEnumTests {
         Case(TaskState.self), Case(SessionLabel.Source.self), Case(LabelRequest.Author.self),
         Case(TelemetryKind.self), Case(GhosttyAutomation.self), Case(ClosedSurface.self), Case(HubReason.self),
         Case(PairWindowState.self), Case(PushMode.self), Case(FolderGroup.self), Case(SessionCapability.self),
-        Case(HeldOutcome.State.self), Case(HubMessageOutcome.State.self),
+        Case(HeldOutcome.State.self), Case(HubMessageOutcome.State.self), Case(QueuedMessageStatus.State.self),
     ]
 
     @Test(arguments: cases)

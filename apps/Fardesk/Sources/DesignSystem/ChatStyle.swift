@@ -11,14 +11,31 @@ import AppKit
 /// (owner, 2026-11-25: blue, not black or white), no tails, no avatars. The values
 /// are Codex's (light and dark), kept in this one place.
 enum ChatStyle {
-    static let ownFill = Color(light: 0x007AFF, dark: 0x0A64D8)
+    static let ownFill = Color(light: LinkPalette.ownFill.light, dark: LinkPalette.ownFill.dark)
     static let ownText = Color(light: 0xFFFFFF, dark: 0xFFFFFF)
+    /// Links (owner, 2026-12-14): blue and underlined on a card, in the colours of `LinkPalette` (4.5:1 on the card, tested in
+    /// the package); white and underlined in the owner's blue box. Put on the link runs, not on the view's tint.
+    static let cardLink = Color(light: LinkPalette.cardLink.light, dark: LinkPalette.cardLink.dark)
+    static let ownLink = Color(light: LinkPalette.ownLink, dark: LinkPalette.ownLink)
     static let ownRadius = 19.0
     /// The paddings are named in `FeedMetrics` (package), where the row builder measures rows with them.
     static let ownPadding = EdgeInsets(FeedMetrics.ownPadding)
-    static let cardFill = Color(light: 0xF2F2F4, dark: 0x1D1D20)
+    static let cardFill = Color(light: LinkPalette.cardFill.light, dark: LinkPalette.cardFill.dark)
     static let cardRadius = 14.0
     static let cardPadding = EdgeInsets(FeedMetrics.cardPadding)
+}
+
+extension AttributedString {
+    /// The link runs of the text in `color` and underlined: a link looks like one in every colour scheme, whatever the tint
+    /// of the view is (#449). The text and its layout stay as they are.
+    func styledLinks(_ color: Color) -> AttributedString {
+        var styled = self
+        for run in runs where run.link != nil {
+            styled[run.range].foregroundColor = color
+            styled[run.range].underlineStyle = .single
+        }
+        return styled
+    }
 }
 
 extension EdgeInsets {

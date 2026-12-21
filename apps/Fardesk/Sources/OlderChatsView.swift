@@ -26,6 +26,10 @@ struct OlderChatsScreen: View {
     @Environment(\.searchFeed) private var searchFeed
     /// The search over this computer's chats on the phone (the app's one index, scoped to this computer).
     @State private var search: ChatSearch?
+
+    /// What the field is: no field before this screen made one, the search itself, or an index that did not open, which
+    /// is said with a retry instead of a field that swallows typing (#534).
+    private var searchField: SearchFieldState { .of(searchFeed, search) }
     /// Chats pinned with a tap: they leave this screen at once (a pinned chat joins the main list) and come back when
     /// the machine refuses. Resume runs as everywhere else (`ChatRowAction`), and both say what happened in the list's
     /// line, which this screen shows at its top: one sentence per failure, the same words as the Actions menu.
@@ -62,14 +66,14 @@ struct OlderChatsScreen: View {
                 let more = search.result?.more ?? 0
                 SearchMore(count: more)
                 SearchNetRow(query: search.query, scope: .olderChats(on: machineID), computer: machine?.shownName,
-                             found: search.isCurrent ? shown.count + more : nil)
+                             found: search.outcome { shown.count + $0.more })
             }
         }
         .navigationTitle("Older chats")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .chatSearchField(search, hidesWhenScrolled: false)
+        .chatSearchField(searchField, hidesWhenScrolled: false)
         .refreshable { await load() }
         .haptic(Haptics.actionChosen, trigger: pinned.taps + resumeTaps)
         .task(id: machineID) {

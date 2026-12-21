@@ -2,12 +2,13 @@ import Foundation
 
 /// "Reload chat" (Actions > More): when a chat looks stuck (an old bubble that never turns into a row, a card for
 /// something already answered), it throws away everything this device holds for that chat and shows the machine's
-/// newest page, so what is on screen is exactly what the machine has. It never touches the session itself.
+/// newest page, so what is on screen is exactly what the machine has. It never touches the session itself. A bubble of a
+/// message the computer took stays until the fresh page shows it as a row (`reconcileOutbox` after the page): one the page
+/// does not show is not lost from view, and the watchdog (`SentWatchdog`) fails it when it never came (#446).
 extension AppModel {
     public func reloadChat(_ ref: SessionRef) async {
         dirtyFeeds.remove(ref)
         feeds.clear(ref)
-        outbox.dropSent(for: ref)
         stepLogs[ref] = nil
         do {
             try cacheWriter.removeFeed(machineID: ref.machineID, sessionID: ref.sessionID)

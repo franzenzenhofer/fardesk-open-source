@@ -17,6 +17,7 @@ NODE_BIN="${FARDESK_NODE:-${SIGNED_NODE:-$(command -v node || true)}}"
 [ -n "$NODE_BIN" ] || { echo "node is not on PATH: install Node or set FARDESK_NODE to its executable" >&2; exit 1; }
 INSTALL_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$INSTALL_DIR/deploy/fardesk-config.sh"
+. "$INSTALL_DIR/deploy/delete-scratch.sh"
 LOG_DIR="$HOME/.local/state/fardesk/logs"
 LABEL="${FARDESK_LABEL:-}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -41,19 +42,27 @@ render() {
   sed "${args[@]}" "$template"
 }
 
-# Nothing is deleted: a folder that is replaced goes into the install's own trash folder.
+# The replaced dependencies go into the install's own trash folder; only the newest set stays there for a rollback.
+# The npm staging folder is scratch and is deleted. Names the install may delete (deploy/delete-scratch.sh):
+STAGING_NAME="node_modules.staging"
+PREVIOUS_NAME="node_modules.previous"
+STAGING_PATTERN="$STAGING_NAME*"
+PREVIOUS_TRASH_PATTERN="$PREVIOUS_NAME-*"
+TRASH_DIR="$INSTALL_DIR/trash"
+
 move_to_trash() {
   [ -e "$1" ] || return 0
-  mkdir -p "$INSTALL_DIR/trash"
-  mv "$1" "$INSTALL_DIR/trash/$(basename "$1")-$STAMP-$$"
+  mkdir -p "$TRASH_DIR"
+  mv "$1" "$TRASH_DIR/$(basename "$1")-$STAMP-$$"
 }
+
 
 # npm ci runs in a staging folder: a failed run leaves the live node_modules as it was. The old folder stays as
 # node_modules.previous until the new daemon answers (retire_previous_dependencies).
 install_dependencies() {
-  local staging="$INSTALL_DIR/node_modules.staging"
-  move_to_trash "$staging"
-  move_to_trash "$INSTALL_DIR/node_modules.previous"
+  local staging="$INSTALL_DIR/$STAGING_NAME"
+  delete_scratch "$INSTALL_DIR" "$staging" "$STAGING_NAME"
+  move_to_trash "$INSTALL_DIR/$PREVIOUS_NAME"
   mkdir "$staging"
   cp "$INSTALL_DIR/package.json" "$INSTALL_DIR/package-lock.json" "$staging/"
   # --omit=optional leaves out the Agent SDK's bundled Claude Code binaries (about 160 MB per platform): the daemon
@@ -63,11 +72,25 @@ install_dependencies() {
   [ -d "$staging/node_modules" ] || { echo "npm ci wrote no node_modules in $staging" >&2; exit 1; }
   if [ -d "$INSTALL_DIR/node_modules" ]; then mv "$INSTALL_DIR/node_modules" "$INSTALL_DIR/node_modules.previous"; fi
   mv "$staging/node_modules" "$INSTALL_DIR/node_modules"
-  move_to_trash "$staging"
+  delete_scratch "$INSTALL_DIR" "$staging" "$STAGING_NAME"
 }
 
+# Once the new daemon answers: the replaced dependencies move to trash, every older set in trash is deleted (exactly the
+# newest one stays for a rollback), and staging folders earlier versions left in trash are deleted.
 retire_previous_dependencies() {
-  move_to_trash "$INSTALL_DIR/node_modules.previous"
+  local entry newest=""
+  move_to_trash "$INSTALL_DIR/$PREVIOUS_NAME"
+  shopt -s nullglob
+  local previous=("$TRASH_DIR"/$PREVIOUS_TRASH_PATTERN) staged=("$TRASH_DIR"/$STAGING_PATTERN)
+  shopt -u nullglob
+  [ "${#previous[@]}" -eq 0 ] || newest="${previous[${#previous[@]} - 1]}"
+  for entry in ${previous[@]+"${previous[@]}"}; do
+    [ "$entry" = "$newest" ] || delete_scratch "$INSTALL_DIR" "$entry" "$PREVIOUS_TRASH_PATTERN"
+  done
+  for entry in ${staged[@]+"${staged[@]}"}; do
+    delete_scratch "$INSTALL_DIR" "$entry" "$STAGING_PATTERN"
+  done
+  sweep_trash_folder "$INSTALL_DIR" "$PREVIOUS_TRASH_PATTERN"
 }
 
 ensure_config() {

@@ -2,10 +2,9 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, expect } from "vitest";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Activity } from "../../src/contract/schema.js";
 import { createBus, type Bus } from "../../src/core/bus.js";
 import { FardeskError } from "../../src/core/errors.js";
@@ -24,7 +23,6 @@ import { makeTempDir, sleep, waitUntil } from "./env.js";
 export const CLAUDE_HOME = process.env[CLAUDE_CONFIG_ENV] ?? join(homedir(), ".claude");
 export const TEST_MODEL = "haiku";
 export const TURN_TIMEOUT_MS = 90_000;
-const TRASH_DIR = fileURLToPath(new URL("../../../../trash/", import.meta.url));
 const BROKER_TIMEOUT_MS = 120_000;
 const KILL = { timeoutMs: 15_000, pollMs: 50 };
 
@@ -124,7 +122,7 @@ export function claudeStarts(path: string): boolean {
   }
 }
 
-/** Registers beforeEach/afterEach: a fresh env per test, then close, no leftover child, project folder to trash. */
+/** Registers beforeEach/afterEach: a fresh env per test, then close, no leftover child, project folders deleted. */
 export function useOwnedEnv(): () => OwnedEnv {
   let env: OwnedEnv | undefined;
   beforeEach(async () => {
@@ -135,7 +133,7 @@ export function useOwnedEnv(): () => OwnedEnv {
     const current = requireEnv(env);
     await current.runner.close();
     expect(registryEntriesIn(current.cwd)).toBe(0);
-    moveProjectFoldersToTrash(current.cwd);
+    removeProjectFolders(current.cwd);
   });
   return () => requireEnv(env);
 }
@@ -193,11 +191,24 @@ export function registryEntriesIn(cwd: string): number {
   return readClaudeRegistry(CLAUDE_HOME).processes.filter((process) => process.cwd.startsWith(cwd)).length;
 }
 
-export function moveProjectFoldersToTrash(cwd: string): void {
+/** True when `path` (or the folder it resolves to) lies inside the test run's temp folder. */
+function insideTestTemp(path: string): boolean {
+  const roots = [tmpdir(), realpathSync(tmpdir())];
+  const forms = existsSync(path) ? [path, realpathSync(path)] : [path];
+  return forms.some((form) => roots.some((root) => form.startsWith(`${root}/`)));
+}
+
+/**
+ * Deletes the Claude project folders a test project left in the Claude home (#440): the transcripts of its test
+ * sessions. Only for a `cwd` inside the test temp folder, so the folder of a real project can never match; anything
+ * else throws and deletes nothing.
+ */
+export function removeProjectFolders(cwd: string, claudeHome: string = CLAUDE_HOME): void {
+  if (!insideTestTemp(cwd)) throw new Error(`not a test project inside the temp folder: ${cwd}`);
   const prefix = encodeCwd(cwd);
-  const projects = join(CLAUDE_HOME, "projects");
-  mkdirSync(TRASH_DIR, { recursive: true });
+  const projects = join(claudeHome, "projects");
+  if (!existsSync(projects)) return;
   for (const name of readdirSync(projects).filter((entry) => entry.startsWith(prefix))) {
-    renameSync(join(projects, name), join(TRASH_DIR, `owned-test-${Date.now()}-${name}`));
+    rmSync(join(projects, name), { recursive: true, force: true, maxRetries: 3 });
   }
 }

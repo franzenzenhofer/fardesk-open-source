@@ -150,6 +150,10 @@ private struct EmptyCoordinator: View {
     /// gate is asked first, as in every chat (#331).
     @discardableResult
     private func ask(_ message: OutgoingMessage) async -> Bool {
-        await model.askCoordinatorComposed(message, gate: BiometricGate.confirm)
+        // The Coordinator's one draft can hold a quote chosen in its chat (#448): it goes in front of the words.
+        let outgoing = model.quoting(message, in: .coordinator)
+        let sent = await model.askCoordinatorComposed(outgoing, gate: BiometricGate.confirm)
+        if sent { model.quoteSent(in: .coordinator) }
+        return sent
     }
 }

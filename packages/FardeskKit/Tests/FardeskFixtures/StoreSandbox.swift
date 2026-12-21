@@ -25,10 +25,10 @@ public struct StoreSandbox: Sendable {
     public var outbox: DraftFolder { DraftFolder(directory: root.appending(path: "outbox", directoryHint: .isDirectory)) }
 
     public init() throws {
+        try TestKeychain.requireReachable()
         let id = UUID().uuidString.lowercased()
-        root = URL(filePath: "/tmp", directoryHint: .isDirectory).appending(path: "fds-\(id.prefix(8))", directoryHint: .isDirectory)
+        root = try TestRunFolder.folder("fds-")
         keychainService = "com.fardesk.tests.\(id)"
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     }
 
     /// Runs `body`, then deletes every keychain item the test created and removes the directory from /tmp.

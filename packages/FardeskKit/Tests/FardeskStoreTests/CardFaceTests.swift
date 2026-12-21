@@ -96,12 +96,12 @@ struct CardFaceTests {
         #expect(CardFace.question(asked, answers: answers).buttons[0].isEnabled)
     }
 
-    @Test func aDialogThisAppKnowsAnswersWithItsOwnButtonsAndNoFixIt() throws {
+    @Test func aDialogThisAppKnowsAnswersWithItsOwnButtonsThenFixItFlat() throws {
         let face = CardFace.dialog(try dialog())
-        #expect(kinds(face) == [[.dialog("resume")], [.dialog("new_conversation")], [.dialog("compact")], [.dialog("dismiss")]])
-        #expect(face.buttons.map(\.role) == [.primary, .secondary, .secondary, .secondary], "the dialog's focused choice is the solid one")
-        #expect(face.buttons.map(\.identifier) == ["dialog-resume", "dialog-new_conversation", "dialog-compact", "dialog-dismiss"])
-        #expect(fixIt(face) == nil && face.identifier == "dialog-card")
+        #expect(kinds(face) == [[.dialog("resume")], [.dialog("new_conversation")], [.dialog("compact")], [.dialog("dismiss")], [.fixIt]])
+        #expect(face.buttons.map(\.role) == [.primary, .secondary, .secondary, .secondary, .secondary], "the dialog's focused choice is the solid one")
+        #expect(face.buttons.map(\.identifier) == ["dialog-resume", "dialog-new_conversation", "dialog-compact", "dialog-dismiss", "dialog-fix-it"])
+        #expect(fixIt(face)?.role == .secondary && face.identifier == "dialog-card")
     }
 
     @Test func aDialogOfAnUnknownKindHasNotNowThenFixItAsItsMainButton() throws {
@@ -124,20 +124,20 @@ struct CardFaceTests {
     @Test func aPermissionAtTheComputerThatCannotBeTypedSaysWhyWithFixItOrLeavesItToTakeOver() throws {
         let stuck = try terminal("permissionAtComputerOnly", replyMode: "composer")
         #expect(kinds(stuck) == [[.fixIt]] && fixIt(stuck)?.role == .primary, "Fix it is the card's only way on")
-        #expect(stuck.notes == [CardWords.permissionNotTypable, CardWords.answerAtComputer])
+        #expect(stuck.notes == [CardWords.permissionNotTypable, CardWords.fixItAsksHere])
         let takeable = try terminal("permissionAtComputerOnly", replyMode: "takeover")
-        #expect(takeable.rows.isEmpty, "its one Take over is in the bottom area")
-        #expect(takeable.notes == [CardWords.answerAtComputer])
+        #expect(kinds(takeable) == [[.fixIt]], "Fix it is always there; its Take over is in the bottom area")
+        #expect(takeable.notes == [CardWords.fixItAsksHere])
     }
 
     @Test func aQuestionAtTheComputerKeepsItsOptionsInTheBodyAndAddsFixItOnlyWhenItCannotBeTyped() throws {
         let typed = try terminal("questionAtComputerTypable", replyMode: "composer")
-        #expect(kinds(typed) == [[.chatAboutThis]] && typed.notes.isEmpty)
+        #expect(kinds(typed) == [[.chatAboutThis], [.fixIt]] && typed.notes.isEmpty)
         let stuck = try terminal("questionAtComputerTypable", ["typable": false], replyMode: "composer")
         #expect(kinds(stuck) == [[.chatAboutThis], [.fixIt]] && fixIt(stuck)?.role == .primary)
-        #expect(stuck.notes == [CardWords.questionNotTypable, CardWords.answerAtComputer])
+        #expect(stuck.notes == [CardWords.questionNotTypable, CardWords.fixItAsksHere])
         let takeable = try terminal("questionAtComputerTypable", ["typable": false], replyMode: "takeover")
-        #expect(kinds(takeable) == [[.chatAboutThis]] && takeable.notes == [CardWords.answerAtComputer])
+        #expect(kinds(takeable) == [[.chatAboutThis], [.fixIt]] && takeable.notes == [CardWords.fixItAsksHere])
     }
 
     @Test func aPlanAtTheComputerShowsTheDialogsButtonsThenFixItFlat() throws {
@@ -149,24 +149,24 @@ struct CardFaceTests {
         }
         let stuck = try terminal("planAtComputer", ["typable": false], replyMode: "composer")
         #expect(kinds(stuck) == [[.fixIt]] && fixIt(stuck)?.role == .primary)
-        #expect(stuck.notes == [CardWords.planNotTypable, CardWords.answerAtComputer])
+        #expect(stuck.notes == [CardWords.planNotTypable, CardWords.fixItAsksHere])
         let takeable = try terminal("planAtComputer", ["typable": false], replyMode: "takeover")
-        #expect(takeable.rows.isEmpty && takeable.notes == [CardWords.answerAtComputer])
+        #expect(kinds(takeable) == [[.fixIt]] && takeable.notes == [CardWords.fixItAsksHere])
     }
 
     @Test func aWaitAtTheComputerWithoutARequestSaysWhyWithFixItOrLeavesItToTakeOver() throws {
         let stuck = try attention("waitingTerminal")
         #expect(kinds(stuck) == [[.fixIt]] && fixIt(stuck)?.role == .primary && fixIt(stuck)?.identifier == "fix-it")
-        #expect(stuck.notes == [CardWords.atComputerWhy, CardWords.answerAtComputer])
+        #expect(stuck.notes == [CardWords.atComputerWhy, CardWords.fixItAsksHere])
         #expect(stuck.header.title == CardWords.needsYouAtComputer && stuck.identifier == "attention-card")
         let takeable = try attention("waitingTerminal", replyMode: "takeover")
-        #expect(takeable.rows.isEmpty && takeable.notes == [CardWords.answerAtComputer])
+        #expect(kinds(takeable) == [[.fixIt]] && takeable.notes == [CardWords.fixItAsksHere])
     }
 
     @Test func aWaitTheAppCannotNameOffersFixItAndSaysSo() throws {
         let face = try attention("waitingPermission", ["waitingFor": NSNull()])
         #expect(kinds(face) == [[.fixIt]] && fixIt(face)?.role == .primary)
-        #expect(face.notes == ["Fardesk cannot tell what Claude Code waits for. Tap Fix it to have a new Claude check."])
+        #expect(face.notes == ["Fardesk cannot tell what Claude Code waits for. Tap Fix it: Fardesk gets the chat going again and tells you here."])
         #expect(face.header.title == CardWords.needsYou)
     }
 
@@ -174,13 +174,13 @@ struct CardFaceTests {
         let face = try attention("workingStalled")
         #expect(kinds(face) == [[.fixIt]] && fixIt(face)?.role == .primary)
         let minutes = try #require(face.header.title.split(separator: " ").compactMap { Int($0) }.first)
-        #expect(face.notes == ["No progress for \(minutes) min. Tap Fix it to have a new Claude check."])
+        #expect(face.notes == ["No progress for \(minutes) min. Tap Fix it: Fardesk gets the chat going again and tells you here."])
     }
 
     @Test func aRequestStillLoadingOffersLoadAgainOnly() throws {
         for reason in ["permission", "question", "dialog"] {
             let face = try attention("waitingPermission", ["waitingFor": reason])
-            #expect(kinds(face) == [[.loadAgain]] && face.buttons[0].role == .secondary, "\(reason)")
+            #expect(kinds(face) == [[.loadAgain], [.fixIt]] && face.buttons[0].role == .secondary, "\(reason)")
             #expect(face.buttons[0].title == CardWords.loadAgain && face.notes.isEmpty)
         }
     }
@@ -229,22 +229,22 @@ struct CardFaceTests {
         #expect(face.buttons.map(\.role) == [.secondary, .secondary, .secondary], "the app does not know which choice is the yes; Fix it stays flat under answers")
         #expect(face.buttons.map(\.identifier) == ["screen-dialog-1", "screen-dialog-2", "fix-it"])
         #expect(face.identifier == "screen-dialog-card" && face.header.title == CardWords.needsYouAtComputer)
-        #expect(face.notes == [CardWords.answerAtComputer])
+        #expect(face.notes == [CardWords.fixItAsksHere])
         #expect(face.buttons[0].kind.lock == .allow, "the lock of a permission answer: a typed key can approve something")
         #expect(face.buttons[0].kind.pendingKeys == ["screen-1"])
         let takeable = try screenFace("choices", replyMode: "takeover")
-        #expect(kinds(takeable).count == 2 && fixIt(takeable) == nil, "Take over is in the bottom area")
+        #expect(kinds(takeable).count == 3 && fixIt(takeable) != nil, "Fix it is always there; Take over is in the bottom area")
     }
 
     @Test func aDialogWithoutNumberedChoicesIsAnsweredAtTheComputer() throws {
         let face = try screenFace("wordsOnly")
         #expect(kinds(face) == [[.fixIt]] && fixIt(face)?.role == .primary)
-        #expect(face.notes == [CardWords.answerAtComputerOnly])
+        #expect(face.notes == [CardWords.fixItAsksHere])
     }
 
     @Test func aCutDialogSaysSo() throws {
         let face = try screenFace("cut")
-        #expect(face.notes == [CardWords.shownCut, CardWords.answerAtComputerOnly])
+        #expect(face.notes == [CardWords.shownCut, CardWords.fixItAsksHere])
         #expect(face.identifier == "screen-dialog-card")
     }
 
@@ -252,11 +252,11 @@ struct CardFaceTests {
         let face = try screenFace("none")
         let today = try attention("waitingTerminal")
         #expect(face.identifier == today.identifier && face.rows == today.rows)
-        #expect(face.notes == ["the chat does not wait at a dialog at the computer", CardWords.answerAtComputer])
+        #expect(face.notes == ["the chat does not wait at a dialog at the computer", CardWords.fixItAsksHere])
     }
 
     @Test func whatATapBroughtStandsFirstUnderTheDialog() throws {
-        #expect(try screenFace("choices", outcome: CardWords.typedAtComputer).notes == [CardWords.typedAtComputer, CardWords.answerAtComputer])
+        #expect(try screenFace("choices", outcome: CardWords.typedAtComputer).notes == [CardWords.typedAtComputer, CardWords.fixItAsksHere])
         let refused = "does not show the dialog the phone showed"
         #expect(try screenFace("choices", outcome: refused).notes.first == refused)
     }

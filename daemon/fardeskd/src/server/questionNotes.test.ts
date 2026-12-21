@@ -120,6 +120,6 @@ describe("chat about a question that waits at the terminal", () => {
     const requestId = daemon.services.activity(HOOK_SESSION_ID, {}).items.flatMap((entry) => (entry.kind === "question" ? [entry.requestId] : []))[0] ?? "";
     const response = await daemon.call("POST", chatPath(requestId), { message: "hi" });
     expect(response).toMatchObject({ status: 409, json: { error: { code: "conflict" } } });
-    expect(JSON.stringify(response.json)).toContain("cannot be typed into: answer it at the computer");
+    expect(JSON.stringify(response.json)).toContain("cannot be typed into: tap Fix it to take the chat over");
   });
 });

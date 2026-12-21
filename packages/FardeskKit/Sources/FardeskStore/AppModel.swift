@@ -107,10 +107,11 @@ public final class AppModel {
     @ObservationIgnored public var onChatsChange: (@MainActor () -> Void)?
     /// The last answer of each machine to "recent folders", so the New Session sheet shows folders in its first frame.
     @ObservationIgnored var recentFolderAnswers: [UUID: RecentFolders] = [:]
-    /// The helper chat "Fix it" started for each stuck chat, until it reports back (see `FixItReport`).
-    var fixHelpers: [SessionRef: FixItWatch] = [:]
-    /// The Fix it of each chat while it starts its helper, and each chat start (resume, fork...) while it runs.
-    @ObservationIgnored var fixItRuns = InFlight<SessionRef>()
+    /// The app's search index: the repair engine rebuilds and checks it (#557). Set by the app at launch.
+    public var searchRepairer: SearchRepairer?
+    /// Every Fix it by what it repairs: at most one active per target, and its progress (`AppModel+Repair.swift`).
+    public internal(set) var repairs = Repairs()
+    /// Each chat start (resume, fork...) while it runs.
     @ObservationIgnored var chatStarts = InFlight<ChatStart.Key>()
     /// The coordinator's session on the hub machine; nil until it exists. Cached on disk.
     public internal(set) var coordinatorSessionID: String?
@@ -121,6 +122,9 @@ public final class AppModel {
     public internal(set) var coordinatorEndedSeenAt: Date?
     /// How the update of each machine stands while **Update all** runs, and after it.
     public internal(set) var machineUpdates: [UUID: MachineUpdateProgress] = [:]
+    /// The version each machine's update aimed at, set beside `machineUpdates` when its update starts: Fix it still knows
+    /// the intended version after the plan no longer names a source (#553).
+    public internal(set) var updateIntents: [UUID: String] = [:]
     /// Machines whose missing hooks are being installed right now.
     public internal(set) var repairingHooks: Set<UUID> = []
     @ObservationIgnored var updateRun: Task<Void, Never>?
@@ -191,8 +195,9 @@ public final class AppModel {
     @ObservationIgnored var pushRequest: PushRegistration?
     @ObservationIgnored var pushRegisteredMachines: Set<UUID> = []
     @ObservationIgnored var pushRegistering: Set<UUID> = []
-    /// The pairing that runs: a second `pair(link:)` meanwhile waits for it and reports its outcome (#337).
-    @ObservationIgnored var pairing: Task<PairingOutcome, Never>?
+    /// The pairing that runs: a second `pair(link:)` for that same link waits for it and reports its outcome (#337);
+    /// one for any other link is told it is busy (#533).
+    @ObservationIgnored var pairing: InFlightPairing?
     /// One chain of deliveries per chat: a message goes out after the one sent before it (AppModel+Outbox.swift).
     @ObservationIgnored var deliveryChains: [SessionRef: Task<Void, Never>] = [:]
     /// Chats a `/clear` typed here runs on right now: a message typed meanwhile waits and goes to the new conversation (#246).
@@ -200,6 +205,8 @@ public final class AppModel {
     /// The timer that sends a chat's messages again after a transport failure, and how often it fired in a row.
     @ObservationIgnored var resendTimers: [SessionRef: Task<Void, Never>] = [:]
     @ObservationIgnored var resendAttempts: [SessionRef: Int] = [:]
+    /// The timer that fails messages stuck at one check (AppModel+SentWatch.swift).
+    @ObservationIgnored var sentWatch: Task<Void, Never>?
     /// The HTTP work of each message that goes out now, so Cancel on a picture's ring can stop it (AppModel+SendFailure.swift).
     @ObservationIgnored var sendingWork: [UUID: Task<SendAnswer, any Error>] = [:]
     /// How far the files of each message on its way have gone up; only the ring on the picture reads it.

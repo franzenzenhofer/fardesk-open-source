@@ -1,0 +1,29 @@
+
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Haiku 5.5 · Claude API
+ ▝▝   ▝▝   ~/projects/kettle
+
+
+❯ Use the AskUserQuestion tool now, once, with one question, multiSelect true: header 'Snacks',
+  question 'Which snacks should go with the morning tea?', options 'Biscuits' and 'Fruit'. Do
+  nothing else.
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Snacks
+
+  Which snacks should go with the morning tea?
+  ❯ 1. [ ] Biscuits
+           Biscuits served with the morning tea
+    2. [ ] Fruit
+           Fruit served with the morning tea
+    3. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel

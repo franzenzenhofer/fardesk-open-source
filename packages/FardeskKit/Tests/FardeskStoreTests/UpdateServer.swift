@@ -14,6 +14,8 @@ final class UpdateServer: @unchecked Sendable {
         case becomesNewer(String)
         case fails(String)
         case refuses
+        /// Refuses the first install and takes the next one (a failed update that Fix it runs again).
+        case refusesOnceThenBecomesNewer(String)
     }
 
     struct Posted: Sendable {
@@ -65,11 +67,15 @@ final class UpdateServer: @unchecked Sendable {
             body: request.body, sha256: request.headers["x-fardesk-package-sha256"], contentType: request.headers["content-type"],
             signature: request.headers["x-fardesk-package-signature"]
         )
-        lock.withLock { posts.append(posted) }
+        let count = lock.withLock { posts.append(posted); return posts.count }
+        let refused = LocalHTTPResponse(status: "400 Bad Request", body: Data(#"{"error":{"code":"invalid_request","message":"update refused"}}"#.utf8))
         switch outcome {
         case .becomesNewer(let next): lock.withLock { version = next }
         case .fails(let message): lock.withLock { failure = message }
-        case .refuses: return LocalHTTPResponse(status: "400 Bad Request", body: Data(#"{"error":{"code":"invalid_request","message":"update refused"}}"#.utf8))
+        case .refuses: return refused
+        case .refusesOnceThenBecomesNewer(let next):
+            if count == 1 { return refused }
+            lock.withLock { version = next }
         }
         return LocalHTTPResponse(body: Data(#"{"ok":true,"state":"running"}"#.utf8))
     }

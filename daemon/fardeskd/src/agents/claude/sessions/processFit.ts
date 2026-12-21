@@ -4,10 +4,11 @@ import { C_LOCALE_ENV, runCommandSync } from "../../../config/bind.js";
 import { keepNewest } from "../../../core/keepNewest.js";
 import { commandName, parseProcessTable } from "../../../core/processTree.js";
 import type { ProcessInfo } from "../../../core/processTree.js";
+import { createLogger, stderrSink } from "../../../core/log.js";
+import type { Logger } from "../../../core/log.js";
+import { startedNoLaterThan } from "../foreign/processIdentity.js";
 import type { LiveProcess } from "./claudeRegistry.js";
 
-/** The registry's start time is written a moment after the process started: a start this far apart is another process. */
-export const START_TOLERANCE_MS = 120_000;
 /** `ps -o lstart=` prints the start as `Wed Nov 25 10:00:00 2026`, always 24 characters. */
 const LSTART_CHARS = 24;
 /** Programs that run Claude Code when it is installed as a package: their name says nothing, the start time decides. */
@@ -32,16 +33,25 @@ function startedAtProcStart(startedAtMs: number, procStart: string): boolean {
   return [Date.parse(`${procStart} UTC`), Date.parse(procStart)].some((at) => Math.abs(startedAtMs - at) <= SAME_START_MS);
 }
 
+type RecordTimes = Pick<LiveProcess, "startedAt" | "updatedAt" | "procStart" | "statusUpdatedAt">;
+
+/** The newest moment the record says it was written: the session start, any update, the last status change. */
+function lastWriteMs(record: RecordTimes): number {
+  return Math.max(record.startedAt, record.updatedAt, record.statusUpdatedAt ?? 0);
+}
+
 /**
- * True when the live process is a Claude process (or a runtime for one) and it is the one the record names.
- * A record with `procStart` names the process exactly. `startedAt` alone is when the SESSION started: close to the
- * process start for a chat that got its prompt at once, but minutes later for a chat that waited at an empty prompt
- * (#228: such a chat was dropped as "not this process" and showed as ended while it ran).
+ * True when the live process is a Claude process (or a runtime for one) and it is the one the record names. THE one
+ * rule for "does this registry file belong to a running chat": the chat list and the takeover lock both use it.
+ * A record with `procStart` names the process exactly. Without a match, the process must have started no later than
+ * the record was last written: a recycled pid always starts after the file of its predecessor. `startedAt` alone is
+ * the start of the SESSION (minutes after the process for a chat that waited at an empty prompt, or later still for
+ * a chat resumed in its terminal), so it says nothing about the process start (#228, #445).
  */
-export function fitsRegistryRecord(facts: ProcessFacts | null, record: Pick<LiveProcess, "startedAt" | "procStart">): boolean {
+export function fitsRegistryRecord(facts: ProcessFacts | null, record: RecordTimes): boolean {
   if (facts === null || !looksLikeClaude(facts.info)) return false;
   if (typeof record.procStart === "string" && startedAtProcStart(facts.startedAtMs, record.procStart)) return true;
-  return Math.abs(facts.startedAtMs - record.startedAt) <= START_TOLERANCE_MS;
+  return startedNoLaterThan(facts.startedAtMs, lastWriteMs(record));
 }
 
 function isNoSuchProcess(error: unknown): boolean {
@@ -61,7 +71,7 @@ export function psStartMs(lstart: string): number {
   return Date.parse(`${lstart.trim()} UTC`);
 }
 
-/** One `ps` read of one pid; null when the pid is not running. Any other failure (no `ps`) is loud. */
+/** One `ps` read of one pid; null when the pid is not running. Any other failure (no `ps`, a line that is no process) throws. */
 export function readProcessFacts(pid: number): ProcessFacts | null {
   let output: string;
   try {
@@ -74,22 +84,34 @@ export function readProcessFacts(pid: number): ProcessFacts | null {
   if (line === undefined) return null;
   const info = parseProcessTable(line.slice(LSTART_CHARS)).get(pid);
   const startedAtMs = psStartMs(line.slice(0, LSTART_CHARS));
-  return info === undefined || Number.isNaN(startedAtMs) ? null : { info, startedAtMs };
+  if (info === undefined || Number.isNaN(startedAtMs)) throw new Error(`ps printed a line for pid ${pid} that cannot be read: ${line.trim()}`);
+  return { info, startedAtMs };
 }
 
 /** Far more Claude processes than run at once on one machine. */
 export const MAX_VERIFIED_PROCESSES = 1000;
 
+const defaultLog = createLogger(stderrSink, () => new Date());
+
 /**
- * The check the store hands to the registry read. A process that fit once keeps fitting (its start never changes),
- * so each live session costs one `ps` for its whole life, not one per poll.
+ * The check the store and the takeover lock hand to the registry read. A process that fit once keeps fitting (its
+ * start never changes), so each live session costs one `ps` for its whole life, not one per poll. A `ps` that fails
+ * for a pid the registry read just found alive says nothing against the chat: it counts as live, is not remembered
+ * and is logged, so a chat is never listed as ended because of one bad read.
  */
-export function createClaudeProcessCheck(read: ReadProcessFacts = readProcessFacts): (process: LiveProcess) => boolean {
+export function createClaudeProcessCheck(read: ReadProcessFacts = readProcessFacts, log: Logger = defaultLog): (process: LiveProcess) => boolean {
   const verified = new Set<string>();
   return (process) => {
     const key = `${process.pid}:${process.startedAt}`;
     if (verified.has(key)) return true;
-    const fits = fitsRegistryRecord(read(process.pid), process);
+    let facts: ProcessFacts | null;
+    try {
+      facts = read(process.pid);
+    } catch (error) {
+      log.warn("process_read_failed_counted_live", { pid: process.pid, sessionId: process.sessionId, error: String(error) });
+      return true;
+    }
+    const fits = fitsRegistryRecord(facts, process);
     if (fits) {
       verified.add(key);
       // Ended processes are never named again: the oldest go, and one still running costs one more `ps`.
@@ -98,3 +120,6 @@ export function createClaudeProcessCheck(read: ReadProcessFacts = readProcessFac
     return fits;
   };
 }
+
+/** The one check every reader of the registry shares when none is injected (tests inject their own). */
+export const isLiveClaudeProcess = createClaudeProcessCheck();

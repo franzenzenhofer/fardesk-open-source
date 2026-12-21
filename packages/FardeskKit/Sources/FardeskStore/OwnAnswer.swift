@@ -9,9 +9,37 @@ public enum OwnAnswer: Equatable, Sendable {
     /// The text is feedback on the plan ("Tell Claude what to change").
     case plan(requestID: String)
 
-    /// The first open request that takes an own answer, in the order the chat shows its cards; nil when none does.
-    public static func target(in feed: SessionFeed) -> OwnAnswer? {
-        (feed.pendingRequests + feed.terminalRequests).lazy.compactMap(OwnAnswer.init).first
+    /// The request the composer answers. Once the user chose a card (`chosenRequestID`), exactly that request; nil when
+    /// it is gone (it ended, or was answered somewhere else), so nothing else is auto-targeted and the user is asked where
+    /// the text should go. Without a choice, the first open request that takes an own answer, in the order the chat shows
+    /// its cards; nil when none does.
+    public static func target(in feed: SessionFeed, chosenRequestID: String? = nil) -> OwnAnswer? {
+        let requests = feed.pendingRequests + feed.terminalRequests
+        if let chosenRequestID {
+            guard let chosen = requests.first(where: { $0.requestID == chosenRequestID }) else { return nil }
+            return OwnAnswer(chosen)
+        }
+        return requests.lazy.compactMap(OwnAnswer.init).first
+    }
+
+    /// The request this answer is for.
+    public var requestID: String {
+        switch self {
+        case .question(let requestID), .plan(let requestID): requestID
+        }
+    }
+
+    /// The request's own words, the line above the composer names the card the owner answers: a question says itself, a
+    /// plan says its card title. nil when the request is not in the feed. It lets the owner see exactly which card the
+    /// typed answer goes to before he sends it (#546).
+    public static func label(for requestID: String, in feed: SessionFeed) -> String? {
+        let requests = feed.pendingRequests + feed.terminalRequests
+        guard let activity = requests.first(where: { $0.requestID == requestID }) else { return nil }
+        switch activity {
+        case .question(let question): return question.text
+        case .permission(let permission): return PermissionPresentation(permission: permission).cardTitle
+        default: return nil
+        }
     }
 
     init?(_ activity: Activity) {
@@ -52,8 +80,12 @@ extension AppModel {
         case .plan(let requestID):
             await decidePlan(ref, requestID: requestID, decision: .revise, message: text)
         }
-        // The answer went without the outbox: the computer took it, so the composer's draft is done.
-        if taken { drafts.clear(draftKey(for: ref)) }
+        // The answer went without the outbox: its card choice is done, and of the draft only what was submitted. A newer
+        // draft saved under the same key while the answer was on its way (new words, a file, a quote) stays (#547).
+        if taken {
+            feeds.clearChosenCard(for: ref)
+            drafts.clearSubmitted(ComposerDraft(text: text), for: draftKey(for: ref))
+        }
         return taken
     }
 }

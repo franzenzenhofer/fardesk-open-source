@@ -88,12 +88,14 @@ extension AppModel {
         // The Coordinator's screen without a chat shows the notices of the list.
         let scope: NoticeScope = ref.isPendingCoordinator ? .list : .session(ref)
         if row.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, attachments.isEmpty {
-            tell(ResendWords.notSent(missing), failed: true, in: scope)
+            // Nothing left to send: the notice carries no message, so Fix it repairs the chat itself.
+            tell(ResendWords.notSent(missing), failed: true, in: scope, repair: .chat(ref))
             return .failed
         }
         // Looked up again: the chat may have changed while the files loaded.
         guard let route = resendRoute(in: ref) else { return .failed }
         let message = OutgoingMessage(text: row.text, attachments: attachments)
+        let before = Set(outbox.messages.map(\.id))
         let result: SubmitResult
         switch route {
         case .reply: result = await submit(message, to: ref)
@@ -104,7 +106,10 @@ extension AppModel {
         }
         guard !missing.isEmpty, result != .failed else { return result }
         let shown: NoticeScope = if case .cleared(let moved) = result { .session(moved) } else { scope }
-        tell(ResendWords.sentWithout(missing), failed: true, in: shown)
+        // The message went out but without the missing file: Fix it is scoped to that message, so recovering it never
+        // sends the text again (#559).
+        let resent = outbox.messages.first { !before.contains($0.id) }
+        tell(ResendWords.sentWithout(missing), failed: true, in: shown, repair: resent.map { .message($0.ref, $0.id) })
         return result
     }
 

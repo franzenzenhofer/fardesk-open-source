@@ -80,7 +80,7 @@ struct ReplyAttachmentTests {
     /// A file that grew after the check, and one whose size the system cannot tell (a device), are cut off at the limit
     /// plus one byte and refused by name.
     @Test func theReadIsBoundedForAFileThatGrewAndForOneWithoutASize() throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "fardesk-attach-\(UUID().uuidString)")
+        let folder = TestRunFolder.path("fardesk-attach-")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { removeTemporaryDirectory(folder) }
         let url = folder.appending(path: "grows.png")

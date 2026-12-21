@@ -148,12 +148,17 @@ struct AttentionAndRowTests {
 
     @Test func fixItRunsOnTheSessionsComputerElseOnTheCoordinator() {
         let mac = UUID(), hub = UUID()
-        #expect(FixItPlan.decide(sessionMachineOnline: true, sessionMachine: mac, hub: hub, hubOnline: true, coordinatorEnabled: true) == .onMachine(mac))
-        #expect(FixItPlan.decide(sessionMachineOnline: false, sessionMachine: mac, hub: hub, hubOnline: true, coordinatorEnabled: true) == .onCoordinator(hub))
-        #expect(FixItPlan.decide(sessionMachineOnline: false, sessionMachine: mac, hub: hub, hubOnline: false, coordinatorEnabled: true) == .nowhere)
-        #expect(FixItPlan.decide(sessionMachineOnline: false, sessionMachine: mac, hub: hub, hubOnline: true, coordinatorEnabled: false) == .nowhere)
-        #expect(FixItPlan.decide(sessionMachineOnline: false, sessionMachine: hub, hub: hub, hubOnline: false, coordinatorEnabled: true) == .nowhere)
-        #expect(FixItPlan.decide(sessionMachineOnline: false, sessionMachine: mac, hub: nil, hubOnline: false, coordinatorEnabled: true) == .nowhere)
+        func ways(_ machine: UUID?, online: Bool, hub: UUID?, hubOnline: Bool, coordinator: Bool = true) -> [FixItPlan] {
+            FixItPlan.ways(helperMachine: machine, helperMachineOnline: online, hub: hub, hubOnline: hubOnline, coordinatorEnabled: coordinator)
+        }
+        #expect(ways(mac, online: true, hub: hub, hubOnline: true) == [.onMachine(mac), .onCoordinator(hub)],
+                "the Coordinator is the next way when the helper on the computer does not start")
+        #expect(ways(mac, online: false, hub: hub, hubOnline: true) == [.onCoordinator(hub)])
+        #expect(ways(mac, online: false, hub: hub, hubOnline: false).isEmpty, "nothing answers: the repair waits")
+        #expect(ways(mac, online: false, hub: hub, hubOnline: true, coordinator: false).isEmpty)
+        #expect(ways(hub, online: false, hub: hub, hubOnline: false).isEmpty)
+        #expect(ways(mac, online: false, hub: nil, hubOnline: false).isEmpty)
+        #expect(ways(nil, online: false, hub: hub, hubOnline: true) == [.onCoordinator(hub)], "a repair with no computer of its own")
     }
 
     /// The coordinator gets everything it needs to make and set the picture itself, and nothing to change otherwise.
@@ -218,12 +223,12 @@ struct AttentionAndRowTests {
 
     @Test func theFixItPromptNamesTheSessionAndForbidsProjectChanges() throws {
         let session = try Fixtures.session("waitingPermission", overriding: ["waitingFor": "terminal", "summary": "Needs you at the computer: trust prompt"])
-        let local = FixItPlan.prompt(for: session, machineName: "Studio", remote: false)
+        let local = FixItPlan.prompt(for: session, context: FixItContext(machineName: "Studio", remote: false))
         #expect(local.contains(session.id) && local.contains(session.cwd))
         #expect(local.contains("Needs you at the computer: trust prompt"))
         #expect(local.contains("Do not change any project files."))
         #expect(local.contains("It runs on this computer."))
-        #expect(FixItPlan.prompt(for: session, machineName: "Studio", remote: true).contains("\"Studio\""))
+        #expect(FixItPlan.prompt(for: session, context: FixItContext(machineName: "Studio", remote: true)).contains("\"Studio\""))
     }
 
     /// Owner, 2026-12-02: "Fix it must be more proactive in the prompt it generates." The helper's job is to get the chat
@@ -234,8 +239,8 @@ struct AttentionAndRowTests {
         let request = try #require(FixItPlan.request(try Fixtures.activity("permissionAtComputerTypable")))
         #expect(request.contains("Bash") && request.contains("swift test --parallel"), "the tool and the start of its command")
         for remote in [false, true] {
-            let prompt = FixItPlan.prompt(for: session, machineName: "Studio", remote: remote, request: request)
-            #expect(prompt.contains("The user tapped Fix it because they want this chat to go on now."))
+            let prompt = FixItPlan.prompt(for: session, context: FixItContext(machineName: "Studio", remote: remote, request: request))
+            #expect(prompt.contains("The user wants this chat to go on now."))
             #expect(prompt.contains("do the work, do not only describe it"))
             #expect(prompt.contains(request), "the request the app shows, to compare with the screen")
             #expect(prompt.contains("then allow it"))
@@ -246,10 +251,10 @@ struct AttentionAndRowTests {
             #expect(prompt.contains("interrupt a hung tool call"))
             #expect(prompt.contains("which setting or rule would stop it"))
             #expect(prompt.contains(FixItPlan.neverBlind) && prompt.contains("Do not change any project files."))
-            #expect(prompt.contains("look again and make sure the chat runs"))
-            #expect(prompt.contains("what the user still has to do (or \"nothing\")"))
+            #expect(prompt.contains("look again and make sure of it yourself") && prompt.contains("the chat runs or waits only for a choice"))
+            #expect(prompt.contains("what was wrong and what you did"))
         }
-        #expect(!FixItPlan.prompt(for: session, machineName: "Studio", remote: false).contains("The request the app shows"))
+        #expect(!FixItPlan.prompt(for: session, context: FixItContext(machineName: "Studio", remote: false)).contains("The request the app shows"))
     }
 
     @Test func theFixItPromptNamesEveryKindOfWaitingRequest() throws {

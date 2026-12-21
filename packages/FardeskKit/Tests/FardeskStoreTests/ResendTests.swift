@@ -1,4 +1,5 @@
 import FardeskDemo
+import FardeskFixtures
 import FardeskModels
 import Foundation
 import Testing
@@ -13,7 +14,7 @@ struct ResendTests {
 
     /// The demo with its actions allowed (as in the flow tour), and a chat whose composer is on.
     private func demo(actions: Bool = true) async throws -> (AppModel, SessionRef) {
-        let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+        let model = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
         model.demoActionsAllowed = actions
         await model.start()
         for machine in model.state.machines {
@@ -60,6 +61,7 @@ struct ResendTests {
         let message = try #require(model.outbox.pending(for: ref).last)
         #expect(message.message.text == "two pictures" && message.message.attachments.map(\.filename) == ["hero.png"])
         #expect(model.notices[.session(ref)]?.text == "Sent without 1 picture")
+        #expect(model.notices[.session(ref)]?.repair == .message(ref, message.id), "Fix it is scoped to the sent message, not the text")
     }
 
     @Test func aMessageOfFilesThatAreAllGoneIsNotSent() async throws {
@@ -69,6 +71,7 @@ struct ResendTests {
         let result = await model.resend(Self.own(OutgoingMessage.attachmentsOnlyText, [Self.gone]), in: ref)
         #expect(result == .failed && model.outbox.pending(for: ref).count == before, "an empty message is never sent")
         #expect(model.notices[.session(ref)]?.text == "Not sent: the picture could not be loaded")
+        #expect(model.notices[.session(ref)]?.repair == .chat(ref), "nothing was sent, so the chat is repaired")
     }
 
     @Test func clearAndCompactRowsAndAnswersOfferNoResend() async throws {

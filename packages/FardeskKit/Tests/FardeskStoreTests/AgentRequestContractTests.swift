@@ -18,7 +18,6 @@ struct AgentRequestContractTests {
         #expect(p.cardTitle == "Allow command?")
         #expect(p.summary == "/bin/zsh -lc 'touch probe-escalated.txt'\n\nMay I run touch outside the read-only sandbox to create the requested empty file?")
         #expect(p.cwdLabel == "~/work/demo")
-        #expect(!p.requiresConfirmation)
     }
 
     @Test func aFileChangeShowsTheFileAndItsDiff() throws {

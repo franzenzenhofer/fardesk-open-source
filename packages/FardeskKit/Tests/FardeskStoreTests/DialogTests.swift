@@ -77,6 +77,23 @@ struct DialogTests {
         #expect(older.heldTexts.isEmpty)
     }
 
+    /// #531: every held message is readable whole before the owner answers. The card folds it only where the preview
+    /// pattern folds, and that fold can be opened, so the last instruction is never lost.
+    @Test func everyHeldMessageCanBeReadWholeBeforeAnswering() throws {
+        let last = "Finally, push the branch."
+        let long = (1...20).map { "step \($0)" }.joined(separator: "\n") + "\n" + last
+        let short = "Run the tests"
+        let messages = #","messages":[{"clientMessageId":"c1","state":"held","text":"\#(short)"},{"clientMessageId":"c2","state":"held","text":"\#(long.replacingOccurrences(of: "\n", with: "\\n"))"}]"#
+        let shown = DialogPresentation(try dialog(choices: ["resume", "discard"], payload: #"{"askedBy":"fardesk"}"#, extra: messages), now: now)
+        #expect(shown.heldPreviews.map(\.text) == [short, long], "in the order the daemon sent them")
+        #expect(!shown.heldPreviews[0].isCollapsible)
+        let big = shown.heldPreviews[1]
+        #expect(big.isCollapsible && big.needsScrolling)
+        #expect(big.shown(.full).hasSuffix(last), "the last instruction stays in the readable text")
+        #expect(!big.shown(.collapsed).hasSuffix(last), "and the fold can be opened to it")
+        #expect(big.hiddenLineCount(.collapsed) == big.lines.count - QuestionDetails.Preview.collapsedLineCount)
+    }
+
     @Test func sizesAndDurationsUseTheShortLabels() {
         #expect([950, 426_000, 1_200_000].map(UsageLabels.tokens) == ["950", "426k", "1.2M"])
         let labels = [60, 3 * 3_600, 2 * 86_400].map { UsageLabels.idle(since: now.addingTimeInterval(-Double($0)), now: now) }
@@ -85,7 +102,7 @@ struct DialogTests {
 
     @Test func aDialogKindThisVersionDoesNotKnowOffersOnlyNotNow() throws {
         let shown = DialogPresentation(try dialog(kind: "future_kind", choices: ["yes", "dismiss"], payload: "{}"), now: now)
-        #expect(shown.text == "Claude Code asks something this app cannot show. Answer at the computer or update the app.")
+        #expect(shown.text == "Claude Code asks something this app cannot show. Tap Fix it, or update the app.")
         #expect(shown.buttons.map(\.title) == ["Not now"] && shown.buttons.map(\.answer) == ["dismiss"])
         let stuck = DialogPresentation(try dialog(kind: "future_kind", choices: ["yes"], payload: "{}"), now: now)
         #expect(stuck.buttons.isEmpty)

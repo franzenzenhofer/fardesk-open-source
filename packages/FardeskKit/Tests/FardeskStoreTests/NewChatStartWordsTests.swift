@@ -1,4 +1,5 @@
 import FardeskDemo
+import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
 import FardeskTestDaemon
@@ -19,7 +20,7 @@ struct NewChatStartWordsTests {
         var trouble = DemoTrouble()
         trouble.manyAgents = true
         change(&trouble)
-        let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20), trouble: trouble))
+        let model = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20), trouble: trouble))
         await model.start()
         let studio = try #require(model.state.machines.first { $0.endpoint.name == "Studio" })
         return (model, studio.id)

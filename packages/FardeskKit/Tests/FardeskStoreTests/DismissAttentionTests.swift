@@ -87,7 +87,7 @@ struct DismissAttentionTests {
     }
 
     @Test func theDemoAnswersADismissAndRefusesAStaleOne() async throws {
-        let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+        let model = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
         defer { model.endDemo() }
         await model.start()
         let machine = try #require(model.state.machines.first { $0.sessions.contains { $0.title == "Pick the model" } })

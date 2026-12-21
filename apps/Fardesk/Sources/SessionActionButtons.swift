@@ -21,7 +21,7 @@ struct SessionActionButtons: View {
     var body: some View {
         Group {
             Section {
-                if session.isWritable { moveButton("Fix it", "wrench.and.screwdriver", model.fixIt).accessibilityIdentifier("action-fix-it") }
+                if session.isWritable { fixItButton }
                 if session.can(.clear) { moveButton("Clear", "eraser", model.clear) }
                 if session.can(.compact) { moveButton("Compact", "rectangle.compress.vertical", model.compact) }
                 if session.can(.end) { EndSessionButton(ref: ref, session: session, didChoose: { taps += 1 }) }
@@ -97,6 +97,17 @@ struct SessionActionButtons: View {
     }
 
     /// An item whose action ends in another chat (or this one): its name is its title and the words of its notices.
+    /// Fix it starts the chat's repair; its progress shows in the chat under its cards (`ChatRepairRow`), so a row's menu
+    /// shows that chat, never a helper's (#566).
+    private var fixItButton: some View {
+        Button("Fix it", systemImage: "wrench.and.screwdriver") {
+            taps += 1
+            model.fixIt(ref)
+            if noticeScope != .session(ref) { coordinator.selection = ref }
+        }
+        .accessibilityIdentifier("action-fix-it")
+    }
+
     private func moveButton(_ name: String, _ symbol: String, _ run: @escaping (SessionRef) async -> SessionRef?) -> some View {
         Button(name, systemImage: symbol) { if action.move(name, run) { taps += 1 } }
     }

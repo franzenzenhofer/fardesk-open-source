@@ -7,7 +7,8 @@ import SwiftUI
 /// read is named. Every change is handed to the store (it writes after a pause in typing); leaving the chat writes at
 /// once. Changes are kept only once the draft is back in the field, so a field still being filled never overwrites it.
 /// A text put in from elsewhere (`DraftStore.setText`) replaces the field's text, also while the field is on screen, and
-/// the field takes the focus. Recordings are kept only while "Attach voice recording" is on (#415).
+/// the field takes the focus. Recordings are kept only while "Attach voice recording" is on (#415). A draft the size
+/// limit had to shorten is not cut without a word: the store keeps what it left out and the field warns about it (#532).
 struct ComposerDraftKeeping: ViewModifier {
     @Environment(AppModel.self) private var model
     @AppStorage(VoiceAttachSettings.key) private var keepsAudio = false

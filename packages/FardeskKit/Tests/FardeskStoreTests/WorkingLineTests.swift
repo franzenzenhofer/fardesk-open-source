@@ -97,4 +97,20 @@ struct WorkingLineTests {
             #expect(WorkingLine.sign(status: status, lastBlock: own, hasPending: true, quietFor: long) == nil, "\(status)")
         }
     }
+
+    /// Ticket 556: a quiet working chat offers Fix it on the working line, unless a recovery action is already on the
+    /// screen. The attention card (a stall) and a repair that runs or just finished (the chat's `ChatRepairRow`) are
+    /// reused, never duplicated: every quiet chat keeps exactly one reachable action.
+    @Test func fixItIsOfferedAfterAQuietUnlessACardOrRepairAlreadyShowsIt() {
+        // Before the quiet threshold no offer, healthy or blocked alike.
+        #expect(!WorkingLine.offersFixIt(quietFor: 0, attentionOffersFixIt: false, repairShown: false))
+        #expect(!WorkingLine.offersFixIt(quietFor: long - 1, attentionOffersFixIt: false, repairShown: false))
+        // A quiet working chat (words or a long-running step's name) offers it.
+        #expect(WorkingLine.offersFixIt(quietFor: long, attentionOffersFixIt: false, repairShown: false))
+        #expect(WorkingLine.offersFixIt(quietFor: long + 60, attentionOffersFixIt: false, repairShown: false))
+        // The attention card already shows Fix it: reused, no second action.
+        #expect(!WorkingLine.offersFixIt(quietFor: long, attentionOffersFixIt: true, repairShown: false))
+        // A repair of the chat runs (ChatRepairRow shows it): reused, no second action.
+        #expect(!WorkingLine.offersFixIt(quietFor: long, attentionOffersFixIt: false, repairShown: true))
+    }
 }

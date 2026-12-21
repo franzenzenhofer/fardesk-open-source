@@ -50,7 +50,9 @@ struct PendingMessageRow: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint("Tap to try again")
         } else {
-            Text(verbatim: message.text).ownMessageBox()
+            // The same words as a sent row: the quote strip and white underlined links (#448, #449). A failed bubble above
+            // stays plain: a tap on it tries again, and a link would take that tap.
+            OwnMessageBody(rowID: message.id.uuidString, text: message.text)
         }
     }
 

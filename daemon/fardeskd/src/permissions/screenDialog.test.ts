@@ -43,6 +43,11 @@ describe("screenDialogOf", () => {
     expect(dialog?.text).toMatch(/Yes, I (accept|trust this folder)/);
   });
 
+  it("reads a footer in lower case that names only Enter (#571)", () => {
+    const lower = screen("dialog-model-picker").replace("Enter to save · Esc to cancel", "enter to save");
+    expect(screenDialogOf(lower)?.choices).toEqual(MODEL_CHOICES);
+  });
+
   it("reads a permission dialog too (the route answers it only when no request describes it)", () => {
     const dialog = screenDialogOf(screen("question-answered-permission-open"));
     expect(dialog?.choices.map((choice) => choice.digit)).toEqual(["1", "2", "3", "4"]);

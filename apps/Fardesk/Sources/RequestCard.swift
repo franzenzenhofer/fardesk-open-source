@@ -27,11 +27,11 @@ struct RequestCard: View {
         let presentation = PermissionPresentation(permission: permission)
         let plan = PlanPresentation(permission: permission)
         return CardFrame(face: .permission(permission), ref: ref, gate: gate, perform: { kind in
-            if kind == .allow { request(.allow, permission, presentation) } else { send(kind, permission.requestId) }
+            if kind == .allow { request(.allow, permission) } else { send(kind, permission.requestId) }
         }) {
             if plan?.offersChoices != true {
                 Menu("More", systemImage: "ellipsis") {
-                    Button(CardWords.alwaysAllow) { request(.allowAlways, permission, presentation) }
+                    Button(CardWords.alwaysAllow) { request(.allowAlways, permission) }
                 }
                 .labelStyle(.iconOnly)
                 .menuStyle(.button)
@@ -49,13 +49,20 @@ struct RequestCard: View {
             }
         }
         .confirmationDialog(
-            CardWords.looksDestructive,
+            confirmation.title,
             isPresented: $pendingAllow.isPresent(),
             titleVisibility: .visible
         ) {
-            Button(CardWords.allow, role: .destructive) { confirmAllow(permission) }
+            Button(confirmation.buttonTitle, role: .destructive) { confirmAllow(permission) }
             Button("Cancel", role: .cancel) { pendingAllow = nil }
+        } message: {
+            Text(confirmation.message)
         }
+    }
+
+    /// The words of the confirmation the pending answer asks for (#530); none waits while the dialog is hidden.
+    private var confirmation: CardWords.Confirmation {
+        CardWords.confirmation(for: pendingAllow ?? .allow)
     }
 
     @ViewBuilder
@@ -76,14 +83,10 @@ struct RequestCard: View {
         let shown = DialogPresentation(dialog, now: Date())
         return CardFrame(face: .dialog(shown), ref: ref, gate: gate, perform: { send($0, dialog.requestId) }) {
             if !shown.text.isEmpty { Text(shown.text).font(.body) }
-            // What an answer sends (L-6): the held messages' own words, plain and wrapped to the card's width.
-            ForEach(Array(shown.heldTexts.enumerated()), id: \.offset) { _, words in
-                Text(words)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(8)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("dialog-held-text")
+            // What an answer sends (L-6): the held messages' own words, whole and in order, and never cut short
+            // forever (#531): each one folds only where the card's preview pattern folds, and that fold opens.
+            ForEach(Array(shown.heldPreviews.enumerated()), id: \.offset) { _, preview in
+                CollapsiblePreview(preview: preview, font: .callout, identifier: "dialog-held-text")
             }
         }
     }
@@ -92,9 +95,13 @@ struct RequestCard: View {
         $gate.send(kind, requestID: requestID, in: ref, model: model)
     }
 
-    /// Allow and Always allow: a risky one asks first ("This looks destructive."), then the stronger lock.
-    private func request(_ decision: PermissionDecision, _ permission: PermissionActivity, _ presentation: PermissionPresentation) {
-        if presentation.requiresConfirmation { pendingAllow = decision } else { decide(decision, permission, lock: .allow) }
+    /// Allow and Always allow: a risky one asks first ("This looks destructive."), named after the answer it sends.
+    private func request(_ decision: PermissionDecision, _ permission: PermissionActivity) {
+        if SessionAction.decide(decision, on: permission).requiresConfirmation {
+            pendingAllow = decision
+        } else {
+            decide(decision, permission, lock: .allow)
+        }
     }
 
     private func confirmAllow(_ permission: PermissionActivity) {

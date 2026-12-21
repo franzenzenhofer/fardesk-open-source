@@ -12,7 +12,7 @@ struct MachineNameTests {
     private let now = Date(timeIntervalSince1970: 10_000)
 
     private func demoModel() throws -> AppModel {
-        AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+        AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
     }
 
     private func machine(_ model: AppModel, _ name: String) throws -> MachineState {

@@ -10,7 +10,7 @@ import type { TestDaemon } from "../../test/support/daemon.js";
 import { makeTempDir, waitUntil, waitUntilAsync } from "../../test/support/env.js";
 import { createFakeOsascript } from "../../test/support/fakeOsascript.js";
 import type { FakeOsascript } from "../../test/support/fakeOsascript.js";
-import { CLAUDE_HOME, TEST_MODEL, TURN_TIMEOUT_MS, moveProjectFoldersToTrash } from "../../test/support/owned.js";
+import { CLAUDE_HOME, TEST_MODEL, TURN_TIMEOUT_MS, removeProjectFolders } from "../../test/support/owned.js";
 import { actionResultSchema, machineSchema } from "../contract/schema.js";
 import { OPEN_TERMINAL_FEATURE } from "../agents/claude/service/terminalOpen.js";
 import { CONSENT_DIALOG } from "../agents/claude/foreign/ghostty.js";
@@ -23,7 +23,7 @@ let ownedCwd = "";
 
 afterEach(async () => {
   for (const daemon of daemons.splice(0)) await daemon.close();
-  if (ownedCwd !== "") moveProjectFoldersToTrash(ownedCwd);
+  if (ownedCwd !== "") removeProjectFolders(ownedCwd);
   ownedCwd = "";
 });
 

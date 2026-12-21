@@ -57,9 +57,16 @@ public enum ConnectivityBanner: Equatable, Sendable {
 /// address in 100.64.0.0/10 (the CGNAT range Tailscale hands out).
 public enum TailscaleInterface {
     public static func isUp() -> Bool {
+        !addresses().isEmpty
+    }
+
+    /// This device's own tailnet addresses ("100.64.0.x"): a Mac that IS the affected computer finds the machine's
+    /// address among them (`InitiatingDevice`, #560).
+    public static func addresses() -> Set<String> {
         var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0, let first = list else { return false }
+        guard getifaddrs(&list) == 0, let first = list else { return [] }
         defer { freeifaddrs(list) }
+        var found: Set<String> = []
         var node: UnsafeMutablePointer<ifaddrs>? = first
         while let current = node {
             defer { node = current.pointee.ifa_next }
@@ -67,9 +74,13 @@ public enum TailscaleInterface {
             guard name.hasPrefix("utun"), let address = current.pointee.ifa_addr,
                   address.pointee.sa_family == sa_family_t(AF_INET) else { continue }
             let value = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
-            if isCGNAT(value) { return true }
+            if isCGNAT(value) { found.insert(dotted(value)) }
         }
-        return false
+        return found
+    }
+
+    static func dotted(_ address: UInt32) -> String {
+        [24, 16, 8, 0].map { String((address >> UInt32($0)) & 0xFF) }.joined(separator: ".")
     }
 
     /// 100.64.0.0/10: the first octet is 100 and the top two bits of the second are 01.

@@ -26,6 +26,7 @@ export type MachineEndpoint = RequestAnswers & {
   resume(sessionId: string): Promise<string>;
   clear(sessionId: string): Promise<string>;
   compact(sessionId: string): Promise<string>;
+  takeover(sessionId: string): Promise<string>;
   kill(sessionId: string): Promise<ClosedTarget>;
   /** Sets the chat image of a session (JPEG or PNG, checked by the machine); resolves with its hash. */
   setImage(sessionId: string, picture: WrittenImage): Promise<string>;
@@ -122,6 +123,7 @@ export type CoordinatorBackend = {
   resumeSession(machine: string, sessionId: string): Promise<string>;
   clearSession(machine: string, sessionId: string): Promise<string>;
   compactSession(machine: string, sessionId: string): Promise<string>;
+  takeoverSession(machine: string, sessionId: string): Promise<string>;
   endSession(machine: string, sessionId: string): Promise<string>;
   /** Sets the chat image shown in the phone list for a session of any machine; resolves with the image hash. */
   setSessionImage(machine: string, sessionId: string, picture: WrittenImage): Promise<string>;

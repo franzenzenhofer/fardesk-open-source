@@ -20,7 +20,9 @@ import { pollUntil } from "../foreign/timing.js";
 import { capturePane, sendEnter, sendEscape, sendLiteral } from "../foreign/tmux.js";
 import type { TmuxOptions } from "../foreign/tmux.js";
 import { terminalDeps } from "./actions.js";
-import { AT_COMPUTER, openRequests } from "./atComputer.js";
+import { openRequests } from "./atComputer.js";
+import { FIX_IT } from "./fixIt.js";
+import { lookAgain } from "./lookAgain.js";
 import { answerPlanAtTerminal, planAnswerOf, planChoicesOnScreen } from "./planAtTerminal.js";
 import type { KeyPad } from "./planAtTerminal.js";
 import type { ActionDeps } from "./actions.js";
@@ -94,7 +96,7 @@ function ghosttyKeys(deps: ActionDeps, terminalId: string): TerminalKeys {
 function keysOf(deps: ActionDeps, sessionId: string, placement: Placement): TerminalKeys {
   if (placement.kind === "pane") return paneKeys(deps, placement);
   if (placement.kind === "ghostty") return ghosttyKeys(deps, placement.terminalId);
-  throw new FardeskError("conflict", `the terminal of session ${sessionId} cannot be typed into: ${AT_COMPUTER}`);
+  throw new FardeskError("conflict", `the terminal of session ${sessionId} cannot be typed into: ${FIX_IT}`);
 }
 
 /** Escape alone; words or a number key, then Enter only while the dialog is still open (Ghostty types words with Enter). */
@@ -147,9 +149,9 @@ async function screenOf(deps: ActionDeps, sessionId: string, placement: Placemen
     if (placement.kind === "ghostty") return await ghosttyScreen(deps, placement.terminalId);
   } catch (error) {
     deps.log.warn("terminal_screen_unreadable", { sessionId, error: error instanceof Error ? error.message : String(error) });
-    throw new FardeskError("conflict", `the screen of session ${sessionId} cannot be read, so nothing was typed: ${AT_COMPUTER}`);
+    throw new FardeskError("conflict", `the screen of session ${sessionId} cannot be read, so nothing was typed: ${FIX_IT}`);
   }
-  throw new FardeskError("conflict", `the terminal of session ${sessionId} cannot be typed into: ${AT_COMPUTER}`);
+  throw new FardeskError("conflict", `the terminal of session ${sessionId} cannot be typed into: ${FIX_IT}`);
 }
 
 /** True when a screen shows the dialog of exactly the request being answered. */
@@ -161,8 +163,8 @@ type ScreenCheck = { isShown: DialogCheck; notShown: string };
 function notShownError(sessionId: string, check: DialogCheck | ScreenCheck, topUnread: boolean): FardeskError {
   if (typeof check !== "function") return new FardeskError("conflict", check.notShown);
   // Deny is Escape, which needs the same proof: in another dialog it declines that one, while Claude works it stops the turn.
-  if (topUnread) return new FardeskError("conflict", `the dialog on the screen of session ${sessionId} is taller than the terminal, and its top, with the words of this request, cannot be read there, so nothing was typed (neither Allow nor Deny): ${AT_COMPUTER}`);
-  return new FardeskError("conflict", `the dialog of this request is not on the screen of session ${sessionId}, so nothing was typed: ${AT_COMPUTER}`);
+  if (topUnread) return new FardeskError("conflict", `the dialog on the screen of session ${sessionId} is taller than the terminal, and its top, with the words of this request, cannot be read there, so nothing was typed (neither Allow nor Deny): ${FIX_IT}`);
+  return new FardeskError("conflict", `the dialog of this request is not on the screen of session ${sessionId}, so nothing was typed: ${FIX_IT}`);
 }
 
 /**
@@ -174,7 +176,8 @@ async function keyOnScreen(deps: ActionDeps, sessionId: string, check: DialogChe
   const isShown = typeof check === "function" ? check : check.isShown;
   const placement = await placementOf(deps, sessionId);
   const shown = async (): Promise<boolean> => isShown((await screenOf(deps, sessionId, placement)).text);
-  const first = await screenOf(deps, sessionId, placement);
+  // The dialog may still be drawing, or a status line may have moved it: look a few times before refusing (#444).
+  const first = await lookAgain(async () => screenOf(deps, sessionId, placement), (read) => isShown(read.text));
   if (!isShown(first.text)) throw notShownError(sessionId, check, first.topUnread);
   // Enter follows a number key only when the screen still shows this very dialog a moment later (a failed read presses nothing).
   const stillOpen = async (): Promise<boolean> => {
@@ -192,7 +195,7 @@ async function answerOnScreen(deps: ActionDeps, sessionId: string, isShown: Dial
 /** The question's words as its card showed them; a question too short to be told apart on a screen is never typed (L-2). */
 function markOf(handed: HandedOff, sessionId: string): QuestionMark {
   const mark = handed.activity.kind === "question" ? questionMarkOf(handed.activity) : null;
-  if (mark === null) throw new FardeskError("conflict", `the question of session ${sessionId} is too short to be told apart on its screen, so nothing was typed: ${AT_COMPUTER}`);
+  if (mark === null) throw new FardeskError("conflict", `the question of session ${sessionId} is too short to be told apart on its screen, so nothing was typed: ${FIX_IT}`);
   return mark;
 }
 
@@ -203,7 +206,7 @@ function markOf(handed: HandedOff, sessionId: string): QuestionMark {
  */
 function requireOnlyOpenRequest(broker: Broker, sessionId: string): void {
   const open = openRequests(broker, sessionId);
-  if (open.length > 1) throw new FardeskError("conflict", `session ${sessionId} has ${open.length} open requests, so nothing was typed into its terminal: ${AT_COMPUTER}`);
+  if (open.length > 1) throw new FardeskError("conflict", `session ${sessionId} has ${open.length} open requests, so nothing was typed into its terminal: ${FIX_IT}`);
 }
 
 /** A request that waits at the computer, and its chat. */
@@ -237,7 +240,7 @@ function viaTerminal(broker: Broker, turns: Set<string>): (ids: RequestIds, viaB
     }
     await inTurn(turns, sessionId, async () => {
       const handed = broker.handedOff(sessionId, requestId);
-      if (handed === null) throw new FardeskError("conflict", `request ${requestId} of session ${sessionId} no longer waits at the computer, so nothing was typed: look at the chat again`);
+      if (handed === null) throw new FardeskError("conflict", `request ${requestId} of session ${sessionId} no longer waits for an answer (it was answered, closed or replaced by a newer ask), so nothing was typed: ${FIX_IT}`);
       await typed({ sessionId, handed });
     });
   };
@@ -261,7 +264,7 @@ async function answerPlan(deps: ActionDeps, handed: HandedOff & { shape: { kind:
 
 async function requireClosed(deps: ActionDeps, sessionId: string): Promise<void> {
   if (await dialogClosed(deps, sessionId, deps.config.delivery.timeoutMs)) return;
-  throw new FardeskError("conflict", `the keys were typed but the dialog of session ${sessionId} is still open: ${AT_COMPUTER}`);
+  throw new FardeskError("conflict", `the keys were typed but the dialog of session ${sessionId} is still open: ${FIX_IT}`);
 }
 
 /**
@@ -298,7 +301,7 @@ async function chatOn(deps: ActionDeps, broker: Broker, { sessionId, handed }: A
 
 function requireTypable(handed: HandedOff, sessionId: string, kind: "question" | "permission"): void {
   if (handed.activity.kind !== kind) throw new FardeskError("invalid_request", `request ${handed.activity.requestId} is a ${handed.activity.kind}, not a ${kind}`);
-  if (!handed.typable) throw new FardeskError("conflict", `this dialog of session ${sessionId} cannot be answered from the phone: ${AT_COMPUTER}`);
+  if (!handed.typable) throw new FardeskError("conflict", `this dialog of session ${sessionId} cannot be answered from the phone: ${FIX_IT}`);
 }
 
 /** When a request is handed off, finds out whether its terminal can be typed into and tells the broker (the activity's `typable`). */
@@ -327,7 +330,7 @@ async function decideOn(deps: ActionDeps, broker: Broker, { sessionId, handed }:
   }
   const key = permissionKey(decision);
   const { shape, activity } = handed;
-  if (shape?.kind !== "permission") throw new FardeskError("conflict", `this dialog of session ${sessionId} cannot be answered from the phone: ${AT_COMPUTER}`);
+  if (shape?.kind !== "permission") throw new FardeskError("conflict", `this dialog of session ${sessionId} cannot be answered from the phone: ${FIX_IT}`);
   // Claude Code shows a file's path relative to the chat's folder (M-1): the folder the request was asked in.
   const cwd = activity.kind === "permission" ? activity.cwd : "";
   // A Bash dialog taller than a terminal that keeps no history is proven by the command's end instead of its top (#255).
@@ -339,9 +342,9 @@ async function decideOn(deps: ActionDeps, broker: Broker, { sessionId, handed }:
 async function answerOn(deps: ActionDeps, broker: Broker, { sessionId, handed }: AtTerminal, given: { option: string; details: AnswerDetails | undefined }): Promise<void> {
   const { option, details } = given;
   requireTypable(handed, sessionId, "question");
-  if (details?.notes !== undefined) throw new FardeskError("conflict", `notes cannot be typed into the terminal dialog of session ${sessionId}: ${AT_COMPUTER}`);
+  if (details?.notes !== undefined) throw new FardeskError("conflict", `notes cannot be typed into the terminal dialog of session ${sessionId}: ${FIX_IT}`);
   const { shape } = handed;
-  if (shape?.kind !== "question") throw new FardeskError("conflict", `this question of session ${sessionId} is not a single choice: ${AT_COMPUTER}`);
+  if (shape?.kind !== "question") throw new FardeskError("conflict", `this question of session ${sessionId} is not a single choice: ${FIX_IT}`);
   const key = questionKey(shape, option);
   requireOnlyOpenRequest(broker, sessionId);
   const mark = markOf(handed, sessionId);

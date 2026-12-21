@@ -1,6 +1,35 @@
 import FardeskModels
 import Foundation
 
+/// A generation counter that keeps a slow row action from pulling the user out of a newer chat.
+///
+/// Every navigation (user or programmatic) increments the generation. A row action captures a snapshot
+/// before its async work; when it completes, it navigates only when no later navigation happened since.
+public struct NavigationGuard: Sendable {
+    private var generation: Int = 0
+
+    /// A generation captured before an async row action; compared after.
+    public struct Snapshot: Equatable, Sendable {
+        fileprivate let generation: Int
+    }
+
+    public init() {}
+
+    /// Returns a snapshot to check after the action completes.
+    public mutating func takeSnapshot() -> Snapshot {
+        generation &+= 1
+        return Snapshot(generation: generation)
+    }
+
+    /// Call on every navigation (selection change).
+    public mutating func didNavigate() { generation &+= 1 }
+
+    /// True when no navigation or newer action happened since the snapshot.
+    public func isCurrent(_ snapshot: Snapshot) -> Bool {
+        snapshot.generation == generation
+    }
+}
+
 /// The one busy pattern of a button: marked busy at once, a second start while it runs does nothing (two taps never
 /// start two work runs), and one count per start for the haptic. The app runs it through `Binding<BusyRun>.run`.
 public struct BusyRun: Equatable, Sendable {
@@ -18,6 +47,22 @@ public struct BusyRun: Equatable, Sendable {
     }
 
     public mutating func end() { isRunning = false }
+}
+
+/// The one pending action of a machine's section (Settings > Security > devices, #536): marked at the tap, before the
+/// unlock is asked, so a second row or Revoke all of that machine starts nothing; another machine stays free. A refused
+/// or cancelled unlock ends it again, and so does an answer.
+public struct PendingPerMachine: Equatable, Sendable {
+    public private(set) var machines: Set<UUID> = []
+
+    public init() {}
+
+    public func isBusy(_ machine: UUID) -> Bool { machines.contains(machine) }
+
+    /// The machine is busy from here on; false while an action of the same machine already waits.
+    public mutating func begin(_ machine: UUID) -> Bool { machines.insert(machine).inserted }
+
+    public mutating func end(_ machine: UUID) { machines.remove(machine) }
 }
 
 /// Rows that leave a list on a tap, before the computer answered, and come back with one line when it does not do it

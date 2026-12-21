@@ -10,14 +10,16 @@ struct MarkdownText: View {
         VStack(alignment: .leading, spacing: FeedMetrics.answerPartSpacing) {
             ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
                 switch part {
-                case .prose(let prose): Text(prose)
+                case .prose(let prose): Text(prose.styledLinks(ChatStyle.cardLink))
                 case .heading(let level, let text):
-                    Text(text).feedFont(level <= 1 ? .title : .heading).padding(.top, FeedMetrics.headingTopPadding)
+                    Text(text.styledLinks(ChatStyle.cardLink)).feedFont(level <= 1 ? .title : .heading).padding(.top, FeedMetrics.headingTopPadding)
                 case .table(let header, let rows): MarkdownTable(header: header, rows: rows)
                 }
             }
         }
         .textSelection(.enabled)
+        // Where the system draws a link in the tint, it is the link colour; the runs carry the colour too (`styledLinks`).
+        .tint(ChatStyle.cardLink)
     }
 }
 
@@ -58,7 +60,7 @@ private struct MarkdownTable: View {
 
     private func cells(_ values: [AttributedString]) -> some View {
         ForEach(Array(values.enumerated()), id: \.offset) { _, value in
-            Text(value)
+            Text(value.styledLinks(ChatStyle.cardLink))
         }
     }
 }

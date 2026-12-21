@@ -10,7 +10,7 @@ import Testing
 @MainActor
 struct DemoModelTests {
     private func demoModel() throws -> AppModel {
-        AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+        AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
     }
 
     private func session(_ model: AppModel, endingWith folder: String) throws -> (ref: SessionRef, summary: SessionSummary) {

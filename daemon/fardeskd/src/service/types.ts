@@ -1,16 +1,17 @@
 // The facade the HTTP server and the CLI talk to, and what it needs from the outside.
 import type { AnswerDetails } from "../permissions/broker.js";
 import type { StoredImage } from "./imageStore.js";
-import type { AgentOptions, OwnedContext, OwnedFactory } from "../agents/types.js";
+import type { AgentOptions, MessageSettle, OwnedContext, OwnedFactory } from "../agents/types.js";
 import type { RunCommand, RunWithInput } from "../config/bind.js";
 import type { MessageOutcome } from "../feed/messageOutcome.js";
 
 /**
  * Who sent a message. `clientMessageId`: the app's id of the message; a message that waits for the cold question (#237)
  * is kept once per id. `sender`: the paired device that sent it, or `master` for the machine itself; a message held for
- * the cold question is dropped when that device is revoked or signs out (L-6).
+ * the cold question is dropped when that device is revoked or signs out (L-6). `settle`: told once what became of a message
+ * answered "queued" (#446).
  */
-export type MessageFrom = { clientMessageId?: string | undefined; sender?: string | undefined };
+export type MessageFrom = { clientMessageId?: string | undefined; sender?: string | undefined; settle?: MessageSettle | undefined };
 import type {
   ScreenDialogResult,
   LabelWriter,

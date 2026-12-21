@@ -31,7 +31,7 @@ func withReadyChat(_ sessionID: String, _ body: @MainActor (AppModel, SessionRef
 /// The started demo with the first chat of the first machine that has one; the demo ends with the body.
 @MainActor
 func withDemoChat(_ body: @MainActor (AppModel, SessionRef) async throws -> Void) async throws {
-    let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+    let model = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
     defer { model.endDemo() }
     await model.start()
     let machine = try #require(model.state.machines.first { !$0.sessions.isEmpty })

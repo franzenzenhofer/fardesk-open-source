@@ -1,0 +1,29 @@
+
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Haiku 5.5 · Claude API
+ ▝▝   ▝▝   ~/projects/kettle
+
+
+❯ Use the AskUserQuestion tool now, once, with two questions: header 'Kettle', question 'Which tea
+  should the kettle brew for the morning meeting?', options 'Green tea' and 'Black tea'; and header
+  'Snacks', question 'Which snacks should go with the morning tea?', options 'Biscuits' and
+  'Fruit'. Do nothing else.
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Kettle   Snacks   Submit
+
+  Which tea should the kettle brew for the morning meeting?
+  ❯ 1. Green tea
+       Lighter, grassy tea for the morning meeting.
+    2. Black tea
+       Stronger, fuller-bodied tea for the morning meeting.
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

@@ -14,14 +14,20 @@ struct ChatRowAction {
 
     /// An action that ends in another chat (or this one), opened when it exists. A second tap while it runs does
     /// nothing (`SessionCoordinator.runningRowActions`); false then.
+    ///
+    /// Navigates only while the original navigation intent is still current: when the user opened another chat
+    /// in the meantime, the completed result stays accessible from the list (#550).
     @discardableResult
     func move(_ name: String, _ action: @escaping (SessionRef) async -> SessionRef?) -> Bool {
         guard coordinator.runningRowActions.insert(ref).inserted else { return false }
         let onList = startedOnList(name)
+        let snapshot = coordinator.navigationGuard.takeSnapshot()
         Task {
             let opened = await action(ref)
             coordinator.runningRowActions.remove(ref)
-            coordinator.selection = opened ?? coordinator.selection
+            if coordinator.navigationGuard.isCurrent(snapshot) {
+                coordinator.selection = opened ?? coordinator.selection
+            }
             if opened == nil, onList { model.tell(ChatActionWords.failed(name, title: title), failed: true) }
         }
         return true

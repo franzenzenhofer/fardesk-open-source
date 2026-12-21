@@ -72,7 +72,8 @@ struct HiddenChatsView: View {
 }
 
 /// A row of a settings list with one action at its end: a title, a grey second line, and an underlined button (Restore
-/// a hidden chat, Unmute a muted one). Off in the demo like every session action.
+/// a hidden chat, Unmute a muted one, Revoke a device). The button is spoken with its row's title, so VoiceOver names
+/// exactly what it does. Off in the demo like every session action.
 struct SettingsActionRow: View {
     let title: String
     let detail: String
@@ -90,6 +91,7 @@ struct SettingsActionRow: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(.primary)
                 .underline()
+                .accessibilityLabel("\(action) \(title)")
                 .disabledInDemo(.sessionActions)
         }
     }

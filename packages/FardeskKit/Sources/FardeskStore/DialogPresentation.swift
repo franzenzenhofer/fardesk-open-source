@@ -14,27 +14,31 @@ public struct DialogPresentation: Equatable, Sendable {
     }
 
     public static let coldResumeKind = "cold_resume_quota"
-    static let unknownKindText = "Claude Code asks something this app cannot show. Answer at the computer or update the app."
+    static let unknownKindText = "Claude Code asks something this app cannot show. Tap Fix it, or update the app."
 
     public let title: String
     public let text: String
     public let buttons: [Button]
     /// False for a dialog kind this app version cannot word.
     public let isKnownKind: Bool
-    /// The words of the messages the daemon's own cold question still holds, in order (L-6): what an answer sends.
-    /// Empty for every other dialog, and from a daemon that sends no words.
-    public let heldTexts: [String]
+    /// The messages the daemon's own cold question still holds, in order (L-6), each as the preview pattern shows it
+    /// (#531): the whole received text, selectable, folded only where the pattern folds and that fold opens. Empty for
+    /// every other dialog, and from a daemon that sends no words.
+    public let heldPreviews: [QuestionDetails.Preview]
+
+    /// The words of the held messages, in order: what an answer sends.
+    public var heldTexts: [String] { heldPreviews.map(\.text) }
 
     /// A button that really answers the dialog ("Not now" of an unknown kind only closes the card).
     public var hasAnswerControl: Bool { isKnownKind && !buttons.isEmpty }
-    /// Without an answer control the card offers Fix it (STATES.md: no dead end).
-    public var offersFixIt: Bool { !hasAnswerControl }
+    /// Every dialog card offers Fix it (owner, 2026-12-15, #443), under its answers when it has some.
+    public var offersFixIt: Bool { true }
 
     public init(_ dialog: DialogActivity, now: Date) {
         isKnownKind = dialog.dialogKind == Self.coldResumeKind
-        heldTexts = (dialog.messages ?? []).compactMap { outcome in
+        heldPreviews = (dialog.messages ?? []).compactMap { outcome in
             guard outcome.state == .held, let text = outcome.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-            return text
+            return QuestionDetails.Preview(text)
         }
         if isKnownKind {
             title = "Resume this conversation?"

@@ -1,4 +1,5 @@
 import FardeskModels
+import FardeskTestDaemon
 import Foundation
 import Testing
 
@@ -12,7 +13,7 @@ struct OutboxKeeperDiskTests {
     private let picture = OutgoingAttachment(source: .data(Data([7, 7, 7])), mediaType: "image/png", filename: "picture-1.png")
 
     private static func folder() -> DraftFolder {
-        DraftFolder(directory: FileManager.default.temporaryDirectory.appending(path: "fardesk-outbox-\(UUID().uuidString)", directoryHint: .isDirectory))
+        DraftFolder(directory: TestRunFolder.path("fardesk-outbox-"))
     }
 
     /// What a keeper on `files` reads back, as a new start of the app does.

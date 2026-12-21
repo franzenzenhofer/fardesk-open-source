@@ -11,7 +11,7 @@ private func link(_ json: String) -> String {
 }
 
 private func scratchTokens() -> TokenStore {
-    .file(url: FileManager.default.temporaryDirectory.appending(path: "pairing-\(UUID().uuidString).json"))
+    .file(url: TestRunFolder.path("pairing-", suffix: ".json"))
 }
 
 private let code = "Zk3vQ9mT2xLp7WcR5nYb8HdJ4sGfA1uEoIq6VtXzNaM"

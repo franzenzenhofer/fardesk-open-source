@@ -11,10 +11,12 @@ extension AppModel {
     /// forty times (Debug launch argument `-FardeskFirstPage`).
     /// The demo's drafts are in its scratch folder, so they go with it; `draftsFolder` keeps them elsewhere (the flow tour
     /// that restarts the app and expects its draft back, Debug only).
+    /// `scratchBase` holds the scratch folder: the temp folder in the app, the test run folder in tests (#439).
     public static func makeDemo(
-        world: DemoWorld, firstPageRows: Int = AppModelConfiguration.defaultFirstPageRows, draftsFolder: URL? = nil
+        world: DemoWorld, firstPageRows: Int = AppModelConfiguration.defaultFirstPageRows, draftsFolder: URL? = nil,
+        scratchBase: URL = FileManager.default.temporaryDirectory
     ) -> AppModel {
-        let scratch = FileManager.default.temporaryDirectory.appending(path: "fardesk-demo-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let scratch = scratchBase.appending(path: "fardesk-demo-\(UUID().uuidString)", directoryHint: .isDirectory)
         let drafts = draftsFolder ?? scratch.appending(path: "drafts", directoryHint: .isDirectory)
         let configuration = AppModelConfiguration(
             machinesFile: MachineListFile(url: scratch.appending(path: "machines.json")),

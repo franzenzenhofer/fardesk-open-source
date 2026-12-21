@@ -167,6 +167,11 @@ describe("the Coordinator's instructions about failures", () => {
         expect(prompt).toContain("call read_failure for that machine and id");
         expect(prompt).toContain("a setting or a state you can change");
         expect(prompt).toContain("write a short ticket text");
+        expect(prompt).toContain("the message says which device the owner tapped on");
+        expect(prompt).toContain("the owner is NOT at the computer (on a phone, a tablet or another computer)");
+        expect(prompt).toContain("Before you say it is fixed, check the original problem again");
+        expect(prompt).toContain("Do the fix yourself");
+        expect(prompt).toContain("Never answer with a step the owner would do at the computer");
         expect(prompt).toContain("no names, machine names, addresses, folders, accounts or tokens of the owner");
       }
     }

@@ -87,6 +87,12 @@ const compactSession = moveTool(
   async (backend, on, id) => backend.compactSession(on, id),
   "compacting",
 );
+const takeOverSession = moveTool(
+  "take_over_session",
+  "Take over a session that waits in its terminal so its requests become answerable from the phone; only for the session Fix it named or the user asked about; read pending_requests first. Returns the session id that continues.",
+  async (backend, on, id) => backend.takeoverSession(on, id),
+  "took over",
+);
 const endSession = moveTool(
   "end_session",
   "End a session's process for good (it can be resumed later). Only when the user asks to end, kill or close it.",
@@ -94,4 +100,4 @@ const endSession = moveTool(
   "ended",
 );
 
-export const manageTools: ToolFactory[] = [searchSessions, pendingRequests, answerRequest, resumeSession, clearSession, compactSession, endSession, ...labelTools, renameMachine, updateMachines];
+export const manageTools: ToolFactory[] = [searchSessions, pendingRequests, answerRequest, resumeSession, clearSession, compactSession, takeOverSession, endSession, ...labelTools, renameMachine, updateMachines];

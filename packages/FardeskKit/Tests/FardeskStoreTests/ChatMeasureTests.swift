@@ -1,4 +1,5 @@
 import FardeskDemo
+import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
 import FardeskTestDaemon
@@ -186,7 +187,7 @@ struct ChatMeasureModelTests {
 
     @Test func theFirstPageHoldsFiftyRowsUnlessTheDemoAsksForMore() async throws {
         for (pageRows, expected) in [(AppModelConfiguration.defaultFirstPageRows, 50), (500, 306)] {
-            let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20), longChatRows: 300), firstPageRows: pageRows)
+            let model = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20), longChatRows: 300), firstPageRows: pageRows)
             defer { model.endDemo() }
             await model.start()
             let ref = try longChat(model)
@@ -196,7 +197,7 @@ struct ChatMeasureModelTests {
     }
 
     @Test func aStreamedRowIsTimedOnlyWhileItsChatIsOnScreen() async throws {
-        let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+        let model = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
         defer { model.endDemo() }
         await model.start()
         let ref = try longChat(model)

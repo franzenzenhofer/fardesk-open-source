@@ -89,6 +89,28 @@ describe("the consent dialog of macOS (#157)", () => {
     expect(ghostty.status()).toBe("ok");
   });
 
+  it("an osascript that keeps hanging at the dialog never hangs the calls behind it, also after the back-off (#450)", async () => {
+    const { ghostty, calls, inFlight, clock } = rig();
+    await expect(ghostty.find(new Map(), 1)).rejects.toThrow("click Allow on Studio");
+    // calls[0] never ends here: the dialog stays open, as on the owner's laptop for minutes.
+    await expect(ghostty.type("t1", "hello")).rejects.toThrow("click Allow on Studio");
+    await expect(ghostty.find(new Map(), 1)).rejects.toThrow("click Allow on Studio");
+    // After the back-off, a call and a probe wait at most one deadline for the slot, then answer with the dialog's words.
+    clock.now += 61_000;
+    await expect(ghostty.find(new Map(), 1)).rejects.toThrow("click Allow on Studio");
+    await expect(ghostty.probe()).resolves.toBe("pending");
+    expect(calls).toHaveLength(1);
+    expect(inFlight()).toBe(1);
+    // The owner clicks Allow: the hanging osascript ends, the status turns ok and the next call runs again.
+    calls[0]?.answer(NO_TERMINALS);
+    await waitUntil(() => ghostty.status() === "ok");
+    const asking = ghostty.find(new Map(), 1);
+    await waitUntil(() => calls.length === 2);
+    calls[1]?.answer(NO_TERMINALS);
+    await expect(asking).resolves.toBeNull();
+    expect(inFlight()).toBe(0);
+  });
+
   it("runs one osascript at a time: the next starts only when the previous process ended", async () => {
     const { ghostty, calls, inFlight } = rig(10_000);
     const first = ghostty.type("t1", "one");

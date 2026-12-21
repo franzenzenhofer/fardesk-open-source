@@ -141,12 +141,24 @@ function createChannel(options: GhosttyOptions): { run: (script: string, args: s
     status: () => state.automation,
     run: async (script, args, opts = {}): Promise<string> => {
       assertSandboxPath("osascript", options.osascriptBinary);
+      const pending = (): boolean => opts.force !== true && state.automation === "pending" && options.now() < state.pendingUntil;
+      // While the dialog is pending, answer at once: never queue behind an osascript that still hangs at it (#450).
+      if (pending()) throw dialogError();
       // The place in the queue is taken before waiting, so two calls in the same moment never start two processes.
       const previous = state.queue;
       let release!: () => void;
       state.queue = new Promise<void>((resolve) => { release = resolve; });
-      await previous;
-      if (opts.force !== true && state.automation === "pending" && options.now() < state.pendingUntil) {
+      // The wait for the slot has the same deadline as a call: an osascript that hangs at the consent dialog for
+      // minutes must not hang every reply behind it (#450). The slot itself is handed on only when that process ended.
+      try {
+        await withTimeout(previous, options.timeoutMs, () => dialogError());
+      } catch (error) {
+        void previous.then(release);
+        state.automation = "pending";
+        state.pendingUntil = Math.max(state.pendingUntil, options.now() + (options.pendingBackoffMs ?? DEFAULT_PENDING_BACKOFF_MS));
+        throw error;
+      }
+      if (pending()) {
         release();
         throw dialogError();
       }

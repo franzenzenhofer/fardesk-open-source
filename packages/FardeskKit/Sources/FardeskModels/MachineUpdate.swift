@@ -77,6 +77,9 @@ public enum MachineFeature: String, Sendable, Hashable, CaseIterable {
     /// A wait at the computer carries its own id (`SessionSummary.attentionId`) and can be dismissed for every device
     /// (`POST /v1/sessions/:id/attention/dismiss`); a dismissed one says `attentionDismissed`.
     case dismissAttention = "dismiss-attention"
+    /// `GET /v1/sessions/:id/messages/:clientMessageId` says whether a message answered `queued` is still waiting, in the
+    /// chat or lost (`QueuedMessageStatus`); the computer types a queued message once more when the chat goes idle without it.
+    case queuedWatch = "queued-watch"
 }
 
 extension Machine {

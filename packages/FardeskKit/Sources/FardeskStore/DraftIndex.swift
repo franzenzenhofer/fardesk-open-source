@@ -9,6 +9,13 @@ public struct DraftFileRecord: Codable, Equatable, Sendable {
     public let size: Int
 }
 
+/// What the size limit took from a draft (#532): the draft it shortened, and the pictures, files and recordings that
+/// draft no longer keeps, in the order it had them.
+struct DraftTrim: Equatable, Sendable {
+    let key: DraftKey
+    let files: [DraftFileRecord]
+}
+
 /// One chat's draft in the index: its text, its pictures and files, and when it last changed.
 public struct DraftEntry: Codable, Equatable, Sendable {
     public let key: DraftKey
@@ -86,8 +93,10 @@ public struct DraftIndex: Codable, Equatable, Sendable {
     }
 
     /// Keeps the whole index at most `limit` bytes: the oldest drafts are dropped first, and the last one left is
-    /// shortened (newest files first, the text always stays) when it alone is too big.
-    mutating func trim(limit: Int) {
+    /// shortened (newest files first, the text always stays) when it alone is too big. Reports the draft it shortened
+    /// and what that one lost, so the composer can name it (#532); nil when nothing was left out.
+    @discardableResult
+    mutating func trim(limit: Int) -> DraftTrim? {
         var oldestFirst = entries.values.sorted { $0.updated < $1.updated }
         var total = bytes
         while total > limit, oldestFirst.count > 1 {
@@ -95,9 +104,12 @@ public struct DraftIndex: Codable, Equatable, Sendable {
             total -= dropped.bytes
             entries[dropped.key] = nil
         }
-        guard total > limit, var last = oldestFirst.first else { return }
-        while last.bytes > limit, !last.files.isEmpty { last.files.removeLast() }
+        guard total > limit, var last = oldestFirst.first else { return nil }
+        var dropped: [DraftFileRecord] = []
+        while last.bytes > limit, !last.files.isEmpty { dropped.append(last.files.removeLast()) }
         entries[last.key] = last
+        guard !dropped.isEmpty else { return nil }
+        return DraftTrim(key: last.key, files: Array(dropped.reversed()))
     }
 
     // The index is saved as a list: a dictionary with keys that are not strings would be written as a flat array.

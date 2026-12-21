@@ -1,5 +1,6 @@
 import CoreGraphics
 @testable import FardeskStore
+import FardeskTestDaemon
 import Foundation
 import ImageIO
 import Testing
@@ -25,7 +26,7 @@ struct SentPictureTests {
     }
 
     private func folder() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appending(path: "fardesk-pictures-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let url = TestRunFolder.path("fardesk-pictures-")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }

@@ -21,6 +21,14 @@ export function parseElapsed(text: string): number | null {
 }
 
 /**
+ * True when a process that started at `processStartMs` can be the one a registry entry written last at `writtenAtMs`
+ * describes. A process that started LATER than the entry was written cannot be its writer: it got the pid afterwards.
+ */
+export function startedNoLaterThan(processStartMs: number, writtenAtMs: number): boolean {
+  return processStartMs <= writtenAtMs + START_SLACK_MS;
+}
+
+/**
  * False when the process under `pid` started after the registry entry (`startedAtMs`, epoch ms) was written, so it is
  * another process that got the number. A process that cannot be read counts as not the same: nothing is signalled.
  */
@@ -33,5 +41,5 @@ export async function startedBefore(pid: number, startedAtMs: number, run: RunCo
   }
   const elapsed = parseElapsed(output);
   if (elapsed === null) return false;
-  return Date.now() - elapsed * MS_PER_SECOND <= startedAtMs + START_SLACK_MS;
+  return startedNoLaterThan(Date.now() - elapsed * MS_PER_SECOND, startedAtMs);
 }

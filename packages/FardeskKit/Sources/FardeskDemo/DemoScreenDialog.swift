@@ -24,7 +24,7 @@ enum DemoScreenDialog {
         ],
         cut: false, readAt: "2026-12-02T09:40:12.000Z")
 
-    static let notWaiting = "the chat does not wait at a dialog at the computer"
+    static let notWaiting = "the chat does not wait at a dialog in the terminal: tap Fix it to take the chat over and have it asked again here"
 }
 
 extension DemoMachineService {

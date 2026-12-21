@@ -16,7 +16,13 @@ enum Route: Hashable {
 @MainActor
 @Observable
 final class SessionCoordinator {
-    var route: Route?
+    var route: Route? {
+        didSet {
+            if route != oldValue { navigationGuard.didNavigate() }
+        }
+    }
+    /// Keeps a slow row action from pulling the user out of a newer chat (#550).
+    @ObservationIgnored var navigationGuard = NavigationGuard()
     /// A session waiting for the End Session confirmation.
     var killTarget: SessionRef?
     /// A stopped chat waiting for the Start fresh confirmation, with the summary the new chat copies.

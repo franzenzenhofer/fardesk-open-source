@@ -1,4 +1,5 @@
 import FardeskDemo
+import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
 import FardeskTestDaemon
@@ -24,7 +25,7 @@ struct NewChatFlowTests {
         trouble.manyAgents = true
         trouble.failFirstStart = failFirstStart
         trouble.onCall = { name in calls.names.withLock { $0.append(name) } }
-        let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20), trouble: trouble))
+        let model = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20), trouble: trouble))
         await model.start()
         let studio = try #require(model.state.machines.first { $0.endpoint.name == "Studio" })
         return (model, studio.id, calls)

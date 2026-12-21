@@ -22,9 +22,9 @@ struct FeedBoxOwnAnswerTests {
         try activity(#"{"kind":"assistant","id":"\#(id)","ts":"2027-01-15T08:00:00.000Z","text":"Hello"}"#)
     }
 
-    private func question() throws -> Activity {
+    private func question(_ requestID: String = "q1") throws -> Activity {
         try activity("""
-        {"kind":"question","id":"req-q1","ts":"2027-01-15T08:00:01.000Z","requestId":"q1","text":"Tea or coffee?","options":["Tea","Coffee"],"state":"pending"}
+        {"kind":"question","id":"req-\(requestID)","ts":"2027-01-15T08:00:01.000Z","requestId":"\(requestID)","text":"Tea or coffee?","options":["Tea","Coffee"],"state":"pending"}
         """)
     }
 
@@ -71,5 +71,56 @@ struct FeedBoxOwnAnswerTests {
         feed.upsert(try question())
         store.restore(feed.snapshot(), for: ref)
         #expect(store.box(for: ref).ownAnswer == .question(requestID: "q1"))
+    }
+
+    /// Two open questions, and the owner chose the second one.
+    private func secondCardChosen() throws -> (FeedStore, FeedBox) {
+        let store = FeedStore()
+        let box = store.box(for: ref)
+        store.upsert(try question("q1"), for: ref)
+        store.upsert(try question("q2"), for: ref)
+        box.chooseCard(requestID: "q2")
+        #expect(box.ownAnswer == .question(requestID: "q2"))
+        return (store, box)
+    }
+
+    @Test func aChosenRequestSurvivesFeedReordering() throws {
+        let (store, box) = try secondCardChosen()
+        store.upsert(try answer("answer-1"), for: ref)
+        #expect(box.ownAnswer == .question(requestID: "q2"), "the choice is keyed on the request id, not its place")
+    }
+
+    @Test func aChosenRequestThatEndsClearsTheTarget() throws {
+        let (store, box) = try secondCardChosen()
+        store.markAnswered("q2", for: ref)
+        #expect(box.ownAnswer == nil, "the chosen card ended: nothing else is auto-targeted")
+        #expect(box.chosenCardEnded, "the composer is told the chosen card is gone, so it asks instead of sending")
+    }
+
+    @Test func sendingAsAMessageStopsTargetingTheOpenQuestion() throws {
+        let store = FeedStore()
+        let box = store.box(for: ref)
+        store.upsert(try question("q1"), for: ref)
+        #expect(box.ownAnswer == .question(requestID: "q1"))
+        box.sendAsMessage()
+        #expect(box.ownAnswer == nil)
+        store.upsert(try answer("answer-1"), for: ref)
+        #expect(box.ownAnswer == nil, "a separate message stays separate while the feed moves")
+    }
+
+    @Test func choosingACardAfterSendingAsMessageTargetsItAgain() throws {
+        let store = FeedStore()
+        let box = store.box(for: ref)
+        store.upsert(try question("q1"), for: ref)
+        box.sendAsMessage()
+        box.chooseCard(requestID: "q1")
+        #expect(box.ownAnswer == .question(requestID: "q1"))
+    }
+
+    @Test func theComposerLabelNamesTheCardItAnswers() throws {
+        let store = FeedStore()
+        let box = store.box(for: ref)
+        store.upsert(try question("q1"), for: ref)
+        #expect(box.ownAnswerLabel == "Tea or coffee?")
     }
 }

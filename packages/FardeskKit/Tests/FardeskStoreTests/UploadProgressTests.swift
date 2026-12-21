@@ -1,4 +1,5 @@
 import FardeskDemo
+import FardeskFixtures
 import FardeskModels
 import FardeskTestDaemon
 import Foundation
@@ -29,7 +30,7 @@ struct UploadProgressTests {
     }
 
     private func demo(_ trouble: DemoTrouble) async throws -> (AppModel, SessionRef) {
-        let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20), trouble: trouble))
+        let model = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20), trouble: trouble))
         await model.start()
         for machine in model.state.machines {
             if let found = machine.sessions.first(where: { $0.cwd.hasSuffix("invoice-parser") }) {

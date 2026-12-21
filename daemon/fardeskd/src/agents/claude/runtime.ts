@@ -241,15 +241,15 @@ function watchOf(host: AgentHost, parts: Parts, canOpen: boolean): { ready(): vo
 
 export async function createClaudeRuntime(host: AgentHost): Promise<AgentRuntime> {
   const { config, log, run, options } = host;
-  const parts = await partsOf(host);
-  const { owned } = parts;
+  const parts = await partsOf(host), { owned } = parts;
   const stopHandOffs = watchHandOffs({ bus: host.events, broker: host.requests }, parts.answers, log);
   const version = watchClaudeVersion(config, run, log);
   const canOpen = (options.terminal?.available ?? canOpenTerminal)(), watch = watchOf(host, parts, canOpen);
   const deps = { config, store: host.sessions, owned, run, runWithInput: host.runWithInput, ghostty: parts.ghostty, log, placements: parts.placements, ...(host.options.isGenuineProcess === undefined ? {} : { isGenuine: host.options.isGenuineProcess }) };
+  const messaging = createActions(deps);
   return {
     source: sourceOf(host, parts),
-    actions: actionsOf({ owned, terminal: parts.terminal, messaging: createActions(deps), host, ghostty: parts.ghostty }),
+    actions: actionsOf({ owned, terminal: parts.terminal, messaging, host, ghostty: parts.ghostty }),
     answers: parts.answers,
     host: hostRuntimeOf(owned, askOf(host)),
     machine: machineOf(host, () => version.current(), parts.ghostty, canOpen),
@@ -264,7 +264,7 @@ export async function createClaudeRuntime(host: AgentHost): Promise<AgentRuntime
       (error: unknown) => { log.error("owned_restore_failed", { error: error instanceof Error ? error.message : String(error) }); },
     ),
     async close(): Promise<void> {
-      watch.close();
+      watch.close(); messaging.close();
       version.close();
       stopHandOffs();
       await parts.receiver.close();

@@ -91,7 +91,7 @@ struct HeldMessageMoveTests {
 
     /// A demo model that may act, and one of its running chats.
     private func demoChat() async throws -> (AppModel, SessionRef) {
-        let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+        let model = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
         model.demoActionsAllowed = true
         await model.start()
         let machine = try #require(model.hubMachineID)

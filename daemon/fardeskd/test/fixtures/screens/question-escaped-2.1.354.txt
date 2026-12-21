@@ -1,0 +1,27 @@
+
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Haiku 5.5 · Claude API
+ ▝▝   ▝▝   ~/projects/kettle
+
+
+❯ Use the AskUserQuestion tool now, once, with
+  one question: header 'Kettle', question 'Which
+  tea should the kettle brew for the morning
+  meeting in the small kitchen on the third
+  floor?', options 'Green tea' and 'Black tea'.
+  Do nothing else.
+
+⏺ Declined to answer Claude's questions:
+  ⎿  · Which tea should the kettle brew for the
+     morning meeting in the small kitchen on the
+     third floor? (Green tea / Black tea)
+
+
+
+
+
+  tmux focus-events off · add 'set -g focus-eve…
+──────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← 1 agent

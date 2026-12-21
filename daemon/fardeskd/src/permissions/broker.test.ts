@@ -170,6 +170,32 @@ describe("broker permissions", () => {
     expect(broker.handedOff("s1", handedOff.requestId)).toBeNull();
   });
 
+  it("the same question asked again supersedes its handed-off copy: only the newest is open at the computer (#444)", async () => {
+    const { broker, events } = setup(SHORT_TIMEOUT_MS);
+    const first = broker.ask(ask(QUESTION_INPUT));
+    await first.answer;
+    expect(broker.handedOff("s1", first.requestId)).not.toBeNull();
+    const second = broker.ask(ask(QUESTION_INPUT));
+    expect(broker.handedOff("s1", first.requestId)).toBeNull();
+    const expired = events.filter((event) => event.type === "activity" && event.activity.kind === "question" && event.activity.requestId === first.requestId && event.activity.state === "expired");
+    expect(expired).toHaveLength(1);
+    await second.answer;
+    expect(broker.handedOff("s1", second.requestId)).not.toBeNull();
+    expect(broker.activities("s1").filter((activity) => "state" in activity && activity.state === "terminal")).toHaveLength(1);
+    broker.close();
+  });
+
+  it("another input, another tool or another chat does not supersede a handed-off request", async () => {
+    const { broker } = setup(SHORT_TIMEOUT_MS);
+    const first = broker.ask(ask(QUESTION_INPUT));
+    await first.answer;
+    broker.ask(ask(FREE_TEXT_INPUT));
+    broker.ask(bash("ls"));
+    broker.ask(ask(QUESTION_INPUT, "s2"));
+    expect(broker.handedOff("s1", first.requestId)).not.toBeNull();
+    broker.close();
+  });
+
   it("a restarted daemon holds no request: the old one expires everything, the new one has nothing pending or handed off", async () => {
     const { broker } = setup();
     const permission = broker.ask(bash("ls"));

@@ -46,7 +46,7 @@ struct TerminalRequestTests {
         for typable in ["", ",\"typable\":false"] {
             let shown = try #require(TerminalRequestPresentation(try question(typable: typable)))
             #expect(shown.choices.isEmpty)
-            #expect(shown.footnote == "Or answer at the computer.")
+            #expect(shown.footnote == CardWords.fixItAsksHere)
             #expect(shown.options == ["Tea", "Coffee"])
         }
     }
@@ -57,7 +57,7 @@ struct TerminalRequestTests {
         #expect(typable.choices == [.deny, .allow])
         let plain = try #require(TerminalRequestPresentation(try permission(typable: "")))
         #expect(plain.choices.isEmpty)
-        #expect(plain.footnote == "Or answer at the computer.")
+        #expect(plain.footnote == CardWords.fixItAsksHere)
     }
 
     @Test func nothingElseIsATerminalRequest() throws {

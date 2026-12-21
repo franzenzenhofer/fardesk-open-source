@@ -1,4 +1,5 @@
 import FardeskDemo
+import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
 import Foundation
@@ -21,7 +22,7 @@ struct InFlightTests {
 
     /// A stuck chat on an online demo computer and the model that shows it; the caller ends the demo.
     private func demoChat() async throws -> (AppModel, SessionRef) {
-        let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+        let model = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
         await model.start()
         guard let machine = model.state.machines.first(where: { $0.isOnline && !$0.sessions.isEmpty }), let chat = machine.sessions.first else {
             model.endDemo()
@@ -30,14 +31,20 @@ struct InFlightTests {
         return (model, SessionRef(machineID: machine.id, sessionID: chat.id))
     }
 
-    @Test func twoFixItTapsAtOnceStartOneHelperChat() async throws {
+    /// #567: a second tap, also from another screen, shows the running repair; a tap after it ended starts a new one.
+    @Test func twoFixItTapsAtOnceRunOneRepair() async throws {
         let (model, ref) = try await demoChat()
         defer { model.endDemo() }
-        async let first = model.fixIt(ref)
-        async let second = model.fixIt(ref)
-        let started = [await first, await second].compactMap { $0 }
-        #expect(started.count == 1, "one helper chat, not two")
-        #expect(await model.fixIt(ref) != nil, "a later tap starts again")
+        model.fixIt(ref)
+        let first = try #require(model.repairRun(for: .chat(ref)))
+        model.fixIt(ref)
+        model.repair(.chat(ref))
+        #expect(model.repairs.runs.count == 1 && model.repairRun(for: .chat(ref))?.id == first.id, "one repair, not two")
+        let ended = try await RepairWait.until(model, .chat(ref)) { !$0.phase.isActive || $0.phase.helper != nil }
+        #expect(ended.id == first.id)
+        model.cancelRepair(.chat(ref))
+        model.fixIt(ref)
+        #expect(model.repairRun(for: .chat(ref))?.id != first.id, "a later tap starts again")
     }
 
     @Test func twoForkTapsAtOnceStartOneFork() async throws {

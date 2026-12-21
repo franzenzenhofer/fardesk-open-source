@@ -41,7 +41,7 @@ let package = Package(
         .executableTarget(name: "fardesk", dependencies: ["FardeskCLICore"]),
         .target(
             name: "FardeskFixtures",
-            dependencies: ["FardeskModels", "FardeskStore", "FardeskClient", "FardeskTestDaemon"],
+            dependencies: ["FardeskModels", "FardeskStore", "FardeskClient", "FardeskDemo", "FardeskTestDaemon"],
             path: "Tests/FardeskFixtures"
         ),
         .target(name: "FardeskTestDaemon", dependencies: ["FardeskModels", "FardeskClient"], path: "Tests/FardeskTestDaemon"),

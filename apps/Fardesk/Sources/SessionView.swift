@@ -66,6 +66,7 @@ struct SessionView: View {
         .environment(composerFocus)
         .onAppear { TapClock.finish("session.open", model: model) }
         .readsAloud(box: box, status: session.status)
+        .keepsScreenAwake(.workingChat, when: session.status == .working)
         .navigationTitle(title ?? session.displayTitle)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

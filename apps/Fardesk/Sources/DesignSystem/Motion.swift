@@ -9,6 +9,8 @@ enum Motion {
     static let state = animation(.state)
     /// A confirmation of what the user did: a menu or a banner settles with a little bounce.
     static let confirm = animation(.confirm)
+    /// A small accent pops in with a bounce: the reply icon of a swipe on a bubble.
+    static let pop = animation(.pop)
     /// Something shows or hides in place, without moving far: rows that just arrived fade in.
     static let fade = animation(.fade)
     /// A value moves to its next value from where it is drawn now: the fill of an upload ring.

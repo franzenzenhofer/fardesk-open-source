@@ -17,7 +17,8 @@ final class AppServices {
 
     let model: AppModel
     let coordinator = SessionCoordinator()
-    /// The one chat search index of the real model, made at launch and kept current with its chats.
+    /// The one chat search of the real model, made at launch and kept current with its chats. It is always there: an
+    /// index that could not be opened is said by the feed itself and can be opened again from the list (#534).
     let searchFeed: SearchFeed?
     /// Demo mode (pretend machines in a model of their own); idle until the user asks to see it.
     let demo = DemoMode()
@@ -39,7 +40,9 @@ final class AppServices {
         #endif
         let model = AppModel(configuration: Self.configuration())
         self.model = model
-        searchFeed = try? SearchFeed.following(model)
+        let feed = SearchFeed.following(model)
+        searchFeed = feed
+        model.searchRepairer = feed.repairer()
         model.keepSentPictures(in: .shared)
         #if os(iOS)
         let writer = ExtensionSync.makeWriter(liveActivity: liveActivity)
@@ -181,8 +184,18 @@ final class AppServices {
             // The composer drafts, next to the cache in the app's own container; never synced or shared (#194).
             drafts: DraftFolder(directory: support.appending(path: "drafts", directoryHint: .isDirectory)),
             // The messages no computer took yet, next to the drafts, so a killed app or a reboot loses none (#261).
-            outbox: DraftFolder(directory: support.appending(path: "outbox", directoryHint: .isDirectory))
+            outbox: DraftFolder(directory: support.appending(path: "outbox", directoryHint: .isDirectory)),
+            // Fix it tells the helper which kind of device asked (#560).
+            devicePlatform: devicePlatform
         )
+    }
+
+    private static var devicePlatform: DevicePlatform {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad ? .tablet : .phone
+        #else
+        .mac
+        #endif
     }
 
     private static func hubLink(from text: String) -> HubLink? {

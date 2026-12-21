@@ -15,6 +15,11 @@ struct FeedRow: View, Equatable {
         FeedDrawGuard.drawing { content }
     }
 
+    /// Quoted by Reply and the swipe (#448): only a message the computer has (`DeliveryFooter.allowsQuoteAndDetails`).
+    private var replyID: String? {
+        item.state.footer.map { DeliveryFooter($0).allowsQuoteAndDetails } ?? true ? item.id : nil
+    }
+
     @ViewBuilder private var content: some View {
         switch item.content {
         case .own(let text, let files):
@@ -22,8 +27,11 @@ struct FeedRow: View, Equatable {
                 if !text.isEmpty {
                     HStack(spacing: 0) {
                         Spacer(minLength: FeedMetrics.ownLeadingGap)
-                        MessageMenu(text: text, bubble: .own, info: item.detailsSubject, resend: item.block) { Text(text).ownMessageBox() }
+                        MessageMenu(text: text, bubble: .own, info: item.detailsSubject, resend: item.block, replyID: replyID) {
+                            OwnMessageBody(rowID: item.id, text: text)
+                        }
                     }
+                    .swipesToReply(rowID: item.id, text: replyID == nil ? "" : QuotedReply.replyWords(of: text))
                 }
                 if !files.isEmpty, text.isEmpty {
                     // Pictures or files only: the long-press menu sits on them (Resend, Info); a tap on a picture
@@ -37,7 +45,8 @@ struct FeedRow: View, Equatable {
                 if let facts = item.state.footer { DeliveryFooterView(footer: DeliveryFooter(facts)) }
             }
         case .answer(let text, let parts):
-            MessageMenu(text: text, bubble: .answer, info: item.detailsSubject) { MarkdownText(parts: parts).assistantCard() }
+            MessageMenu(text: text, bubble: .answer, info: item.detailsSubject, replyID: replyID) { MarkdownText(parts: parts).assistantCard() }
+                .swipesToReply(rowID: item.id, text: replyID == nil ? "" : text)
         case .steps(let steps):
             StepsLine(isRunning: stepsLook == .live, text: StepsLook.text(steps, look: stepsLook))
                 .accessibilityIdentifier(stepsLook == .live ? "steps-live" : "steps-row")

@@ -178,7 +178,6 @@ struct PermissionPresentationTests {
         #expect(p.cardTitle == "Allow command?")
         #expect(p.summary == "swift test --parallel")
         #expect(p.cwdLabel == "~/smear-studio")
-        #expect(!p.requiresConfirmation)
     }
 
     @Test func editAndOtherToolsGetTheirOwnTitles() throws {
@@ -189,10 +188,6 @@ struct PermissionPresentationTests {
     @Test func emptySummaryFallsBackToTheTitle() throws {
         let p = try card("permissionAllowed")
         #expect(p.summary == "Edit PaintEngine.swift")
-    }
-
-    @Test func destructivePermissionsRequireConfirmation() throws {
-        #expect(try card("permissionDeniedDestructive").requiresConfirmation)
     }
 }
 

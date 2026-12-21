@@ -49,7 +49,17 @@ struct PendingPlacementTests {
         #expect(placement.before.isEmpty)
     }
 
-    @Test(arguments: [PendingMessage.State.queued(waitingFor: nil), .sending, .sent, .failed("no")])
+    /// One check (#446): a message the computer took while Claude was busy sorts by its send time too. It used to stay
+    /// at the end, below newer messages (stamped 18:24, shown under 21:52).
+    @Test func aSentMessageSitsAboveNewerRowsLikeADeliveredOne() throws {
+        let feed = feed([try row("older", after: -20), try row("newer", after: 10)])
+        let (outbox, id) = outbox(.sent)
+        let placement = PendingPlacement(outbox.pending(for: ref), in: feed)
+        #expect(placement.before["newer"]?.map(\.id) == [id])
+        #expect(placement.atEnd.isEmpty)
+    }
+
+    @Test(arguments: [PendingMessage.State.queued(waitingFor: nil), .sending, .failed("no")])
     func aMessageThatIsNotInTheChatYetStaysAtTheEnd(state: PendingMessage.State) throws {
         let feed = feed([try row("newer", after: 10)])
         let (outbox, id) = outbox(state)

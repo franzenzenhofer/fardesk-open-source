@@ -8,12 +8,16 @@ import UIKit
 
 /// The "+" button of the composer. Its menu offers Photo Library, Camera (iPhone and iPad with a camera)
 /// and Files. Everything chosen is converted (pictures downscaled, files read) and handed on; the composer decides what
-/// still fits when it arrives (#417), `remainingSlots` only limits what the system pickers offer.
+/// still fits when it arrives (#417), `remainingSlots` only limits what the system pickers offer. Each read-back is
+/// reported into the composer's import gate with the token `beginImport` gave it: send waits for it, and a result that
+/// ends after its chat was left (or the import was cancelled) is dropped instead of landing in the next draft (#548).
 struct ComposerAddMenu: View {
     let remainingSlots: Int
     let onAddImages: ([ComposerImage]) -> Void
     let onAddFiles: ([ComposerFile]) -> Void
     let onError: (String) -> Void
+    let beginImport: () -> AttachmentImports.Token
+    let endImport: (AttachmentImports.Token) -> Bool
     @State private var picked: [PhotosPickerItem] = []
     @State private var showsLibrary = false
     @State private var showsFiles = false
@@ -47,10 +51,13 @@ struct ComposerAddMenu: View {
         }
         #if os(iOS)
         .cameraCover(isPresented: $showsCamera) { data in
+            let token = beginImport()
             guard let data, let image = await Self.convert(data) else {
+                _ = endImport(token)
                 if let message = ComposerImageSizing.unreadableMessage(count: 1) { onError(message) }
                 return
             }
+            guard endImport(token) else { return }
             onAddImages([image])
         }
         #endif
@@ -60,6 +67,8 @@ struct ComposerAddMenu: View {
     private func loadPhotos(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
         picked = []
+        // The picker starts its asynchronous read now: send waits for it, typing stays available (#548).
+        let token = beginImport()
         // The picker's selection limit is only a hint: what fits is decided when the pictures arrive (onAddImages).
         Task {
             var images: [ComposerImage] = []
@@ -74,6 +83,8 @@ struct ComposerAddMenu: View {
                 }
                 images.append(image)
             }
+            // Dropped when the field left this chat or the import was cancelled: the pictures never reach the next draft.
+            guard endImport(token) else { return }
             if !images.isEmpty { onAddImages(images) }
             if let message = ComposerImageSizing.unreadableMessage(count: unreadable) { onError(message) }
         }
@@ -89,8 +100,12 @@ struct ComposerAddMenu: View {
         case .failure(let error): onError("Files could not be opened: \(error.localizedDescription)")
         case .success(let urls):
             let limit = remainingSlots
+            // The picker starts its asynchronous read now: send waits for it, typing stays available (#548).
+            let token = beginImport()
             Task {
                 let outcome = await Task.detached(priority: .userInitiated) { ComposerFileLoader.load(urls, limit: limit) }.value
+                // Dropped when the field left this chat or the import was cancelled: the files never reach the next draft.
+                guard endImport(token) else { return }
                 if !outcome.files.isEmpty { onAddFiles(outcome.files) }
                 if !outcome.errors.isEmpty { onError(outcome.errors.joined(separator: "\n")) }
             }

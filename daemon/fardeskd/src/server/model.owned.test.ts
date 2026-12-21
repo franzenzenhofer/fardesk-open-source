@@ -5,7 +5,7 @@ import { expectApiError } from "../../test/support/apiAssert.js";
 import { startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { makeTempDir } from "../../test/support/env.js";
-import { CLAUDE_HOME, TEST_MODEL, moveProjectFoldersToTrash } from "../../test/support/owned.js";
+import { CLAUDE_HOME, TEST_MODEL, removeProjectFolders } from "../../test/support/owned.js";
 import { createStateFile } from "../agents/claude/owned/stateFile.js";
 import { actionResultSchema } from "../contract/schema.js";
 
@@ -16,7 +16,7 @@ let cwd = "";
 afterEach(async () => {
   await daemon?.close();
   daemon = null;
-  moveProjectFoldersToTrash(cwd);
+  removeProjectFolders(cwd);
 });
 
 const stateOf = (running: TestDaemon): ReturnType<ReturnType<typeof createStateFile>["read"]> => createStateFile(join(running.config.stateDir, "owned.json")).read();

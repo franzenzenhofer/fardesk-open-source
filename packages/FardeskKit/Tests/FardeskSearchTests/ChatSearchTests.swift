@@ -14,9 +14,11 @@ private actor Probe {
         var description: String { "index unreadable" }
     }
 
+    private var broken = true
+
     func search(_ query: String) async throws -> SearchResult {
         ran.append(query)
-        if query == "broken" { throw Unreadable() }
+        if query == "broken", broken { throw Unreadable() }
         if query == "slow" {
             do { try await Task.sleep(for: .seconds(30)) } catch {
                 cancelled.append(query)
@@ -35,6 +37,9 @@ private actor Probe {
         waiting.forEach { $0.resume() }
         waiting = []
     }
+
+    /// The index opens again: the same words answer from now on (#534).
+    func openIndex() { broken = false }
 
     var timers: Int { waiting.count }
 }
@@ -114,5 +119,54 @@ struct ChatSearchTests {
         search.type("b")
         await search.settle()
         #expect(search.failure == nil && search.result?.query == "b")
+    }
+
+    @Test("Only a result that answers exactly the typed words counts as a found number (#544)")
+    func outcomeOnlyForTheTypedWords() async {
+        let probe = Probe()
+        let search = search(probe)
+        #expect(search.outcome { $0.found } == .unknown, "nothing typed and nothing answered: no count to state")
+        search.type("b")
+        #expect(search.outcome { $0.found } == .unknown, "the search has not answered the words yet")
+        await search.settle()
+        #expect(search.outcome { $0.found } == .answered(0), "a real zero is its own outcome")
+        search.type("bi")
+        #expect(search.outcome { $0.found } == .unknown, "the shown result answers older words")
+        await waitForTimer(probe)
+        await probe.fire()
+        await search.settle()
+        #expect(search.outcome { $0.found } == .answered(0))
+    }
+
+    @Test("A search that failed never states a found number (#544)")
+    func outcomeAfterAFailureIsUnknown() async {
+        let probe = Probe()
+        let search = search(probe)
+        search.type("broken")
+        await search.settle()
+        #expect(search.outcome { $0.found } == .unknown)
+    }
+
+    @Test("The count handed in is read from the answer for these words (one computer's shown hits, #544)")
+    func outcomeUsesTheListsOwnCount() async {
+        let probe = Probe()
+        let search = search(probe)
+        search.type("b")
+        await search.settle()
+        #expect(search.outcome { _ in 7 } == .answered(7))
+    }
+
+    @Test("Words typed while the index was not open search again once it opens, and the failure is gone (#534)")
+    func indexRestoredSearchesAgain() async {
+        let probe = Probe()
+        let search = search(probe)
+        search.type("broken")
+        await search.settle()
+        #expect(search.failure != nil)
+        await probe.openIndex()
+        search.indexRestored()
+        await search.settle()
+        #expect(search.failure == nil)
+        #expect(search.result?.query == "broken")
     }
 }

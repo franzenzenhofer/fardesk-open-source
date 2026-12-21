@@ -38,13 +38,11 @@ public struct TerminalRequestPresentation: Equatable, Sendable {
         public let offersFixIt: Bool
     }
 
-    /// The one decision what a card at the computer offers. A permission or plan the daemon can answer shows its answers
-    /// and, under them, Fix it (owner, #240: "Deny + Allow first", then Fix it; 2026-12-02: a full button). A request it
-    /// cannot answer has Fix it as its way on, unless the chat can be taken over (its Take over is in the bottom area); a
-    /// question it can answer is answered with its options.
+    /// The one decision what a card at the computer offers. A request the daemon can answer shows its answers and, under
+    /// them, Fix it (owner, #240: "Deny + Allow first", then Fix it; 2026-12-02: a full button); one it cannot answer has
+    /// Fix it as its way on. Fix it is always there (owner, 2026-12-15, #443: the owner is on the phone).
     public func actions(for session: SessionSummary) -> Actions {
-        let fixIt = hasAnswerControl ? isPermission : !session.can(.takeover)
-        return Actions(answers: choices, offersChat: offersChat, offersFixIt: fixIt)
+        Actions(answers: choices, offersChat: offersChat, offersFixIt: true)
     }
 
     /// A tap can answer it from here.
@@ -55,7 +53,7 @@ public struct TerminalRequestPresentation: Equatable, Sendable {
     /// The chat can be taken over; its one Take over button is in the bottom area (`ComposerMode.takeover`).
     public func offersTakeover(for session: SessionSummary) -> Bool { session.can(.takeover) }
 
-    public var footnote: String? { choices.isEmpty ? CardWords.answerAtComputer : nil }
+    public var footnote: String? { choices.isEmpty ? CardWords.fixItAsksHere : nil }
 
     /// The plan's buttons, in the dialog's order; empty when the daemon cannot type them (#204).
     public var planChoices: [PlanPresentation.Choice] {

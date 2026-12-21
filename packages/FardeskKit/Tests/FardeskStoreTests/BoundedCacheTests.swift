@@ -1,4 +1,5 @@
 import CoreGraphics
+import FardeskTestDaemon
 import Foundation
 import Testing
 
@@ -73,7 +74,7 @@ struct AttachmentPicturesMemoryTests {
     }
 
     @Test func keepsSixteenDecodedPicturesAndFourInTheBackground() throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "attachment-memory-\(UUID().uuidString)")
+        let folder = TestRunFolder.path("attachment-memory-")
         let pictures = AttachmentPictures(folder: folder)
         let picture = try #require(image(8))
         for index in 0..<20 { pictures.remember(picture, for: "k\(index)") }

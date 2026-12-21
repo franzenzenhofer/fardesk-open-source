@@ -34,7 +34,7 @@ struct AttentionCardView: View {
     /// From the render (`FeedRequests.showsRequest`): a request card is there, or one was just answered here.
     let feedShowsRequest: Bool
     @State private var screen: ScreenDialogResult?
-    @State private var outcome: String?
+    @State private var outcome: ScreenOutcome?
     @State private var gate = PendingChoice()
 
     var body: some View {
@@ -42,7 +42,8 @@ struct AttentionCardView: View {
             let asks = card.asksForScreenDialog(machineReadsScreens: model.readsScreenDialogs(on: ref.machineID))
             let read = asks ? screen : nil
             let dismissable = model.dismissesWaits(on: ref.machineID)
-            CardFrame(face: .attention(card, session: session, screen: read, outcome: outcome, dismissable: dismissable),
+            let shownOutcome = outcome?.textShown(for: read?.dialog?.id, sessionID: ref.sessionID)
+            CardFrame(face: .attention(card, session: session, screen: read, outcome: shownOutcome, dismissable: dismissable),
                       ref: ref, gate: gate, perform: choose) {
                 if let dialog = read?.dialog, read?.shown == true {
                     PreviewBox(preview: QuestionDetails.Preview(dialog.text), identifier: "screen-dialog-text")
@@ -71,7 +72,7 @@ struct AttentionCardView: View {
         guard case .screenChoice(let dialogID, let digit) = kind else { return }
         $gate.send(kind) {
             let refusal = await model.answerScreenDialog(ref, dialogID: dialogID, digit: digit)
-            outcome = refusal ?? CardWords.typedAtComputer
+            outcome = ScreenOutcome(sessionID: ref.sessionID, dialogID: dialogID, text: refusal ?? CardWords.typedAtComputer)
             await reread()
             return refusal == nil
         }
@@ -95,20 +96,30 @@ struct WorkingLineRow: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: Self.tick)) { context in
+            let quiet = context.date.timeIntervalSince(quietSince)
             if let session = model.session(ref),
                 let sign = WorkingLine.sign(
-                    status: session.status, lastBlock: last, hasPending: hasPending, quietFor: context.date.timeIntervalSince(quietSince),
+                    status: session.status, lastBlock: last, hasPending: hasPending, quietFor: quiet,
                     stepAbove: stepAbove) {
+                // The attention card of this chat (a stall) and a repair that runs or just finished both already show
+                // a recovery action; the working line offers its own only when neither is on the screen (#556).
+                let attentionOffersFixIt = AttentionCard.resolve(session: session, feedShowsRequest: false)?.offersFixIt(for: session) == true
+                let repairShown = model.repairRun(for: .chat(ref)) != nil
                 HStack(spacing: 8) {
-                    WaveDots()
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(ChatStyle.cardFill, in: .capsule)
-                    words(sign).font(.footnote)
+                    HStack(spacing: 8) {
+                        WaveDots()
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(ChatStyle.cardFill, in: .capsule)
+                        words(sign).font(.footnote)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(WorkingLine.spoken(sign))
+                    if WorkingLine.offersFixIt(quietFor: quiet, attentionOffersFixIt: attentionOffersFixIt, repairShown: repairShown) {
+                        RepairButton(target: .chat(ref), look: .inline)
+                    }
                 }
                 .foregroundStyle(.secondary)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(WorkingLine.spoken(sign))
                 .accessibilityIdentifier("working-line")
             }
         }

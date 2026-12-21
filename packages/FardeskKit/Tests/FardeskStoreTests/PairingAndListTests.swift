@@ -1,6 +1,7 @@
 import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
+import FardeskTestDaemon
 import Foundation
 import Testing
 
@@ -138,11 +139,7 @@ struct MachineListTests {
 }
 
 struct MachineListFileTests {
-    private func temporaryDirectory() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appending(path: "fardesk-tests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        return url
-    }
+    private func testFolder() throws -> URL { try TestRunFolder.folder("fardesk-tests-") }
 
     private func mode(of url: URL) throws -> Int {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -150,21 +147,21 @@ struct MachineListFileTests {
     }
 
     @Test func missingFileLoadsAsEmptyList() throws {
-        let file = MachineListFile(url: try temporaryDirectory().appending(path: "machines.json"))
+        let file = MachineListFile(url: try testFolder().appending(path: "machines.json"))
         #expect(try file.load() == MachineList())
     }
 
     /// A list written before 4.0.0 stored the hub as a plain URL string. Loading it must say what to do, not
     /// "the data isn't in the correct format" (owner's CLI, 2026-11-22).
     @Test func anOldFormatListSaysToPairAgain() throws {
-        let url = try temporaryDirectory().appending(path: "machines.json")
+        let url = try testFolder().appending(path: "machines.json")
         try Data(#"{"endpoints":[],"hub":"http://100.64.0.5:4780"}"#.utf8).write(to: url)
         #expect(throws: MachineListError.unreadableFile(path: url.path)) { try MachineListFile(url: url).load() }
         #expect(MachineListError.unreadableFile(path: "/x").errorDescription?.contains("fardesk pair <link>") == true)
     }
 
     @Test func saveCreatesParentDirectoryWithOwnerOnlyMode() throws {
-        let url = try temporaryDirectory().appending(path: "nested/dir/machines.json")
+        let url = try testFolder().appending(path: "nested/dir/machines.json")
         let file = MachineListFile(url: url)
         let list = MachineList(endpoints: [Fixtures.endpoint("Linux")])
         try file.save(list)
@@ -173,7 +170,7 @@ struct MachineListFileTests {
     }
 
     @Test func secondSaveReplacesAtomicallyAndKeepsMode() throws {
-        let directory = try temporaryDirectory()
+        let directory = try testFolder()
         let url = directory.appending(path: "machines.json")
         let file = MachineListFile(url: url)
         try file.save(MachineList(endpoints: [Fixtures.endpoint("Linux")]))
@@ -186,13 +183,13 @@ struct MachineListFileTests {
     }
 
     @Test func corruptFileThrowsInsteadOfBeingIgnored() throws {
-        let url = try temporaryDirectory().appending(path: "machines.json")
+        let url = try testFolder().appending(path: "machines.json")
         try Data("not json".utf8).write(to: url)
         #expect(throws: (any Error).self) { try MachineListFile(url: url).load() }
     }
 
     @Test func failedReplaceThrowsAndRemovesTheTemporaryFile() throws {
-        let directory = try temporaryDirectory()
+        let directory = try testFolder()
         let blocker = directory.appending(path: "machines.json")
         try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: true)
         let file = MachineListFile(url: blocker)

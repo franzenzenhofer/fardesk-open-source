@@ -44,7 +44,7 @@ struct NoDeadEndTests {
         let unknownCard = DialogPresentation(unknownDialog, now: now)
         #expect(!unknownCard.hasAnswerControl && unknownCard.offersFixIt)
         let knownCard = DialogPresentation(knownDialog, now: now)
-        #expect(knownCard.hasAnswerControl && !knownCard.offersFixIt)
+        #expect(knownCard.hasAnswerControl && knownCard.offersFixIt, "Fix it is on every card (#443)")
     }
 
     @Test func aHandedOffRequestThatCannotBeTypedOffersFixIt() throws {
@@ -54,7 +54,7 @@ struct NoDeadEndTests {
         }
         let typable = try presentation(",\"typable\":true")
         let stuck = try Fixtures.session("waitingPermission", overriding: ["replyMode": "composer"])
-        #expect(typable.hasAnswerControl && !typable.offersFixIt(for: stuck), "a typable hand-off answers itself")
+        #expect(typable.hasAnswerControl && typable.offersFixIt(for: stuck), "a typable hand-off answers itself, Fix it stays under it")
         let notTypable = try presentation("")
         #expect(!notTypable.hasAnswerControl && notTypable.offersFixIt(for: stuck))
     }
@@ -62,19 +62,11 @@ struct NoDeadEndTests {
     /// #204: Fix it alone is no answer to a plan or a permission at the computer. Every such card offers the answer, Take
     /// over, or says why neither is possible (then Fix it is the last resort beside that reason).
     @Test func aPlanOrPermissionAtTheComputerIsNeverFixItAlone() throws {
-        let plan = ##""tool":"ExitPlanMode","title":"Ready to code?","summary":"Brew tea","plan":"# Brew tea","planChoices":["approve_auto","approve_manual","revise"]"##
-        let bash = #""tool":"Bash","title":"Allow command?","summary":"npm test""#
-        for (tool, isPlan) in [(plan, true), (bash, false)] {
-            for typable in ["", #","typable":false"#, #","typable":true"#] {
-                let json = #"{"kind":"permission","id":"p","ts":"2027-01-15T08:00:00.000Z","requestId":"p1",\#(tool),"cwd":"/x","destructive":false,"state":"terminal"\#(typable)}"#
-                let shown = try #require(TerminalRequestPresentation(try activity(json)))
-                for replyMode in ["composer", "takeover"] {
-                    let session = try Fixtures.session("waitingPermission", overriding: ["waitingFor": "terminal", "replyMode": replyMode])
-                    let fixItAlone = !shown.hasAnswerControl && !shown.offersTakeover(for: session) && shown.whyNotFromHere(for: session) == nil
-                    #expect(!fixItAlone && shown.isActionable(for: session), "plan \(isPlan) \(typable) \(replyMode)")
-                    if typable.contains("true") { #expect(shown.hasAnswerControl, "plan \(isPlan): a typable request answers itself") }
-                }
-            }
+        for entry in try TerminalPermissionCase.all() {
+            let shown = entry.shown, session = entry.session
+            let fixItAlone = !shown.hasAnswerControl && !shown.offersTakeover(for: session) && shown.whyNotFromHere(for: session) == nil
+            #expect(!fixItAlone && shown.isActionable(for: session), "\(entry.name)")
+            if entry.typable.contains("true") { #expect(shown.hasAnswerControl, "\(entry.name): a typable request answers itself") }
         }
     }
 
@@ -224,24 +216,13 @@ struct NoDeadEndTests {
     }
 
     @MainActor
-    private func demo(_ trouble: DemoTrouble = DemoTrouble()) async throws -> (AppModel, SessionRef) {
-        let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20), trouble: trouble))
-        await model.start()
-        model.demoActionsAllowed = true
-        let idle: (SessionSummary) -> Bool = { $0.status == .idle && $0.can(.message) }
-        let machine = try #require(model.state.machines.first { $0.sessions.contains(where: idle) })
-        let session = try #require(machine.sessions.first(where: idle))
-        return (model, SessionRef(machineID: machine.id, sessionID: session.id))
-    }
-
-    @MainActor
     @Test func theAlertOfAComputerOffersTryAgainAndSaysASecondFailureAgain() async throws {
-        let (model, ref) = try await demo()
+        let (model, ref) = try await idleDemoChat()
         defer { model.endDemo() }
         // The demo's Coordinator refuses (501), as a computer with the Coordinator off does.
         #expect(await model.askCoordinator("What needs me?", on: ref.machineID) == nil)
         let failure = try #require(model.lastErrorFailure)
-        #expect(failure.surface == .alert && failure.failureId == nil && model.failureWays(for: failure) == [.tryAgain])
+        #expect(failure.surface == .alert && failure.failureId == nil && model.failureWays(for: failure) == [.tryAgain, .fixIt])
         model.tryAgain(failure)
         #expect(model.lastError == nil)
         try await eventually("the second failure is said") { model.lastError != nil }
@@ -250,11 +231,11 @@ struct NoDeadEndTests {
 
     @MainActor
     @Test func aFailedNoticeOfAComputerOffersTryAgain() async throws {
-        let (model, ref) = try await demo()
+        let (model, ref) = try await idleDemoChat()
         defer { model.endDemo() }
         #expect(await !model.setImage(Data([0xFF, 0xD8, 0xFF]), mediaType: "image/jpeg", for: ref))
         let failure = try #require(model.notices[.session(ref)]?.failure)
-        #expect(failure.surface == .notice && failure.chat == ref && model.failureWays(for: failure) == [.tryAgain])
+        #expect(failure.surface == .notice && failure.chat == ref && model.failureWays(for: failure) == [.tryAgain, .fixIt])
     }
 
     @MainActor
@@ -265,7 +246,7 @@ struct NoDeadEndTests {
             #expect(await model.resume(ref) == nil)
             let step = try #require(model.stepLogs[ref]?.steps.last)
             let failure = try #require(step.failure)
-            #expect(failure.surface == .step && failure.action == "resume the chat" && model.failureWays(for: failure) == [.tryAgain])
+            #expect(failure.surface == .step && failure.action == "resume the chat" && model.failureWays(for: failure) == [.tryAgain, .fixIt])
             model.tryAgain(failure)
             #expect(model.stepLogs[ref]?.steps.contains { $0.id == step.id } != true, "the failed step makes room for the new attempt")
             try await eventually("the new attempt fails as a step") { model.stepLogs[ref]?.steps.contains { $0.failure != nil } == true }
@@ -278,14 +259,14 @@ struct NoDeadEndTests {
     @Test func aMessageNotSentByAComputerCarriesItsFailure() async throws {
         var trouble = DemoTrouble()
         trouble.refuseFirstSend = true
-        let (model, ref) = try await demo(trouble)
+        let (model, ref) = try await idleDemoChat(trouble)
         defer { model.endDemo() }
         _ = await model.submit(OutgoingMessage(text: "hello"), to: ref)
         try await eventually("the refused message carries its failure") { model.outbox.pending(for: ref).first?.failure != nil }
         let message = try #require(model.outbox.pending(for: ref).first)
         let failure = try #require(message.failure)
         #expect(message.canRetry && failure.surface == .message && failure.action == "send the message")
-        #expect(model.failureWays(for: failure) == [.tryAgain], "the demo's refusal names no record")
+        #expect(model.failureWays(for: failure) == [.tryAgain, .fixIt], "the demo's refusal names no record")
         model.retry(message.id)
         #expect(model.outbox.message(message.id)?.failure == nil, "sending again drops the failure")
     }
@@ -317,6 +298,6 @@ struct NoDeadEndTests {
         #expect(AttentionCard.resolve(session: ended, feedShowsRequest: false, now: now) == nil)
         #expect(SessionRowModel(session: ended, now: now).badge == .stopped)
         let stalled = CardFace.attention(.stalled(minutes: 7), session: fresh)
-        #expect(stalled.notes == ["No progress for 7 min. Tap Fix it to have a new Claude check."])
+        #expect(stalled.notes == ["No progress for 7 min. Tap Fix it: Fardesk gets the chat going again and tells you here."])
     }
 }

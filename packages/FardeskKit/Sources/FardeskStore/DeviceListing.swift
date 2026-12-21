@@ -1,5 +1,11 @@
 import Foundation
 
+/// The words of the device list (#536): the one line a machine's section shows while a revoke of it waits, so what is
+/// spoken there names the machine.
+public enum RevokeWords {
+    public static func busy(on machine: String) -> String { "Revoking on \(machine)..." }
+}
+
 /// The device list of Settings, fed by readings that can overlap (every revocation starts a new full reading).
 /// Only the newest reading may write into it, so an older answer arriving late can never bring back a device that
 /// was revoked in between (R16, #428). Rows still appear machine by machine as they answer.

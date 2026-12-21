@@ -30,6 +30,12 @@ public enum FeedMetrics {
     public static let ownPadding = Insets(top: 9, leading: 14, bottom: 9, trailing: 14)
     /// Between the words, the files and the footer of an own message.
     public static let ownPartSpacing = 6.0
+    /// The quote strip above the answer inside the blue box (#448): a bar, then at most two lines of the quoted words.
+    public static let quoteBarWidth = 3.0
+    public static let quoteBarSpacing = 8.0
+    public static let quoteLineLimit = 2
+    /// Between the quote strip and the answer under it.
+    public static let quotePartSpacing = 6.0
 
     /// Inside the grey card of an answer.
     public static let cardPadding = Insets(top: 11, leading: 14, bottom: 11, trailing: 14)

@@ -17,14 +17,24 @@ struct UpdateAllButton: View {
     }
 }
 
-/// What the update of each machine says right now ("Updating...", "Updated to 4.2.0", "Failed: ...").
+/// What the update of each machine says right now ("Updating...", "Updated to 4.2.0", "Failed: ..."). A failed line
+/// carries Fix it beside it (#553), the same control in the list and in Settings; it still shows after the plan empties.
 struct UpdateProgressLines: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         ForEach(model.state.machines.filter { model.machineUpdates[$0.id] != nil }) { machine in
             if let progress = model.machineUpdates[machine.id] {
-                Text("\(machine.shownName): \(progress.text)").font(.body)
+                if case .failed = progress {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text("\(machine.shownName): \(progress.text)").font(.body)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        RepairButton(target: .update(machine.id))
+                    }
+                } else {
+                    Text("\(machine.shownName): \(progress.text)").font(.body)
+                }
             }
         }
     }

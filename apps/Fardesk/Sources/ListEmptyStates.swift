@@ -39,6 +39,14 @@ struct WaitingRows: View {
             if late {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("No computer answers yet.").font(.body.weight(.semibold))
+                    // Each computer by name with its own Fix it (#555): it checks, reconnects, and waits for it to answer.
+                    ForEach(offlineMachines) { machine in
+                        HStack(spacing: 10) {
+                            Text(machine.shownName).font(.body).lineLimit(1)
+                            Spacer(minLength: 0)
+                            RepairButton(target: .machine(machine.id))
+                        }
+                    }
                     if !model.isHubMode { PairComputerButton() }
                 }
                 .accessibilityIdentifier("no-answer")
@@ -51,6 +59,10 @@ struct WaitingRows: View {
         .task {
             if (try? await Task.sleep(for: .seconds(Self.deadline))) != nil { late = true }
         }
+    }
+
+    private var offlineMachines: [MachineState] {
+        model.state.machines.filter { !$0.isOnline }
     }
 }
 

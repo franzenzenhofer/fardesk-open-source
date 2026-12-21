@@ -3,11 +3,6 @@ import FardeskSearch
 import FardeskStore
 import SwiftUI
 
-extension EnvironmentValues {
-    /// The chat search of the model on screen (the real one, or the demo's); nil when its index could not be made.
-    @Entry var searchFeed: SearchFeed?
-}
-
 /// The found words of a search on a chat row: the title with its words marked, and the line that says where the chat
 /// is. Plain values, so the row itself needs no search types.
 struct RowMarks: Equatable {
@@ -21,48 +16,6 @@ struct RowMarks: Equatable {
 
     /// The context line for VoiceOver, after the row's own words.
     var spokenContext: String { ", " + String(context.characters) }
-}
-
-extension SearchFieldPlacement {
-    /// Where a chat search field sits: in the navigation bar's drawer on the phone (hidden until the list is pulled
-    /// down when `hidesWhenScrolled`, else always in sight), at the top of the sidebar on the Mac.
-    static func chats(hidesWhenScrolled: Bool) -> SearchFieldPlacement {
-        #if os(iOS)
-        .navigationBarDrawer(displayMode: hidesWhenScrolled ? .automatic : .always)
-        #else
-        .sidebar
-        #endif
-    }
-}
-
-extension View {
-    /// The system search field bound to a chat search: one field, its own clear button, "Search" on the keyboard, and
-    /// Search closes the keyboard and keeps the results (results follow every key anyway).
-    func chatSearchField(_ search: ChatSearch?, hidesWhenScrolled: Bool) -> some View {
-        modifier(ChatSearchField(search: search, hidesWhenScrolled: hidesWhenScrolled))
-    }
-}
-
-private struct ChatSearchField: ViewModifier {
-    let search: ChatSearch?
-    let hidesWhenScrolled: Bool
-    @FocusState private var focused: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .searchable(
-                text: Binding(get: { search?.query ?? "" }, set: { search?.type($0) }),
-                placement: .chats(hidesWhenScrolled: hidesWhenScrolled),
-                prompt: SearchWords.prompt
-            )
-            .searchFocused($focused)
-            .onSubmit(of: .search) { focused = false }
-    }
-}
-
-extension ChatSearch {
-    /// Whether the field holds words: then the results show instead of the list.
-    var hasWords: Bool { !query.allSatisfy(\.isWhitespace) }
 }
 
 /// The results of the main list's search, across all computers, over the list while the field holds words: Live, then
@@ -95,7 +48,7 @@ struct ChatSearchResults: View {
             if search.isCurrent, search.result?.isEmpty == true {
                 Section { SearchNoMatch(text: SearchWords.noMatch(search.query, scope: .everything)) }
             }
-            Section { SearchNetRow(query: search.query, scope: .everything, found: search.isCurrent ? search.result?.found : nil) }
+            Section { SearchNetRow(query: search.query, scope: .everything, found: search.outcome { $0.found }) }
         }
         .machineListStyle()
         .accessibilityIdentifier("search-results")
@@ -124,8 +77,9 @@ struct SearchNetRow: View {
     let query: String
     let scope: SearchScope
     var computer: String?
-    /// How many chats the search found for `query`; nil while it has not answered these words.
-    let found: Int?
+    /// What the phone's search answered for `query`: a count only when the result answers exactly these words, else
+    /// that it has no answer yet (#544), so the draft never claims a chat is not there before the search said so.
+    let found: SearchFound
     @State private var hubReason: OfflineReason?
 
     var body: some View {

@@ -64,8 +64,8 @@ extension AppModel {
 
     /// Says something short where it happened: on the session list, or in the chat the tap was made in (a copy made in
     /// a chat says so in that chat). A tap that cannot do its work must still answer.
-    public func tell(_ text: String, failed: Bool, in scope: NoticeScope = .list) {
-        showNotice(ActionFeedback(text: text, state: failed ? .failed : .info), in: scope)
+    public func tell(_ text: String, failed: Bool, in scope: NoticeScope = .list, repair: RepairTarget? = nil) {
+        showNotice(ActionFeedback(text: text, state: failed ? .failed : .info, repair: repair), in: scope)
     }
 
     public func dismissNotice(in scope: NoticeScope) {

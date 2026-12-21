@@ -41,16 +41,9 @@ public enum AttentionCard: Equatable, Sendable {
         return false
     }
 
-    /// "Fix it" is on the card only where the chat is really stuck (owner, 2026-11-25): a wait the app cannot name, a
-    /// chat that stopped moving, or a wait at the computer that cannot be taken over from here. A request that is
-    /// loading is not stuck.
-    public func offersFixIt(for session: SessionSummary) -> Bool {
-        switch self {
-        case .needsYou, .stalled: true
-        case .loadingRequest: false
-        case .atComputer: !session.can(.takeover)
-        }
-    }
+    /// "Fix it" is on every attention card (owner, 2026-12-15, #443): a chat that waits or does not move is stuck for
+    /// the owner, who is on the phone. Fix it takes the chat over, resumes it or starts a helper (`FixItAction`).
+    public func offersFixIt(for session: SessionSummary) -> Bool { true }
 
     /// The card asks the computer for the dialog on the chat's screen (#255): a wait at the computer that no request
     /// describes (this card only shows when none is in the feed), on a computer that reads such dialogs.

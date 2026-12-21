@@ -13,23 +13,29 @@
 //   ──────────────────────────────
 //     4. Chat about this
 //   Enter to select · ↑/↓ to navigate · Esc to cancel
+// Claude Code 2.1.354 draws it anew (#571, question-*-2.1.354.txt): below the rule the title "Ask · Kettle" (several
+// questions: "Ask  Kettle   Snacks   Submit"), no "Chat about this", and the footer in lower case: "enter to select", for
+// a multiple choice "space to toggle". With the cursor in the free text option it says "enter to submit": a number key
+// would be text there, so that state is never the open dialog.
 // A number key alone answers and closes it. Escape declines the questions ("Declined to answer Claude's questions"), which
 // also prints the question's words above the prompt: words alone never count, only the dialog's own frame.
 
 import type { Activity } from "../contract/schema.js";
-import { CANCEL_FOOTER } from "./dialogScreen.js";
+import { CANCEL_FOOTER, CHAT_LINE } from "./dialogScreen.js";
 
 type QuestionActivity = Extract<Activity, { kind: "question" }>;
 
 /** What the phone's card was about: the first question's header (when it has one) and its words. */
 export type QuestionMark = { header: string; question: string };
 
-const FOOTER_SELECT = "Enter to select";
-/** The tab line of the dialog: an open, answered or submit box before each header. */
-const TAB_SIGNS = /[☐☒✔]/;
+const FOOTER_SELECT = /enter to select|space to toggle/i;
+/** The title line of the dialog: an open, answered or submit box before each header, or "Ask" and the headers. */
+const TITLE = /[☐☒✔]|^\s*Ask(?: · |\s{2,})\S/;
 const RULE = /^\s*─{8,}\s*$/;
 const FIRST_OPTION = /^\W*1\.\s/;
 const PROMPT = "❯";
+/** Status or hint lines Claude Code may draw below the dialog's footer (a mode line, a hint): this many at most. */
+const MAX_LINES_BELOW_FOOTER = 6;
 /** How much of the question must stand in the dialog: long enough to tell two questions apart, wrapped or not. */
 export const QUESTION_MARK_LENGTH = 120;
 /** A question shorter than this (without white space) is too weak a mark: such a question is answered at the computer. */
@@ -47,12 +53,21 @@ export function questionMarkOf(activity: QuestionActivity): QuestionMark | null 
 
 type Dialog = { lines: string[]; tab: number; firstOption: number; footer: number };
 
-/** The question dialog that is the last thing on the screen, or null: its footer, its tab line and its first option. */
+/**
+ * What may stand below the footer of the open dialog: nothing, or a few status lines. A rule (the prompt box), the
+ * prompt or a line of the chat means the dialog was answered and its footer is old (#444).
+ */
+function onlyStatusBelow(below: string[]): boolean {
+  const written = below.filter((line) => line.trim() !== "");
+  return written.length <= MAX_LINES_BELOW_FOOTER && !written.some((line) => RULE.test(line) || line.includes(PROMPT) || CHAT_LINE.test(line));
+}
+
+/** The question dialog that is the last one on the screen, or null: its footer, its tab line and its first option. */
 function openDialog(screen: string): Dialog | null {
   const lines = screen.split("\n");
-  const footer = lines.findLastIndex((line) => line.includes(FOOTER_SELECT) && CANCEL_FOOTER.test(line));
-  if (footer < 0 || lines.slice(footer + 1).some((line) => line.trim() !== "")) return null;
-  const tab = lines.slice(0, footer).findLastIndex((line, index) => TAB_SIGNS.test(line) && RULE.test(lines[index - 1] ?? ""));
+  const footer = lines.findLastIndex((line) => FOOTER_SELECT.test(line) && CANCEL_FOOTER.test(line));
+  if (footer < 0 || !onlyStatusBelow(lines.slice(footer + 1))) return null;
+  const tab = lines.slice(0, footer).findLastIndex((line, index) => TITLE.test(line) && RULE.test(lines[index - 1] ?? ""));
   if (tab < 0) return null;
   const firstOption = lines.findIndex((line, index) => index > tab && index < footer && FIRST_OPTION.test(line));
   return firstOption < 0 ? null : { lines, tab, firstOption, footer };

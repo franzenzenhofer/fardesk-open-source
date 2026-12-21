@@ -22,8 +22,7 @@ private func pairDeadMachine(in sandbox: StoreSandbox) throws -> MachineEndpoint
 }
 
 private func temporaryFile() -> URL {
-    URL(filePath: "/tmp", directoryHint: .isDirectory)
-        .appending(path: "fds-queue-\(UUID().uuidString.prefix(8)).json")
+    TestRunFolder.path("fds-queue-", suffix: ".json")
 }
 
 struct TelemetryQueueTests {

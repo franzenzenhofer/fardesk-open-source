@@ -205,6 +205,7 @@ function actions(on: On, mayApprove: boolean): Actions {
     resumeSession: async (machine, sessionId) => (await on(machine)).resume(sessionId),
     clearSession: async (machine, sessionId) => (await on(machine)).clear(sessionId),
     compactSession: async (machine, sessionId) => (await on(machine)).compact(sessionId),
+    takeoverSession: async (machine, sessionId) => (await on(machine)).takeover(sessionId),
     setSessionImage: async (machine, sessionId, picture) => (await on(machine)).setImage(sessionId, picture),
     clearSessionImage: async (machine, sessionId, by) => (await on(machine)).clearImage(sessionId, by),
     labelSession: async (machine, sessionId, request) => (await on(machine)).label(sessionId, request),

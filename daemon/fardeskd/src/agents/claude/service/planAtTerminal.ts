@@ -8,7 +8,8 @@ import type { PlanOption } from "../../../permissions/dialogScreen.js";
 import { checkPlanDecision } from "../../../permissions/plan.js";
 import type { PlanAnswer } from "../../../permissions/plan.js";
 import { sleep } from "../foreign/sleep.js";
-import { AT_COMPUTER } from "./atComputer.js";
+import { FIX_IT } from "./fixIt.js";
+import { lookAgain } from "./lookAgain.js";
 
 /** The screen and the keys of one terminal. `text`: words without Enter; null where words only go in with Enter (Ghostty). */
 export type KeyPad = {
@@ -36,8 +37,8 @@ export function oneLine(text: string): string {
  * approve edits" (Claude still asks before every edit); Deny is refused, Escape's effect on this dialog is not checked.
  */
 export function planAnswerOf(planChoices: readonly PlanChoice[] | undefined, decision: PermissionDecision, message: string | undefined): PlanAnswer {
-  if (decision === "deny") throw new FardeskError("conflict", `Deny cannot be typed into the plan dialog: choose "Tell Claude what to change", or ${AT_COMPUTER}`);
-  if (decision === "allow_always") throw new FardeskError("conflict", `Always allow is not a choice of the plan dialog: ${AT_COMPUTER}`);
+  if (decision === "deny") throw new FardeskError("conflict", `Deny cannot be typed into the plan dialog: choose "Tell Claude what to change", or ${FIX_IT}`);
+  if (decision === "allow_always") throw new FardeskError("conflict", `Always allow is not a choice of the plan dialog: ${FIX_IT}`);
   return checkPlanDecision(planChoices, decision === "allow" ? "approve_manual" : decision, message);
 }
 
@@ -64,7 +65,7 @@ type Change = { mark: string; digit: string; text: string };
 async function typeChange(pad: KeyPad, change: Change, settleMs: number): Promise<void> {
   await pad.digit(change.digit);
   if ((await selectedAfter(pad, change.mark, settleMs))?.digit !== change.digit) {
-    throw new FardeskError("conflict", `the plan dialog did not open "Tell Claude what to change", so the words were not typed: ${AT_COMPUTER}`);
+    throw new FardeskError("conflict", `the plan dialog did not open "Tell Claude what to change", so the words were not typed: ${FIX_IT}`);
   }
   if (pad.text === null) {
     await pad.textAndEnter(change.text);
@@ -73,7 +74,7 @@ async function typeChange(pad: KeyPad, change: Change, settleMs: number): Promis
   await pad.text(change.text);
   const typed = await selectedAfter(pad, change.mark, settleMs);
   if (typed?.digit !== change.digit || !compact(typed.label).startsWith(compact(change.text).slice(0, CHANGE_CHECK_LENGTH))) {
-    throw new FardeskError("conflict", `the words did not show in the plan dialog, so Enter was not pressed: ${AT_COMPUTER}`);
+    throw new FardeskError("conflict", `the words did not show in the plan dialog, so Enter was not pressed: ${FIX_IT}`);
   }
   await pad.enter();
 }
@@ -82,20 +83,17 @@ async function typeChange(pad: KeyPad, change: Change, settleMs: number): Promis
 export async function answerPlanAtTerminal(pad: KeyPad, mark: string, answer: PlanAnswer, settleMs: number): Promise<void> {
   const text = answer.choice === "revise" ? oneLine(answer.message) : "";
   if (answer.choice === "revise" && text === "") throw new FardeskError("invalid_request", "revise needs a message: tell Claude what to change");
-  const options = await optionsOn(pad, mark);
-  if (options === null) throw new FardeskError("conflict", `the plan dialog of this request is not on the screen, so nothing was typed: ${AT_COMPUTER}`);
+  // The dialog may still be drawing: a few looks before the answer is refused (#444).
+  const options = await lookAgain(async () => optionsOn(pad, mark), (read) => read !== null);
+  if (options === null) throw new FardeskError("conflict", `the plan dialog of this request is not on the screen, so nothing was typed: ${FIX_IT}`);
   const option = planOption(options, answer.choice);
-  if (option === null) throw new FardeskError("conflict", `the plan dialog at the computer does not offer this choice, so nothing was typed: ${AT_COMPUTER}`);
+  if (option === null) throw new FardeskError("conflict", `the plan dialog at the computer does not offer this choice, so nothing was typed: ${FIX_IT}`);
   if (answer.choice === "revise") await typeChange(pad, { mark, digit: option.digit, text }, settleMs);
   else await choose(pad, mark, option.digit, settleMs);
 }
 
 /** The choices the plan dialog of `mark` shows, looked for a few times while it may still be drawing; empty when it is not there. */
 export async function planChoicesOnScreen(pad: KeyPad, mark: string, waitMs: number): Promise<PlanChoice[]> {
-  for (let tried = 1; ; tried += 1) {
-    const options = await optionsOn(pad, mark).catch(() => null);
-    if (options !== null) return planChoicesShown(options);
-    if (tried >= OFFER_TRIES) return [];
-    await sleep(waitMs);
-  }
+  const options = await lookAgain(async () => optionsOn(pad, mark).catch(() => null), (read) => read !== null, { looks: OFFER_TRIES, waitMs });
+  return options === null ? [] : planChoicesShown(options);
 }

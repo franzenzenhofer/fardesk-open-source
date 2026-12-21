@@ -34,10 +34,10 @@ struct TerminalCardActionsTests {
         ("permission", #","typable":true"#, "takeover", Actions(answers: [.deny, .allow], offersChat: false, offersFixIt: true), .flat),
         ("permission", #","typable":false"#, "composer", Actions(answers: [], offersChat: false, offersFixIt: true), .main),
         ("permission", "", "composer", Actions(answers: [], offersChat: false, offersFixIt: true), .main),
-        ("permission", #","typable":false"#, "takeover", Actions(answers: [], offersChat: false, offersFixIt: false), .none),
-        ("question", #","typable":true"#, "composer", Actions(answers: options, offersChat: true, offersFixIt: false), .none),
+        ("permission", #","typable":false"#, "takeover", Actions(answers: [], offersChat: false, offersFixIt: true), .main),
+        ("question", #","typable":true"#, "composer", Actions(answers: options, offersChat: true, offersFixIt: true), .main),
         ("question", #","typable":false"#, "composer", Actions(answers: [], offersChat: true, offersFixIt: true), .main),
-        ("question", #","typable":false"#, "takeover", Actions(answers: [], offersChat: true, offersFixIt: false), .none),
+        ("question", #","typable":false"#, "takeover", Actions(answers: [], offersChat: true, offersFixIt: true), .main),
     ]
 
     @Test func everyCardShowsExactlyTheActionsOfTheTable() throws {
@@ -65,7 +65,7 @@ struct TerminalCardActionsTests {
     }
 
     @Test func fixItNeverTypesIntoATerminalBlind() throws {
-        let prompt = FixItPlan.prompt(for: try session(replyMode: "composer"), machineName: "Studio", remote: false)
+        let prompt = FixItPlan.prompt(for: try session(replyMode: "composer"), context: FixItContext(machineName: "Studio", remote: false))
         #expect(prompt.contains(FixItPlan.neverBlind))
         #expect(FixItPlan.neverBlind.contains("read the screen first"))
         #expect(FixItPlan.neverBlind.contains("read it again before any further key"))

@@ -50,9 +50,10 @@ extension AppModel {
         let plan = updatePlan
         guard let source = plan.source, !plan.isEmpty else { return }
         machineUpdates = Dictionary(uniqueKeysWithValues: plan.targets.map { ($0.id, MachineUpdateProgress.updating) })
+        updateIntents = Dictionary(uniqueKeysWithValues: plan.targets.map { ($0.id, source.versionText) })
         // Held in `updateRun` so a wipe can stop it: a result that comes later belongs to the old login.
         let run = Task {
-            let started = isHubMode ? await startOnHub(plan) : await startByRelay(plan, from: source)
+            let started = isHubMode ? await startOnHub(plan.targets) : await startByRelay(plan.targets, from: source)
             await follow(started)
             guard !Task.isCancelled else { return }
             await refreshAll()
@@ -62,17 +63,33 @@ extension AppModel {
         if updateRun == run { updateRun = nil }
     }
 
+    /// Runs the update for only one machine (Fix it, #553): the same relay the app uses without a hub, scoped to that
+    /// machine, so a healthy peer is never touched. True when it fetched a package and handed it to the machine.
+    func updateOne(_ machineID: UUID) async -> Bool {
+        guard isAvailable(.machineUpdate), !isUpdating else { return false }
+        let plan = updatePlan
+        guard let source = plan.source, let target = plan.targets.first(where: { $0.id == machineID }),
+            machines.endpoints.contains(where: { $0.id == machineID }) else { return false }
+        machineUpdates[machineID] = .updating
+        updateIntents[machineID] = source.versionText
+        let started = await startByRelay([target], from: source)
+        await follow(started)
+        guard !Task.isCancelled else { return false }
+        await refresh(machine: machineID)
+        return !started.isEmpty
+    }
+
     /// Every progress of a run goes through here: nothing is written once the run was stopped (a wipe).
     private func note(_ progress: MachineUpdateProgress?, for id: UUID) {
         guard !Task.isCancelled else { return }
         machineUpdates[id] = progress
     }
 
-    private func startOnHub(_ plan: UpdatePlan) async -> [VersionedMachine] {
+    private func startOnHub(_ targets: [VersionedMachine]) async -> [VersionedMachine] {
         do {
             guard let hub = access.hubEndpoint else { throw MachineAccessError.notLoggedIn(machine: "hub") }
             let result = try await access.api(for: hub, timeout: FardeskAPI.updateTimeout).hubUpdateAll()
-            return plan.targets.filter { target in
+            return targets.filter { target in
                 guard let entry = result.machines.first(where: { HubIdentity.machineID(name: $0.name) == target.id }) else {
                     note(nil, for: target.id)
                     return false
@@ -80,7 +97,7 @@ extension AppModel {
                 return noteHub(entry, for: target)
             }
         } catch {
-            fail(plan.targets, "could not update through the hub: \(ErrorText.detail(error))")
+            fail(targets, "could not update through the hub: \(ErrorText.detail(error))")
             return []
         }
     }
@@ -98,7 +115,7 @@ extension AppModel {
     /// Without a hub: the package and its signature (feature `signed-update`; none from a machine older than it) come
     /// from the newest machine and go to each older one. A machine that trusts a publisher key checks the signature and
     /// refuses with its own plain reason, which shows as that machine's failure; an older one ignores the header.
-    private func startByRelay(_ plan: UpdatePlan, from source: VersionedMachine) async -> [VersionedMachine] {
+    private func startByRelay(_ targets: [VersionedMachine], from source: VersionedMachine) async -> [VersionedMachine] {
         let package: Data
         let signature: Data?
         do {
@@ -107,7 +124,7 @@ extension AppModel {
             package = try await api.updatePackage()
             signature = try await api.updateSignature()
         } catch {
-            fail(plan.targets, "could not fetch the update from \(source.name): \(ErrorText.detail(error))")
+            fail(targets, "could not fetch the update from \(source.name): \(ErrorText.detail(error))")
             return []
         }
         let sha256 = SHA256.hash(data: package).map { String(format: "%02x", $0) }.joined()
@@ -115,7 +132,7 @@ extension AppModel {
         let endpoints = machines.endpoints
         var started: [VersionedMachine] = []
         await withTaskGroup(of: (VersionedMachine, String?).self) { group in
-            for target in plan.targets {
+            for target in targets {
                 guard let endpoint = endpoints.first(where: { $0.id == target.id }) else { continue }
                 group.addTask { (target, await Self.install(package, sha256: sha256, signature: signature, on: endpoint, access: access)) }
             }

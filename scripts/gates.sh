@@ -27,6 +27,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib/gate-floors.sh"
 . "$ROOT/scripts/lib/gate-stamps.sh"
 . "$ROOT/scripts/lib/gate-locks.sh"
+. "$ROOT/deploy/delete-scratch.sh"
 PRIVATE="$ROOT/internal/gates.sh"
 DAEMON_DIR="$ROOT/daemon/fardeskd"
 LANES=()
@@ -275,12 +276,12 @@ wait_lanes() {
   LANE_PIDS=()
 }
 
-# The hook install is quick and comes first, before any private lane starts.
+# The hook install and the sweep of leftover work folders (#438) are quick and come first, before any private lane starts.
 install_hook() {
   [ -f "$PRIVATE" ] || return 0
   [ "$MODE" != "lane" ] || gate_lane_is_private "$ONLY" || return 0
   local started=$SECONDS
-  bash "$PRIVATE" hook
+  bash "$PRIVATE" start
   record $((SECONDS - started)) hook ok
 }
 
@@ -326,6 +327,7 @@ if [ -f "$PRIVATE" ]; then
     exit 1
   }
 fi
+sweep_trash_folder "$ROOT" gate-stamps gates-last gates-prev ocr-cache "heavy.lock*"
 rotate_logs
 gate_tool_versions > /dev/null # once, here: every lane inherits the answer instead of asking xcodebuild again
 label="$MODE"

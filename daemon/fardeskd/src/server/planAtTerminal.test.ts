@@ -103,7 +103,7 @@ describe("a plan that waits at the computer", () => {
     expect(plan).toMatchObject({ typable: false, planChoices: ["approve_manual", "revise"] });
     const response = await decide(plan.requestId, { decision: "approve_manual" });
     expect(response.status).toBe(409);
-    expect(JSON.stringify(response.json)).toContain("at the computer");
+    expect(JSON.stringify(response.json)).toContain("Fix it");
     await sleep(200);
     expect(keys()).toEqual([]);
   });

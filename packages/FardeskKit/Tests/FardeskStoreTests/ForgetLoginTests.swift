@@ -34,7 +34,7 @@ struct ForgetLoginTests {
 
             #expect(model.outbox.messages.isEmpty, "the old login's message must not reach a machine paired later under the same name")
             #expect(model.notices.isEmpty && model.newChats.isEmpty && model.browsed.isEmpty && model.stepLogs.isEmpty)
-            #expect(model.startedSessions.isEmpty && model.fixHelpers.isEmpty && model.coordinatorSessionID == nil && model.coordinatorSeenAt == nil)
+            #expect(model.startedSessions.isEmpty && model.repairs.runs.isEmpty && model.coordinatorSessionID == nil && model.coordinatorSeenAt == nil)
             #expect(model.needsYou.isEmpty && model.onlineMachines.isEmpty)
             #expect(seen.last?.machines.isEmpty == true, "the widget snapshot and the Live Activity are told the state is empty")
             model.stop()

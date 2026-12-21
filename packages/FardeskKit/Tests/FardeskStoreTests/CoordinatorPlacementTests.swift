@@ -64,7 +64,7 @@ struct CoordinatorPlacementTests {
 
     @Test("The demo world: exactly one machine reports a Coordinator, so the demo shows its row")
     func theDemoShowsTheCoordinator() async throws {
-        let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+        let model = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
         defer { model.endDemo() }
         await model.start()
         let reporting = model.state.machines.filter { $0.machine?.coordinatorEnabled == true }.map(\.endpoint.name)
@@ -75,7 +75,7 @@ struct CoordinatorPlacementTests {
 
     @Test("A demo of one computer and no hub: the Coordinator is that computer's")
     func theDemoOfOneComputer() async throws {
-        let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20), oneComputer: true))
+        let model = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20), oneComputer: true))
         defer { model.endDemo() }
         await model.start()
         #expect(model.state.machines.map(\.endpoint.name) == ["Studio"])

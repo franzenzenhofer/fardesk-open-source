@@ -22,8 +22,9 @@ struct SelectableTextSheet: View {
             ScrollView {
                 // Markdown inline (links, bold, code) kept, line breaks as written: links open from here, since a tap
                 // on a bubble does not open a link inside it.
-                Text(rendered ?? AttributedString())
+                Text((rendered ?? AttributedString()).styledLinks(ChatStyle.cardLink))
                     .textSelection(.enabled)
+                    .tint(ChatStyle.cardLink)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
             }
@@ -42,8 +43,8 @@ struct SelectableTextSheet: View {
 /// Whose bubble a `MessageMenu` is on; it names the bubble for the UI tests ("message-menu-own", "message-menu-answer").
 enum MessageBubble: String { case own, answer }
 
-/// A chat bubble with the standard menu on a long press: Copy, Select Text (a read-only text sheet), Share, Resend (an
-/// own row the chat already has, #241), Info (the message's details screen), then the bubble's own actions (a message
+/// A chat bubble with the standard menu on a long press: Copy, Select Text (a read-only text sheet), Share, Reply (a quote above the reply field, #448), Resend (an
+/// own row the chat already has, #241), Reply (quotes the message above the reply field, #448), Info (the message's details screen), then the bubble's own actions (a message
 /// that waits or failed: Try Again, Discard). Copy, Select Text and Share only when there are words: an own message of
 /// pictures or files only gets Resend and Info alone. A context menu, not a `Menu`: the lifted bubble keeps its box and colour while the menu is open, and a tap leaves links
 /// alone. Info is offered in every state: a message that waits or failed needs its reason more than any other (spec 6.3
@@ -66,6 +67,8 @@ struct MessageMenu<Content: View, Actions: View>: View {
     let info: MessageDetailsSubject?
     /// The own row Resend sends again; nil: no Resend (an answer, a message still in the outbox).
     var resend: FeedBlock?
+    /// The row Reply quotes (#448); nil: no Reply (a message that is not at the computer yet, a row without words).
+    var replyID: String?
     @ViewBuilder let content: Content
     @ViewBuilder let actions: Actions
     @State private var isSelecting = false
@@ -83,6 +86,10 @@ struct MessageMenu<Content: View, Actions: View>: View {
                         }
                         Button("Select Text", systemImage: "text.cursor") { isSelecting = true }
                         ShareLink(item: text)
+                    }
+                    if let replyID, let session, !text.isEmpty {
+                        Button("Reply", systemImage: "arrowshape.turn.up.left") { model.reply(to: replyID, quoting: QuotedReply.replyWords(of: text), in: session) }
+                            .accessibilityIdentifier("message-reply")
                     }
                     if bubble == .own, let resend { ResendMenuItem(block: resend) }
                     if offersInfo { Button("Info", systemImage: FeedSymbol.info) { openDetails() } }
@@ -113,8 +120,11 @@ struct MessageMenu<Content: View, Actions: View>: View {
 
 extension MessageMenu where Actions == EmptyView {
     /// The standard menu alone: every bubble the computer already has.
-    init(text: String, bubble: MessageBubble, info: MessageDetailsSubject?, resend: FeedBlock? = nil, @ViewBuilder content: () -> Content) {
-        self.init(text: text, bubble: bubble, info: info, resend: resend, content: content, actions: { EmptyView() })
+    init(
+        text: String, bubble: MessageBubble, info: MessageDetailsSubject?, resend: FeedBlock? = nil, replyID: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(text: text, bubble: bubble, info: info, resend: resend, replyID: replyID, content: content, actions: { EmptyView() })
     }
 }
 

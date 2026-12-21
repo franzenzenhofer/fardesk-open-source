@@ -34,10 +34,10 @@ struct DemoWaitingKindsTests {
                 #expect(last?.kind == .fixIt && last?.role == .secondary)
             } else if let shown, shown.hasAnswerControl {
                 typableHandOff += 1
-                #expect(!shown.offersFixIt(for: session) && shown.footnote == nil)
+                #expect(shown.offersFixIt(for: session) && shown.footnote == nil)
             } else if let shown {
                 plainHandOff += 1
-                #expect(!shown.offersFixIt(for: session) && shown.footnote == "Or answer at the computer.")
+                #expect(shown.offersFixIt(for: session) && shown.footnote == CardWords.fixItAsksHere)
                 #expect(shown.offersTakeover(for: session), "S5b: the card offers Take over")
             } else if try await service.machine().supports(.screenDialogs) {
                 // #255: the dialog no request describes, read from the screen, with its numbered choices.
@@ -49,7 +49,7 @@ struct DemoWaitingKindsTests {
             } else {
                 registryOnly += 1
                 let card = try #require(AttentionCard.resolve(session: session, feedShowsRequest: false))
-                #expect(card.offersTakeover(for: session) && !card.offersFixIt(for: session), "S5c: Take over only, in the bottom area")
+                #expect(card.offersTakeover(for: session) && card.offersFixIt(for: session), "S5c: Take over in the bottom area, Fix it on the card")
             }
         }
         #expect((typableHandOff, plainHandOff, registryOnly, typablePlan, screenDialog) == (1, 1, 1, 1, 1), "S5a, S5b, S5c, a plan, a screen dialog")

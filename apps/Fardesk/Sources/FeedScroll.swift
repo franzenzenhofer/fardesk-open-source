@@ -49,6 +49,12 @@ struct FeedScroll: View {
     @State private var earlier: EarlierRows?
 
     var body: some View {
+        ScrollViewReader { proxy in
+            feed.environment(\.showQuotedMessage, { quote, rowID in showQuoted(quote, from: rowID, using: proxy) })
+        }
+    }
+
+    private var feed: some View {
         ScrollView {
             rows
         }
@@ -83,6 +89,23 @@ struct FeedScroll: View {
         }
     }
 
+    /// A tap on the quote of an own message (#448): the feed shows the message it answers, when that message is loaded.
+    /// The feed stops following the end, as for any scroll away from it.
+    private func showQuoted(_ quote: String, from rowID: String, using proxy: ScrollViewProxy) {
+        let rows = render.items.compactMap { item -> (id: String, text: String)? in
+            switch item.content {
+            case .own(let text, _), .answer(let text, _): (item.id, text)
+            default: nil
+            }
+        }
+        guard let original = QuotedReply.originalID(of: quote, before: rowID, in: rows) else {
+            model.recordEvent("ui", "feed: the quoted message is not loaded")
+            return
+        }
+        setFollows(false, "quote tapped")
+        withAnimation(Motion.state) { proxy.scrollTo(original, anchor: .center) }
+    }
+
     /// The newest rows are laid out for real, not lazily: a lazy stack only estimates the height of rows it has not
     /// drawn, and every wrong estimate near the end showed as a blank screen, a short landing or a jump. Only rows
     /// far up the history (beyond `FeedPinning.eagerRows`) are lazy; their estimates cannot move the end.
@@ -110,6 +133,7 @@ struct FeedScroll: View {
             FeedStepLog(ref: ref, feedHasRows: render.blockCount > 0)
             PendingRequestCards(ref: ref, requests: render.requests)
             AttentionCardView(ref: ref, feedShowsRequest: render.requests.showsRequest)
+            ChatRepairRow(ref: ref)
             NoticeRow(scope: .session(ref))
         }
         .padding(FeedMetrics.feedPadding)

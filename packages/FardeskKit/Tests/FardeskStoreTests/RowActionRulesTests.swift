@@ -8,6 +8,25 @@ private enum RowActionTestError: Error { case noHello }
 
 /// The rules the app's busy buttons, optimistic lists and row actions share (#385): one place each, tested here.
 struct RowActionRulesTests {
+    // MARK: NavigationGuard (#550)
+
+    @Test func aRowActionOpensItsResultOnlyWhileNothingWasOpenedSince() {
+        var navigation = NavigationGuard()
+        let untouched = navigation.takeSnapshot()
+        #expect(navigation.isCurrent(untouched), "nothing happened meanwhile: the result opens")
+        navigation.didNavigate()
+        #expect(!navigation.isCurrent(untouched), "the owner opened another chat: the slow result stays in the list")
+    }
+
+    @Test func theLaterOfTwoRowActionsAloneMayShowWhatItOpened() {
+        var navigation = NavigationGuard()
+        let first = navigation.takeSnapshot()
+        let second = navigation.takeSnapshot()
+        #expect(navigation.isCurrent(second) && !navigation.isCurrent(first))
+    }
+
+    // MARK: BusyRun
+
     @Test func aBusyRunStartsOnceUntilItEnds() {
         var busy = BusyRun()
         let first = busy.begin()
@@ -42,6 +61,30 @@ struct RowActionRulesTests {
         _ = removal.begin("c")
         removal.finish("c", done: false, refusal: nil)
         #expect(!removal.isRemoved("c") && removal.failure == nil, "the model says it: no second line")
+    }
+
+    @Test func onePendingActionPerMachineAndOtherMachinesStayFree() {
+        var pending = PendingPerMachine()
+        let studio = UUID()
+        let laptop = UUID()
+        #expect(!pending.isBusy(studio), "a machine nobody touched is free")
+        let first = pending.begin(studio)
+        #expect(first && pending.isBusy(studio), "the section is busy from the tap on, before the unlock is asked")
+        let second = pending.begin(studio)
+        #expect(!second, "a second row or Revoke all on that machine starts nothing")
+        let other = pending.begin(laptop)
+        #expect(other, "another machine stays usable")
+        pending.end(studio)
+        #expect(!pending.isBusy(studio) && pending.isBusy(laptop), "its controls are back, the other machine waits on")
+        let retried = pending.begin(studio)
+        #expect(retried, "a cancelled or refused revoke may be tried again")
+        pending.end(laptop)
+        pending.end(laptop)
+        #expect(!pending.isBusy(laptop), "ending twice is harmless")
+    }
+
+    @Test func theBusyWordsNameTheMachine() {
+        #expect(RevokeWords.busy(on: "Studio") == "Revoking on Studio...")
     }
 
     @Test func oneSentenceForARefusedRowAction() {

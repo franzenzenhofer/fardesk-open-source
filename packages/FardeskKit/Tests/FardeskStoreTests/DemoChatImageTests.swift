@@ -1,4 +1,5 @@
 import FardeskDemo
+import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
 import Foundation
@@ -7,7 +8,7 @@ import Testing
 @MainActor
 struct DemoChatImageTests {
     @Test func theDemoRefusesToSetOrClearAChatImage() async throws {
-        let demo = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+        let demo = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
         defer { demo.endDemo() }
         await demo.start()
         let machine = try #require(demo.state.machines.first)

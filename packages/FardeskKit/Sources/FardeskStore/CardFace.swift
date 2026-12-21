@@ -68,6 +68,17 @@ public struct CardButton: Equatable, Sendable, Identifiable {
     public let role: Role
     public let identifier: String
     public var isEnabled = true
+    /// The request id of the card this button answers; nil for a button that is not tied to a request (the ways on).
+    public let requestID: String?
+
+    public init(kind: Kind, title: String, role: Role, identifier: String, requestID: String? = nil, isEnabled: Bool = true) {
+        self.kind = kind
+        self.title = title
+        self.role = role
+        self.identifier = identifier
+        self.requestID = requestID
+        self.isEnabled = isEnabled
+    }
 
     public var id: Kind { kind }
 
@@ -99,8 +110,8 @@ public struct CardButton: Equatable, Sendable, Identifiable {
     ]
 
     /// A plan's choices in Claude Code's order; the first is the solid one.
-    static func plan(_ choices: [PlanPresentation.Choice]) -> [CardButton] {
-        choices.map { CardButton(kind: .plan($0), title: $0.title, role: $0 == choices.first ? .primary : .secondary, identifier: "plan-\($0.rawValue)") }
+    static func plan(_ choices: [PlanPresentation.Choice], requestID: String) -> [CardButton] {
+        choices.map { CardButton(kind: .plan($0), title: $0.title, role: $0 == choices.first ? .primary : .secondary, identifier: "plan-\($0.rawValue)", requestID: requestID) }
     }
 
     /// The ways on of a start that failed or a chat that is not there, the first the solid one; the computer's report
@@ -131,18 +142,18 @@ public struct CardFace: Equatable, Sendable {
 
     public var buttons: [CardButton] { rows.flatMap { $0 } }
 
-    init(header: CardHeader, identifier: String, notes: [String] = [], answers: [CardButton], waysOn: Set<WayOn> = [], fixItIdentifier: String = "fix-it") {
+    init(header: CardHeader, identifier: String, notes: [String] = [], answers: [CardButton], waysOn: Set<WayOn> = [], fixItIdentifier: String = "fix-it", requestID: String? = nil) {
         self.header = header
         self.identifier = identifier
         self.notes = notes
-        rows = Self.stack(answers: answers, waysOn: waysOn, fixItIdentifier: fixItIdentifier)
+        rows = Self.stack(answers: answers, waysOn: waysOn, fixItIdentifier: fixItIdentifier, requestID: requestID)
     }
 
     /// The one order rule of every card: its answers first, in the order the request gives them (Deny and Allow share a
     /// row), then the ways on in `WayOn` order, each a full row. Fix it is the solid button only where nothing on the card
     /// answers what waits ("Not now" answers nothing); under answers it is flat, never a second black button and never
     /// the one black button under answers the app cannot rank (the choices of a dialog read from the screen).
-    public static func stack(answers: [CardButton], waysOn: Set<WayOn>, fixItIdentifier: String = "fix-it") -> [[CardButton]] {
+    public static func stack(answers: [CardButton], waysOn: Set<WayOn>, fixItIdentifier: String = "fix-it", requestID: String? = nil) -> [[CardButton]] {
         var rows: [[CardButton]] = []
         for answer in answers {
             if answer.kind == .allow, let last = rows.last, last.map(\.kind) == [.deny] {
@@ -155,7 +166,7 @@ public struct CardFace: Equatable, Sendable {
         for way in WayOn.allCases where waysOn.contains(way) {
             switch way {
             case .loadAgain: rows.append([CardButton(kind: .loadAgain, title: CardWords.loadAgain, role: .secondary, identifier: "attention-load-again")])
-            case .chatAboutThis: rows.append([CardButton(kind: .chatAboutThis, title: CardWords.chatAboutThis, role: .secondary, identifier: "question-chat-about-this")])
+            case .chatAboutThis: rows.append([CardButton(kind: .chatAboutThis, title: CardWords.chatAboutThis, role: .secondary, identifier: "question-chat-about-this", requestID: requestID)])
             case .fixIt: rows.append([CardButton(kind: .fixIt, title: CardWords.fixIt, role: fixItRole, identifier: fixItIdentifier)])
             case .dismiss: rows.append([CardButton(kind: .dismiss, title: CardWords.dismiss, role: .secondary, identifier: "attention-dismiss")])
             }
@@ -168,15 +179,15 @@ extension CardFace {
     /// A permission or a plan that can be answered here.
     public static func permission(_ permission: PermissionActivity) -> CardFace {
         let plan = PlanPresentation(permission: permission)
-        let answers = plan.map { $0.offersChoices ? CardButton.plan($0.choices) : CardButton.denyAndAllow } ?? CardButton.denyAndAllow
-        return CardFace(header: .permission(PermissionPresentation(permission: permission)), identifier: plan == nil ? "permission-card" : "plan-card", answers: answers)
+        let answers = plan.map { $0.offersChoices ? CardButton.plan($0.choices, requestID: permission.requestId) : CardButton.denyAndAllow } ?? CardButton.denyAndAllow
+        return CardFace(header: .permission(PermissionPresentation(permission: permission)), identifier: plan == nil ? "permission-card" : "plan-card", answers: answers, requestID: permission.requestId)
     }
 
     /// A question that waits here. Its options stand in the body with their descriptions and previews; `answers` is set
     /// for a question of several parts, which one button sends.
     public static func question(_ question: QuestionActivity, answers: QuestionAnswers?) -> CardFace {
         let send = answers.map { [CardButton(kind: .sendAnswers, title: CardWords.sendAnswers, role: .primary, identifier: "question-send-answers", isEnabled: $0.isComplete)] }
-        return CardFace(header: .question, identifier: "question-card", answers: send ?? [], waysOn: QuestionChat.isOffered(for: question) ? [.chatAboutThis] : [])
+        return CardFace(header: .question, identifier: "question-card", answers: send ?? [], waysOn: QuestionChat.isOffered(for: question) ? [.chatAboutThis] : [], requestID: question.requestId)
     }
 
     /// A dialog Claude Code asks itself: one button per choice it offers, the focused one solid; Fix it where none answers.
@@ -191,7 +202,7 @@ extension CardFace {
     public static func terminal(_ shown: TerminalRequestPresentation, session: SessionSummary, dismissable: Bool = false) -> CardFace {
         let actions = shown.actions(for: session)
         let answers: [CardButton] = shown.isPermission && !actions.answers.isEmpty
-            ? (shown.planChoices.isEmpty ? CardButton.denyAndAllow : CardButton.plan(shown.planChoices))
+            ? (shown.planChoices.isEmpty ? CardButton.denyAndAllow : CardButton.plan(shown.planChoices, requestID: shown.requestID))
             : []
         var waysOn: Set<WayOn> = actions.offersChat ? [.chatAboutThis] : []
         if actions.offersFixIt { waysOn.insert(.fixIt) }
@@ -199,7 +210,7 @@ extension CardFace {
         return CardFace(
             header: session.waitDismissed ? .dismissedWait : .terminal, identifier: shown.plan == nil ? "terminal-request-card" : "terminal-plan-card",
             notes: [shown.whyNotFromHere(for: session), shown.footnote].compactMap { $0 },
-            answers: answers, waysOn: waysOn, fixItIdentifier: "terminal-request-fix-it")
+            answers: answers, waysOn: waysOn, fixItIdentifier: "terminal-request-fix-it", requestID: shown.requestID)
     }
 
     /// The card of a waiting chat whose feed holds no request card. `screen`: what the computer read of a dialog at the
@@ -221,7 +232,7 @@ extension CardFace {
         let tapFixIt = fixIt ? " \(CardWords.tapFixIt)" : ""
         let notShown = screen?.shown == false ? screen?.reason : nil
         let notes: [String] = switch card {
-        case .atComputer: [notShown ?? card.whyNotFromHere(for: session), CardWords.answerAtComputer].compactMap { $0 }
+        case .atComputer: [notShown ?? card.whyNotFromHere(for: session), CardWords.fixItAsksHere].compactMap { $0 }
         case .needsYou: [CardWords.cannotTell + tapFixIt]
         case .stalled(let minutes): ["\(StallWords.state(minutes: minutes))." + tapFixIt]
         case .loadingRequest: []
@@ -235,7 +246,7 @@ extension CardFace {
         let answers = dialog.choices.map {
             CardButton(kind: .screenChoice(dialogID: dialog.id, digit: $0.digit), title: "\($0.digit). \($0.label)", role: .secondary, identifier: "screen-dialog-\($0.digit)")
         }
-        let notes = [outcome, dialog.cut ? CardWords.shownCut : nil, answers.isEmpty ? CardWords.answerAtComputerOnly : CardWords.answerAtComputer]
+        let notes = [outcome, dialog.cut ? CardWords.shownCut : nil, answers.isEmpty ? CardWords.fixItAsksHere : CardWords.fixItAsksHere]
         return CardFace(header: header, identifier: "screen-dialog-card", notes: notes.compactMap { $0 }, answers: answers, waysOn: waysOn)
     }
 

@@ -9,7 +9,7 @@ import { ageTranscript } from "../../test/support/coldTranscript.js";
 import { startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { makeTempDir, sleep, waitUntil } from "../../test/support/env.js";
-import { CLAUDE_HOME, TEST_MODEL, TURN_TIMEOUT_MS, moveProjectFoldersToTrash, transcriptPath, transcriptText } from "../../test/support/owned.js";
+import { CLAUDE_HOME, TEST_MODEL, TURN_TIMEOUT_MS, removeProjectFolders, transcriptPath, transcriptText } from "../../test/support/owned.js";
 import { actionResultSchema, messageResultSchema } from "../contract/schema.js";
 import type { Activity } from "../contract/schema.js";
 import { ASKED_BY } from "../permissions/coldGate.js";
@@ -30,7 +30,7 @@ afterEach(async () => {
   // A claude that was just stopped may still write its last line: wait, so its folder is moved too.
   await sleep(EXIT_WRITE_MS);
   // Claude Code files a chat after /clear under the folder's real path (/private/var/... for the temp folder).
-  if (cwd !== "") for (const path of new Set([cwd, realpathSync(cwd)])) moveProjectFoldersToTrash(path);
+  if (cwd !== "") for (const path of new Set([cwd, realpathSync(cwd)])) removeProjectFolders(path);
 });
 
 /** The body of a POST that must answer 200. */

@@ -35,9 +35,16 @@ load_and_run() {
   for attempt in $(seq 1 "$ATTEMPTS"); do
     # The first attempt always runs, also past the deadline: the agent must never stay unloaded.
     [ "$attempt" -eq 1 ] || in_time || { echo "swap-launchd: the deadline of $DEADLINE s passed before $LABEL showed a pid"; return 1; }
-    loaded || launchctl bootstrap "$DOMAIN" "$PLIST" || echo "swap-launchd: bootstrap attempt $attempt failed"
+    # A job that was loaded already gets a new process (kickstart -k). A job this attempt bootstraps was just started by
+    # launchd: -k would kill that process and block until launchd's respawn throttle (10 s) let it start again, past any
+    # deadline (measured 2026-12-13: 10.03 s with -k, 0.01 s without), so a plain kickstart only starts it if it is not up.
+    local kick=(kickstart -k)
+    if ! loaded; then
+      launchctl bootstrap "$DOMAIN" "$PLIST" || echo "swap-launchd: bootstrap attempt $attempt failed"
+      kick=(kickstart)
+    fi
     if loaded; then
-      launchctl kickstart -k "$DOMAIN/$LABEL" || true
+      launchctl "${kick[@]}" "$DOMAIN/$LABEL" || true
       for _ in $(seq 1 20); do
         if running; then return 0; fi
         in_time || break

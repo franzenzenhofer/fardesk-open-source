@@ -21,7 +21,7 @@ The app is black and white. Colour means state, and there are exactly four state
   owner dismissed, #260). The list badge, the dot and word in the chat title and the
   words at the start of a row's second line all take their colour from it, so one state never has two looks. The agent
   avatars have their own soft tile colours (`LIST-ROW.md`).
-- **Blue means "your turn", plus the two delivery checks, and nothing else** (no blue sheets; the one exception is the owner's own message bubble, owner 2026-11-25). The
+- **Blue means "your turn", plus the two delivery checks, and nothing else** (no blue sheets; the exceptions are the owner's own message bubble, owner 2026-11-25, and links in chat text, owner 2026-12-14). The
   footer under your own message (owner, 4.1.0 and 2026-11-26): the time, then one slot of fixed width for the mark, so
   the footer never moves when the state changes (`DeliveryFooter`, `DeliveryFooterView`). Grey dotted ring, still =
   queued, or held on the computer until you answer its question in the chat (the wait in words replaces the time); grey
@@ -61,6 +61,7 @@ The app is black and white. Colour means state, and there are exactly four state
 | | ended ("Stopped") | grey |
 | Session title line | dot + status word | the colour of the session's list badge (`SessionBadge.colourHex`, `StatusDotWord`) |
 | Your own message in the chat | the bubble | iMessage blue with white words in light and dark mode (owner, 2026-11-25; `ChatStyle.ownFill` `#007AFF` light, `#0A64D8` dark) |
+| A link in chat text (#449) | the words of an address or a markdown link | blue and underlined on a card: `#0A5FD0` on the light card (5.3:1), `#5AA9FF` on the dark card (6.9:1), both at least 4.5:1 (`LinkPalette`, tested); white and underlined in your own blue bubble. Set on the link runs (`ChatStyle.cardLink`, `ownLink`), not by the tint. The second exception to "blue means your turn" (owner, 2026-12-14) |
 | Deny on a card | the words of the button | red (`FardeskButtonStyle` destructive) |
 | Every card that waits for you | icon and title line | orange (`CardFrame`, the tone of `CardHeader`) |
 | The card of a new chat that could not start | icon and title line | red (same frame, `CardHeader.failure`) |

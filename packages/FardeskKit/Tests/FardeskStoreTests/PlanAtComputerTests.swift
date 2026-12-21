@@ -6,7 +6,7 @@ import Testing
 
 /// #204 (round 15 row 5.4): a plan that waits at the computer shows the plan card: the whole plan always, its fixed
 /// buttons when the daemon can type them (feature `plan-at-terminal`), else the plan with Take over, or Fix it with the
-/// reason. Never "Or answer at the computer." with Fix it alone.
+/// reason. Never CardWords.fixItAsksHere with Fix it alone.
 struct PlanAtComputerTests {
     private static let plan = "# Brew tea\n\n1. Boil water.\n2. Steep for three minutes."
 
@@ -47,10 +47,10 @@ struct PlanAtComputerTests {
             let shown = try presentation(typable: typable, planChoices: #"["approve_manual","revise"]"#)
             #expect(shown.plan?.plan == Self.plan, "the plan text is shown also when it cannot be typed")
             #expect(shown.planChoices.isEmpty && shown.choices.isEmpty, "the hook's choices are no buttons at the computer")
-            #expect(shown.footnote == CardWords.answerAtComputer)
+            #expect(shown.footnote == CardWords.fixItAsksHere)
             let takeable = try session(replyMode: "takeover")
             #expect(shown.offersTakeover(for: takeable) && shown.whyNotFromHere(for: takeable) == nil)
-            #expect(!shown.actions(for: takeable).offersFixIt)
+            #expect(shown.actions(for: takeable).offersFixIt)
             let reachable = try session(replyMode: "composer")
             #expect(shown.whyNotFromHere(for: reachable) == CardWords.planNotTypable)
             #expect(CardFace.terminal(shown, session: reachable).buttons.map(\.role) == [.primary], "Fix it, the card's one way on")

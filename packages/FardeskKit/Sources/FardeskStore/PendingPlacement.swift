@@ -5,8 +5,8 @@ import Foundation
 /// message of the conversation, so it goes where it was written, above the answers that react to it. Without this,
 /// a message whose transcript row is not on the phone (the loaded window moved on while Claude kept working, or the
 /// row has not come yet) would stay below every newer answer and look like the newest thing said.
-/// Messages that did not reach the session (queued, sending, failed) and messages waiting for Claude's current turn
-/// (sent) are not part of it yet: they stay at the end.
+/// A message the computer took while Claude was busy (sent) is also part of it: it sorts by its send time too, so it never
+/// sits below a newer message (#446). Messages that did not reach the session (queued, sending, failed) stay at the end.
 public struct PendingPlacement: Equatable, Sendable {
     /// The messages to show before the block with that id, oldest first.
     public let before: [String: [PendingMessage]]
@@ -40,6 +40,7 @@ public struct PendingPlacement: Equatable, Sendable {
 }
 
 extension PendingMessage {
-    /// The machine has put it into the session: it is a message of the conversation and belongs at its time.
-    var isPartOfConversation: Bool { state == .delivered }
+    /// The machine has it (put into the session, or kept for Claude's current turn): it is a message of the conversation
+    /// and belongs at its time.
+    var isPartOfConversation: Bool { state == .delivered || state == .sent }
 }

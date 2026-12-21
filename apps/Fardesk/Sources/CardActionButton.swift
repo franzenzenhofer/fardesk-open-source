@@ -64,20 +64,23 @@ struct RowDismissButton: View {
 }
 
 /// "Fix it" on a card, a full button wherever it stands (owner, 2026-12-02; where and in which look is `CardFace`): it
-/// starts a fresh Claude that gets the stuck chat going again (`AppModel.fixIt`) and opens it once it exists; busy until
-/// then; off in the demo like every session action. The same action as the Actions menu entry.
+/// starts the repair of the chat (`AppModel.fixIt`, the same as the Actions menu entry) and the card shows its progress
+/// and result in place of the button (#566); nothing else opens. Off in the demo like every session action.
 struct FixItButton: View {
     @Environment(AppModel.self) private var model
-    @Environment(SessionCoordinator.self) private var coordinator
+    /// Inside the chat its repair shows once, under the cards (`ChatRepairRow`); in the list it shows on the card.
+    @Environment(\.noticeScope) private var noticeScope
     let ref: SessionRef
     let button: CardButton
 
     var body: some View {
-        BusyChoiceButton(title: button.title, busyTitle: button.busyTitle, prominence: FardeskButtonRole(button.role)) {
-            let opened = await model.fixIt(ref)
-            coordinator.selection = opened ?? coordinator.selection
+        if model.repairRun(for: .chat(ref)) != nil {
+            if noticeScope != .session(ref) { RepairStatusView(target: .chat(ref)) }
+        } else {
+            Button { model.fixIt(ref) } label: { ChoiceLabel(text: button.title, isBusy: false, symbol: nil) }
+                .buttonStyle(FardeskButtonStyle(role: FardeskButtonRole(button.role)))
+                .disabledInDemo(.sessionActions)
+                .accessibilityIdentifier(button.identifier)
         }
-        .disabledInDemo(.sessionActions)
-        .accessibilityIdentifier(button.identifier)
     }
 }

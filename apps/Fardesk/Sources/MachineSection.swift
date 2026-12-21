@@ -45,7 +45,7 @@ struct MachineSection: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("machine-header-\(presentation.name)")
                 .accessibilityHint("Shows or hides its chats.")
-                if machine.connection != .connecting, let reason = model.offlineReason(for: machine) { OfflineReasonLine(reason: reason) }
+                if machine.connection != .connecting, let reason = model.offlineReason(for: machine) { OfflineReasonLine(reason: reason, machineID: machine.id) }
                 MachineHealthLines(machine: machine)
                 if let mismatch = machine.machine?.contractVersion.mismatchText {
                     Text(mismatch).font(.body).foregroundStyle(.primary).textCase(nil)

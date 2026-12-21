@@ -6,11 +6,27 @@ import Foundation
 public enum PairingOutcome: Equatable, Sendable {
     case paired
     case failed(String)
+    /// A different link arrived while another pairing ran: this one did not run and can be retried.
+    case busy
 
-    /// The words of a failed pairing; nil when it paired.
+    /// What a busy outcome says: wait for the other pairing and try this link again.
+    public static let busyMessage = "Another pairing is already under way. Let it finish and try again."
+
+    /// The words of an outcome that did not pair; nil when it paired.
     public var failure: String? {
-        if case .failed(let text) = self { text } else { nil }
+        switch self {
+        case .paired: nil
+        case .failed(let text): text
+        case .busy: Self.busyMessage
+        }
     }
+}
+
+/// A pairing running right now and the link it runs for. A second `pair(link:)` for this same link waits for it and
+/// reports its outcome (#337); one for any other link is told it is busy instead of sharing this outcome (#533).
+struct InFlightPairing {
+    let link: String
+    let task: Task<PairingOutcome, Never>
 }
 
 /// What a push action came to: the session to show, when the action opens one, and whether an Allow was held for the
@@ -116,11 +132,14 @@ extension AppModel {
             return .failed(TailscaleRequirement.offMessage)
         }
         // The one-time code of a link works once: a second call for the same pairing (a double tap, a scan and a paste)
-        // would fail on it. It waits for the running pairing and reports that one's outcome; before, it came back at
-        // once and the screen read "paired" from the missing error (#337).
-        if let running = pairing { return await running.value }
+        // would fail on it. Only that same link waits for the running pairing and reports its outcome; before, it came
+        // back at once and the screen read "paired" from the missing error (#337). A different link meanwhile would
+        // wrongly inherit that outcome: it is told it is busy and can be retried once that pairing ends (#533).
+        if let running = pairing {
+            return running.link == link ? await running.task.value : .busy
+        }
         let run = Task { await self.pairOnce(link: link) }
-        pairing = run
+        pairing = InFlightPairing(link: link, task: run)
         defer { pairing = nil }
         return await run.value
     }

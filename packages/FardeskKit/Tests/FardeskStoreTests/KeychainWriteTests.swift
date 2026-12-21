@@ -1,5 +1,6 @@
 import FardeskFixtures
 import FardeskModels
+import FardeskTestDaemon
 @testable import FardeskStore
 import Foundation
 import Security
@@ -30,7 +31,16 @@ private func creationDates(service: String, account: String, write: (String) thr
 /// notification extension, a token refresh) always finds the old or the new value, and a failed write keeps the old one.
 /// One thread only: the file keychain of a test run deadlocks when two threads of one process read and write one item.
 struct KeychainWriteTests {
+    /// A run whose keychain folder is hidden (a sandbox) fails with words before any keychain call, instead of the
+    /// system's "Keychain Not Found" dialog on the owner's screen (2026-12-21).
+    @Test func aHiddenKeychainFolderStopsTheTestBeforeAnyKeychainCall() throws {
+        let emptyHome = TestRunFolder.path("no-keychain-")
+        #expect(throws: TestKeychain.Unreachable.self) { try TestKeychain.requireReachable(home: emptyHome) }
+        try TestKeychain.requireReachable()
+    }
+
     @Test func theSharedItemIsUpdatedInPlace() throws {
+        try TestKeychain.requireReachable()
         let item = SharedKeychainItem(service: "fardesk.test.lock-\(UUID().uuidString)", account: "snapshot")
         defer { item.remove() }
         let (before, after) = try creationDates(service: item.service, account: item.account) { try item.write(Data($0.utf8)) }

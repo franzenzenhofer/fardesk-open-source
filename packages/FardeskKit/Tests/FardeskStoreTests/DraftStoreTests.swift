@@ -10,7 +10,7 @@ struct DraftStoreTests {
     private let other = DraftKey.chat(machineID: UUID(), sessionID: "s2")
 
     static func folder() -> DraftFolder {
-        DraftFolder(directory: FileManager.default.temporaryDirectory.appending(path: "fardesk-drafts-\(UUID().uuidString)", directoryHint: .isDirectory))
+        DraftFolder(directory: TestRunFolder.path("fardesk-drafts-"))
     }
 
     static func picture(_ bytes: Int = 8) -> DraftAttachment {
@@ -102,6 +102,58 @@ struct DraftStoreTests {
         #expect(!(await Self.store(folder).hasDraft(chat)))
         store.clear(other)
         #expect(store.writer.writes == 2, "clearing a chat without a draft writes nothing")
+    }
+
+    @Test func aSubmittedAnswerKeepsANewerDraftWithItsFileOnDisk() async {
+        let folder = Self.folder()
+        let picture = Self.picture()
+        let store = await Self.store(folder)
+        store.keep(ComposerDraft(text: "old words"), for: chat)
+        // The owner typed a new draft and added a file while the answer was in flight.
+        store.keep(ComposerDraft(text: "new words", attachments: [picture]), for: chat)
+        store.clearSubmitted(ComposerDraft(text: "old words"), for: chat)
+        Self.settle(store)
+        let reopened = await Self.store(folder)
+        #expect(reopened.text(chat) == "new words", "the newer draft survives the answer")
+        #expect(await reopened.draft(chat)?.attachments.map(\.id) == [picture.id], "its file stays")
+    }
+
+    @Test func aSubmittedAnswerWithNothingNewerLeavesNoDraftOnDisk() async {
+        let folder = Self.folder()
+        let store = await Self.store(folder)
+        store.keep(ComposerDraft(text: "old words"), for: chat)
+        store.clearSubmitted(ComposerDraft(text: "old words"), for: chat)
+        Self.settle(store)
+        #expect(!(await Self.store(folder).hasDraft(chat)), "an answer with nothing typed after it leaves no draft")
+    }
+
+    @Test func aSubmittedAnswerRemovesOnlyItsOwnAttachments() async {
+        let store = await Self.store(nil)
+        let submitted = Self.picture()
+        let newer = Self.picture()
+        store.keep(ComposerDraft(text: "old words", attachments: [submitted, newer]), for: chat)
+        store.clearSubmitted(ComposerDraft(text: "old words", attachments: [submitted]), for: chat)
+        #expect(store.text(chat).isEmpty, "the submitted text is gone")
+        #expect(store.fileIDs(chat) == [newer.id], "the file added while the answer was in flight stays")
+    }
+
+    @Test func aSubmittedAnswerWithTheSameWordsButANewerFileKeepsOnlyTheFile() async {
+        let store = await Self.store(nil)
+        let newer = Self.picture()
+        store.keep(ComposerDraft(text: "old words"), for: chat)
+        store.keep(ComposerDraft(text: "old words", attachments: [newer]), for: chat)
+        store.clearSubmitted(ComposerDraft(text: "old words"), for: chat)
+        #expect(store.hasDraft(chat) && store.text(chat).isEmpty, "the submitted text is gone")
+        #expect(store.fileIDs(chat) == [newer.id], "the file added while the answer was in flight stays")
+    }
+
+    @Test func aSubmittedAnswerDoesNotTouchANewerBanner() async {
+        let store = await Self.store(nil)
+        store.keep(ComposerDraft(text: "old words"), for: chat)
+        store.setBanner(.quote(messageID: "m2", excerpt: "a newer quote"), for: chat)
+        store.clearSubmitted(ComposerDraft(text: "old words"), for: chat)
+        #expect(!store.hasDraft(chat))
+        #expect(store.banner(chat) == .quote(messageID: "m2", excerpt: "a newer quote"), "a newer quote made in flight stays")
     }
 
     @Test func aTextFromElsewhereReplacesTheTextKeepsThePicturesAndIsWrittenAtOnce() async {

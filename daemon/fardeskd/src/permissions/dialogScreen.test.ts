@@ -28,6 +28,10 @@ describe("permissionDialogShown", () => {
     expect(permissionDialogShown(screen, command(mark))).toBe(shown);
   });
 
+  it("is still the open dialog with a status line below its last option (#444)", () => {
+    expect(permissionDialogShown(`${dialog(" Bash command", "   npm test")}  ⏵⏵ accept edits on (shift+tab to cycle)\n`, command("npm test"))).toBe(true);
+  });
+
   it("looks at the last question on the screen, not an older one above it", () => {
     const older = dialog(" Bash command", "   npm test");
     const newer = [RULE, " Bash command", "   rm -rf build", " Do you want to proceed?", ...OPTIONS].join("\n");

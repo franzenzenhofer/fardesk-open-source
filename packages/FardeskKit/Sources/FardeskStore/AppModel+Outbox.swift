@@ -10,6 +10,11 @@ extension AppModel {
         case sent
         /// `/clear` ran: open this session.
         case cleared(SessionRef)
+        /// The own answer of a card cannot carry attachments: the message was not sent anywhere and the draft stays (#549).
+        case blockedByAttachments
+        /// The card the owner chose is no longer waiting: the message was not sent anywhere and the draft stays until the
+        /// owner chooses where it goes (#546).
+        case chosenCardEnded
     }
 
     /// Queues the message (it shows at once), then sends it in the background. `/clear` alone runs the clear route.
@@ -66,12 +71,21 @@ extension AppModel {
     /// Sends a message that failed or waits for its machine again, now. One the computer did not send on the owner's
     /// answer goes as a new message (#239).
     public func retry(_ id: UUID) {
-        guard let pending = outbox.message(id), pending.canRetry || pending.isQueued else { return }
+        _ = retryDelivery(id)
+    }
+
+    /// `retry`, with the delivery to wait for (Fix it checks the message only after its attempt, #563); nil when nothing
+    /// was sent.
+    func retryDelivery(_ id: UUID) -> Task<Void, Never>? {
+        guard let pending = outbox.message(id), pending.canRetry || pending.isQueued else { return nil }
         // The message of a chat whose start failed goes again with the start: Try again.
-        if case .failed = newChats[pending.ref] { return retryNewChat(pending.ref) }
+        if case .failed = newChats[pending.ref] {
+            retryNewChat(pending.ref)
+            return nil
+        }
         outbox.prepareResend(id)
         if pending.canRetry { outbox.set(id, .queued(waitingFor: nil)) }
-        enqueueDelivery(id)
+        return enqueueDelivery(id)
     }
 
     /// Takes the message out of the chat; a send of it that runs is cancelled, and one that waits for its chat stops
@@ -91,6 +105,7 @@ extension AppModel {
     /// sign the machine is back, also when no stream says so (a hub that lists it online, a stream still reconnecting).
     func noteMachineAnswered(_ machineID: UUID) {
         sendKeptReports()
+        continueWaitingRepairs()
         guard !outbox.waitingForMachine(on: machineID, holdLabel: Self.waitingForAnswer).isEmpty else { return }
         Task { await flushOutbox(on: machineID) }
     }
@@ -181,7 +196,10 @@ extension AppModel {
             let (target, waitsForTurn, keptOn) = try await sendWork(current)
             if let target { outbox.move(id, to: target) }
             // The computer is away and the hub keeps it (#261): safe, never sent again from here; the hub's list follows it.
-            if let keptOn { outbox.set(id, .keptOnHub(keptOn)) } else { outbox.computerTook(id, waitsForTurn: waitsForTurn) }
+            if let keptOn { outbox.set(id, .keptOnHub(keptOn)) } else {
+                outbox.computerTook(id, waitsForTurn: waitsForTurn)
+                armSentWatch()
+            }
             resendAttempts[current.ref] = nil
             let done = SendAttemptReport.doneText(attempt: attempt, wentToBackground: backgroundEntries != background)
             recordEvent("action", done, machineID: current.ref.machineID, since: started)
@@ -276,6 +294,8 @@ extension AppModel {
         guard !outbox.pending(for: ref).isEmpty else { return }
         let moved = outbox.reconcile(ref, rows: feeds.feed(for: ref).activities)
         for target in moved { chatContinued(ref, as: target) }
+        checkSentMessages(ref)
+        armSentWatch()
     }
 
     /// The computer sent a held message of `old` into `new`, the conversation that took its place (#246): the bubble is

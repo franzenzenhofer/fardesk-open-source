@@ -45,6 +45,15 @@ public enum WorkingLine {
         return .dots
     }
 
+    /// Whether the working line offers Fix it (#556): after the quiet words join the dots, the owner gets one recovery
+    /// action right there, beside a long-running step's name too. It gives way to a recovery action already on the
+    /// screen: the chat's attention card (a stall) and a repair that runs or just finished (the chat's `ChatRepairRow`
+    /// shows it), so a quiet chat keeps exactly one reachable action. The tap (`model.repair(.chat(ref))`) checks for
+    /// recent activity and real progress before anything is interrupted.
+    public static func offersFixIt(quietFor seconds: TimeInterval, attentionOffersFixIt: Bool, repairShown: Bool) -> Bool {
+        seconds >= quietSeconds && !attentionOffersFixIt && !repairShown
+    }
+
     /// The short name of the step that runs now ("Running swift test..."), when the chat's last row is a running step.
     public static func runningStep(_ lastBlock: FeedBlock?) -> String? {
         guard case .steps(_, let steps) = lastBlock, steps.isRunning else { return nil }

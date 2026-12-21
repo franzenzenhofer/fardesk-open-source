@@ -36,13 +36,17 @@ public struct ActionFeedback: Equatable, Sendable, Identifiable {
     public let opens: SessionRef?
     /// The failure of a computer behind a failed notice: its Try again and Report (`FailureWays`).
     public let failure: FailureContext?
+    /// A failed notice with no computer record (a local resend that dropped a file): what Fix it repairs (#559). Shown
+    /// by `NoticeLine` when `failure` is nil.
+    public let repair: RepairTarget?
 
-    public init(id: UUID = UUID(), text: String, state: State, opens: SessionRef? = nil, failure: FailureContext? = nil) {
+    public init(id: UUID = UUID(), text: String, state: State, opens: SessionRef? = nil, failure: FailureContext? = nil, repair: RepairTarget? = nil) {
         self.id = id
         self.text = text
         self.state = state
         self.opens = opens
         self.failure = failure
+        self.repair = repair
     }
 
     private static func sentence(_ action: String, machine: String) -> String {

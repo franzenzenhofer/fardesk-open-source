@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { waitUntil } from "../../test/support/env.js";
-import { CLAUDE_HOME, TEST_MODEL, TURN_TIMEOUT_MS, moveProjectFoldersToTrash } from "../../test/support/owned.js";
+import { CLAUDE_HOME, TEST_MODEL, TURN_TIMEOUT_MS, removeProjectFolders } from "../../test/support/owned.js";
 import { actionResultSchema, coordinatorStateSchema } from "../contract/schema.js";
 import { COORDINATOR_DIR, COORDINATOR_TITLE } from "./session.js";
 
@@ -15,7 +15,7 @@ afterEach(async () => {
   const cwd = daemon === null ? null : join(daemon.config.stateDir, COORDINATOR_DIR);
   await daemon?.close();
   daemon = null;
-  if (cwd !== null) moveProjectFoldersToTrash(cwd);
+  if (cwd !== null) removeProjectFolders(cwd);
 });
 
 async function ask(prompt: string): Promise<string> {

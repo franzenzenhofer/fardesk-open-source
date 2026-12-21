@@ -62,6 +62,22 @@ public final class ChatSearch {
         if result != nil || searching, !query.isEmpty { run() }
     }
 
+    /// The index is open again after it was not (#534): the words typed while search was unavailable search at once,
+    /// and the failure the field showed is gone. One list keeps one field, so this is one observer of one index.
+    public func indexRestored() {
+        failure = nil
+        guard !query.isEmpty else { return }
+        run()
+    }
+
+    /// What the phone's own search can tell the Coordinator about the words in the field (#544): the count only while
+    /// the shown result answers exactly these words in this scope, and never after a search failed or an index was
+    /// missing. `count` reads the number this list showed, from the result that answered the words.
+    public func outcome(_ count: (SearchResult) -> Int) -> SearchFound {
+        guard failure == nil, let result, result.query == query else { return .unknown }
+        return .answered(count(result))
+    }
+
     /// Waits until the timer and the running search are done (tests, and a view that must wait).
     public func settle() async {
         await runner.settle()

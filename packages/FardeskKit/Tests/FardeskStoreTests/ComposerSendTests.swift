@@ -52,6 +52,40 @@ struct ComposerSendTests {
         }
     }
 
+    @Test(arguments: [OwnAnswer.question(requestID: "q1"), OwnAnswer.plan(requestID: "p1")])
+    func anOwnAnswerWithAttachmentsIsNeverAnOrdinaryOutboxItem(_ answer: OwnAnswer) async throws {
+        try await withStudio { model, ref in
+            let allowing = Gate(allows: true)
+            let target = ComposerTarget(ref: ref, stopped: false, ownAnswer: answer)
+            let attachment = OutgoingAttachment(source: .data(Data("note".utf8)), mediaType: "text/plain", filename: "note.txt")
+            let result = await model.sendComposed(OutgoingMessage(text: "my answer", attachments: [attachment]), to: target, gate: allowing.confirm)
+            #expect(result == .blockedByAttachments)
+            #expect(model.outbox.pending(for: ref).isEmpty, "the answer must not turn into an ordinary outbox item")
+        }
+    }
+
+    @Test func aChosenCardThatEndedIsNeverAnOrdinaryOutboxItem() async throws {
+        try await withStudio { model, ref in
+            let allowing = Gate(allows: true)
+            let target = ComposerTarget(ref: ref, stopped: false, ownAnswer: nil, chosenCardEnded: true)
+            let result = await model.sendComposed(OutgoingMessage(text: "where should this go?"), to: target, gate: allowing.confirm)
+            #expect(result == .chosenCardEnded)
+            #expect(allowing.asked.isEmpty, "nothing asks the gate for a card that is no longer waiting")
+            #expect(model.outbox.pending(for: ref).isEmpty, "the card is gone: it must not go to the ordinary chat of its own accord")
+        }
+    }
+
+    /// "Send as message" holds for one message: once it is queued, the next card that waits takes the composer again.
+    @Test func sendAsMessageHoldsForOneMessageOnly() async throws {
+        try await withStudio { model, ref in
+            model.feeds.sendAsMessage(for: ref)
+            let target = ComposerTarget(ref: ref, stopped: false, ownAnswer: nil)
+            let result = await model.sendComposed(OutgoingMessage(text: "a separate note"), to: target, gate: Gate(allows: true).confirm)
+            #expect(result == .sent)
+            #expect(!model.feeds.box(for: ref).sendsAsMessage, "the choice is spent with the message it was made for")
+        }
+    }
+
     @Test func theCoordinatorsFirstMessageAsksTheGate() async throws {
         try await StoreSandbox.with { sandbox in
             let model = sandbox.hubModel(listing: [HubMachine(name: "Zed", online: true, hub: true)], hub: "Zed")

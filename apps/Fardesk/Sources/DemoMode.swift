@@ -15,7 +15,8 @@ final class DemoMode {
         let id = UUID()
         let model: AppModel
         let coordinator = SessionCoordinator()
-        /// The chat search over the demo's chats (its own index, like its own model).
+        /// The chat search over the demo's chats (its own index, like its own model). An index that did not open is said
+        /// by the feed and can be opened again from the list (#534).
         let searchFeed: SearchFeed?
     }
 
@@ -39,7 +40,9 @@ final class DemoMode {
             )
             let model = AppModel.makeDemo(world: world, firstPageRows: DebugFlags.firstPageRows, draftsFolder: Self.keptDraftsFolder)
             model.demoActionsAllowed = Self.isDemoActionsLaunch
-            running = Running(model: model, searchFeed: try? SearchFeed.following(model))
+            let feed = SearchFeed.following(model)
+            model.searchRepairer = feed.repairer()
+            running = Running(model: model, searchFeed: feed)
             failure = nil
             Task { await model.start() }
         } catch {

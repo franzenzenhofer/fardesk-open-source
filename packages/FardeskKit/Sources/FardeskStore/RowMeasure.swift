@@ -38,9 +38,8 @@ public struct RowMeasure: Equatable, Sendable {
     private func own(_ text: String, _ files: [AttachedFile], hasFooter: Bool, width: Double) -> RowSize? {
         var heights: [Double] = []
         if !text.isEmpty {
-            let words = width - M.ownLeadingGap - M.ownPadding.horizontal
-            guard let height = height(AttributedString(text), .body, width: words) else { return nil }
-            heights.append(height + M.ownPadding.vertical)
+            guard let box = ownBox(text, width: width) else { return nil }
+            heights.append(box)
         }
         if !files.isEmpty {
             let chips = files.compactMap { $0.kind == .image ? nil : parts.chips[$0.kind.chipSymbol] }
@@ -49,6 +48,24 @@ public struct RowMeasure: Equatable, Sendable {
         }
         if hasFooter { heights.append(parts.footer) }
         return row(heights, spacing: M.ownPartSpacing, width: width)
+    }
+
+    /// The blue box of an own message: its quote strip (#448) when it answers a quote, then its words, inside the padding.
+    private func ownBox(_ text: String, width: Double) -> Double? {
+        let inner = width - M.ownLeadingGap - M.ownPadding.horizontal
+        let parts = QuotedReply.parse(text)
+        var heights: [Double] = []
+        if let quote = parts?.quote {
+            let words = inner - M.quoteBarWidth - M.quoteBarSpacing
+            guard let font = fonts[.caption] else { return nil }
+            heights.append(measurer.size(AttributedString(quote), font: font, width: words, lineLimit: M.quoteLineLimit).height)
+        }
+        let answer = parts?.answer ?? text
+        if parts == nil || !answer.isEmpty {
+            guard let height = height(Linkify.plain(answer), .body, width: inner) else { return nil }
+            heights.append(height)
+        }
+        return M.stacked(heights, spacing: M.quotePartSpacing) + M.ownPadding.vertical
     }
 
     private func answer(_ parsed: [ParsedMarkdown], width: Double) -> RowSize? {

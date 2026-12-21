@@ -13,7 +13,7 @@ import { CLAUDE_CONFIG_ENV } from "../../src/agents/claude/owned/claudeEnv.js";
 import { hookSocket, startTestDaemon } from "./daemon.js";
 import type { TestDaemon } from "./daemon.js";
 import { makeTempDir, sleep, waitUntil } from "./env.js";
-import { CLAUDE_HOME, TEST_MODEL, claudeIsInstalled, installedClaude, moveProjectFoldersToTrash, registryEntriesIn } from "./owned.js";
+import { CLAUDE_HOME, TEST_MODEL, claudeIsInstalled, installedClaude, removeProjectFolders, registryEntriesIn } from "./owned.js";
 import { createTmuxSandbox } from "./terminals.js";
 
 const TRUST_OPTION = "Yes, I trust this folder";
@@ -119,7 +119,7 @@ export async function openRealTerminalChat(folderPrefix: string): Promise<RealTe
       await waitUntil(() => registryEntriesIn(cwd) === 0, 30_000).catch(() => undefined);
       sandbox.dispose();
       await daemon.close();
-      moveProjectFoldersToTrash(cwd);
+      removeProjectFolders(cwd);
     },
   };
 }

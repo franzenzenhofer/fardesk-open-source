@@ -161,6 +161,7 @@ export function createSessionEndpoint(peer: Peer, token: string): Omit<MachineEn
     resume: async (sessionId) => (await call({ method: "POST", path: sessionPath(sessionId, "resume") }, actionResultSchema)).sessionId,
     clear: async (sessionId) => (await call({ method: "POST", path: sessionPath(sessionId, "clear") }, actionResultSchema)).sessionId,
     compact: async (sessionId) => (await call({ method: "POST", path: sessionPath(sessionId, "compact") }, actionResultSchema)).sessionId,
+    takeover: async (sessionId) => (await call({ method: "POST", path: sessionPath(sessionId, "takeover") }, actionResultSchema)).sessionId,
     kill: async (sessionId) => (await call({ method: "POST", path: sessionPath(sessionId, "kill"), body: { closeTab: false } }, killResultSchema)).closed,
     failure: async (failureId) => peerFailure(peer, token, failureId),
     noteFailureIssue: async (failureId, issue) => peerFailureIssue(peer, token, failureId, issue),

@@ -39,6 +39,50 @@ public final class FeedBox {
     /// this and not `feed`, so a streamed row does not rebuild it; it is written only when the target is another one.
     public private(set) var ownAnswer: OwnAnswer?
 
+    /// The own words of the card `ownAnswer` answers, kept next to the target (never read from the feed by the composer)
+    /// so the line above the field can name the exact card the typed answer goes to (#546).
+    public private(set) var ownAnswerLabel: String?
+
+    /// The request id the owner chose by tapping a card's own-answer choice ("Chat about this" or "Tell Claude what to
+    /// change"). nil until a card is chosen. It is keyed on the id, so it survives feed reordering; while its request is
+    /// gone from the feed, the composer answers nothing and asks the owner where the text should go (#546).
+    public private(set) var chosenRequestID: String?
+
+    /// The owner wants the typed text to leave as a separate message, not as any open card's answer. A card open
+    /// elsewhere must never pull it back as the target of its own accord.
+    public private(set) var sendsAsMessage = false
+
+    /// The composer answers the card the owner chose, but that card is no longer waiting: the text must not go anywhere
+    /// of its own accord, neither to a different request nor to the ordinary chat (#546).
+    public var chosenCardEnded: Bool {
+        chosenRequestID != nil && !sendsAsMessage && ownAnswer == nil
+    }
+
+    /// The owner tapped a card's own-answer choice: the composer now answers exactly that request, not whichever one is first.
+    public func chooseCard(requestID: String?) {
+        sendsAsMessage = false
+        guard requestID != chosenRequestID else {
+            refreshOwnAnswer()
+            return
+        }
+        chosenRequestID = requestID
+        refreshOwnAnswer()
+    }
+
+    /// The owner wants the typed text to be a separate message, not the answer of any card (#546, #549).
+    public func sendAsMessage() {
+        guard !sendsAsMessage else { return }
+        sendsAsMessage = true
+        refreshOwnAnswer()
+    }
+
+    /// The answer of the chosen card went out (or the choice is spent): back to plain auto-targeting for the next card.
+    func clearChosenCard() {
+        chosenRequestID = nil
+        sendsAsMessage = false
+        refreshOwnAnswer()
+    }
+
     /// Counts every change of the feed. The chat screen watches it (not the rows) to measure "event to row".
     public private(set) var revision = 0
 
@@ -90,8 +134,10 @@ public final class FeedBox {
     }
 
     private func refreshOwnAnswer() {
-        let target = OwnAnswer.target(in: stored)
+        let target = sendsAsMessage ? nil : OwnAnswer.target(in: stored, chosenRequestID: chosenRequestID)
+        let label = target.flatMap { OwnAnswer.label(for: $0.requestID, in: stored) }
         if target != ownAnswer { ownAnswer = target }
+        if label != ownAnswerLabel { ownAnswerLabel = label }
     }
 }
 
@@ -195,6 +241,21 @@ public final class FeedStore {
     @discardableResult
     public func markAnswered(_ requestID: String, for ref: SessionRef) -> Bool {
         change(ref, .samePlace([requestID])) { $0.markAnswered(requestID) }
+    }
+
+    /// The owner tapped a card's own-answer choice: the composer answers exactly that request from now on.
+    public func chooseCard(requestID: String?, for ref: SessionRef) {
+        box(for: ref).chooseCard(requestID: requestID)
+    }
+
+    /// The owner wants the typed text to leave as a separate message, not as any open card's answer.
+    public func sendAsMessage(for ref: SessionRef) {
+        box(for: ref).sendAsMessage()
+    }
+
+    /// The answer of the chosen card went out: the choice is spent and the composer auto-targets the next card again.
+    func clearChosenCard(for ref: SessionRef) {
+        box(for: ref).clearChosenCard()
     }
 
     /// The machine refused the answer: the card is back.

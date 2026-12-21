@@ -14,7 +14,7 @@ fardesk_load_env
 DAEMON="$ROOT/daemon/fardeskd"
 
 # Every deploy file the target needs: the installer, the service templates and wrappers, the restart and swap helpers.
-RELEASE_DEPLOY_FILES=(deploy/*.template deploy/fardeskd-run.zsh deploy/fardeskd-run.sh deploy/fardesk-config.sh deploy/restart-service.sh
+RELEASE_DEPLOY_FILES=(deploy/*.template deploy/fardeskd-run.zsh deploy/fardeskd-run.sh deploy/fardesk-config.sh deploy/delete-scratch.sh deploy/restart-service.sh
   deploy/detach.mjs deploy/detach.sh deploy/swap-launchd.sh deploy/with-result.sh)
 
 mkdir -p "$OUT"

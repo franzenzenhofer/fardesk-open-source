@@ -16,7 +16,8 @@ import { sendEscape, TypedWithoutEnterError } from "../foreign/tmux.js";
 import type { OwnedRunner } from "../owned/types.js";
 import { isProcessAlive } from "../../../core/processes.js";
 import type { SessionRecord } from "../../../sessions/store.js";
-import type { AgentSessions } from "../../types.js";
+import type { AgentSessions, MessageSettle } from "../../types.js";
+import { createQueueWatch, queueWatchTiming, type QueueWatch } from "./queuedWatch.js";
 import type { ClearTerminal } from "./clear.js";
 import { clearTerminalSession, compactTerminalSession, rejectClearMessage, rejectCompactMessage } from "./clear.js";
 import { setSessionModel } from "./modelSwitch.js";
@@ -41,12 +42,14 @@ export type ActionDeps = {
 
 /** What the Claude runtime does to a running or stopped chat; the ids of what a chat becomes are plain strings. */
 export type Actions = {
-  message: (sessionId: string, text: string, attached: readonly StoredAttachment[]) => Promise<MessageOutcome>;
+  message: (sessionId: string, text: string, attached: readonly StoredAttachment[], settle?: MessageSettle) => Promise<MessageOutcome>;
   stop: (sessionId: string) => Promise<void>;
   kill: (sessionId: string, closeTab: boolean) => Promise<ClosedTarget>;
   clear: (sessionId: string) => Promise<string>;
   compact: (sessionId: string) => Promise<void>;
   setModel: (sessionId: string, model: string | null) => Promise<void>;
+  /** Stops watching queued messages (the daemon stops). */
+  close: () => void;
 };
 
 export function terminalDeps(deps: ActionDeps): TerminalDeps {
@@ -130,7 +133,9 @@ async function deliver(deps: ActionDeps, record: SessionRecord, text: string): P
 type Unconfirmed = { text: string; since: TranscriptMark };
 /** A place in a session transcript: everything written after it is new. The file may not exist yet (`path` null). */
 type TranscriptMark = { path: string | null; size: number };
-type MessageDeps = ActionDeps & { unconfirmed: Map<string, Unconfirmed> };
+type MessageDeps = ActionDeps & { unconfirmed: Map<string, Unconfirmed>; queue: QueueWatch };
+/** The outcome of a send and a reader of what the transcript gained since it. */
+type Sent = { outcome: MessageOutcome; readLines: () => string[] };
 
 /** The outcome when this same text was sent before, was not confirmed in time and has reached the transcript since: sending it again would double it. */
 function arrivedLate(deps: MessageDeps, sessionId: string, text: string): MessageOutcome | null {
@@ -148,10 +153,10 @@ function linesSince(deps: ActionDeps, sessionId: string, mark: TranscriptMark): 
   return readAppended(path, path === mark.path ? mark.size : 0);
 }
 
-async function postAndConfirm(deps: MessageDeps, record: SessionRecord, text: string): Promise<MessageOutcome> {
+async function postAndConfirm(deps: MessageDeps, record: SessionRecord, text: string): Promise<Sent> {
   const { id } = record.summary;
   const late = arrivedLate(deps, id, text);
-  if (late !== null) return late;
+  if (late !== null) return { outcome: late, readLines: () => [] };
   const busy = record.summary.status === "working";
   const since: TranscriptMark = { path: record.transcriptPath, size: sizeOf(record.transcriptPath) };
   await deliver(deps, record, text).catch((error: unknown) => {
@@ -166,14 +171,21 @@ async function postAndConfirm(deps: MessageDeps, record: SessionRecord, text: st
     deps.unconfirmed.delete(id);
     // The session now runs the message: read its registry status at once instead of at the next timer tick.
     deps.store.poll();
-    return outcome;
+    return { outcome, readLines };
   } catch (error) {
     deps.unconfirmed.set(id, { text, since });
     throw error;
   }
 }
 
-async function sendMessage(deps: MessageDeps, sessionId: string, text: string, attached: readonly StoredAttachment[]): Promise<MessageOutcome> {
+/** The chat went idle and a queued message never showed: type it into the idle chat once more, like a first send. */
+async function retypeQueued(deps: MessageDeps, sessionId: string, text: string): Promise<Sent> {
+  return postAndConfirm(deps, deps.store.get(sessionId), text);
+}
+
+type Outgoing = { text: string; attached: readonly StoredAttachment[]; settle: MessageSettle | undefined };
+
+async function sendMessage(deps: MessageDeps, sessionId: string, { text, attached, settle }: Outgoing): Promise<MessageOutcome> {
   rejectClearMessage(text);
   rejectCompactMessage(text);
   const owned = deps.owned.isOwned(sessionId);
@@ -183,7 +195,10 @@ async function sendMessage(deps: MessageDeps, sessionId: string, text: string, a
     deps.owned.send(sessionId, composed, imageBlocks(attached));
     return "delivered";
   }
-  return postAndConfirm(deps, record, composed);
+  const sent = await postAndConfirm(deps, record, composed);
+  // "queued" is not final: Claude Code holds a mid-turn message in its process only. Watch it until it shows or the chat idles.
+  if (sent.outcome === "queued") deps.queue.watch({ sessionId, text: composed, readLines: sent.readLines, settle: settle ?? ((): void => undefined) });
+  return sent.outcome;
 }
 
 async function stopSession(deps: ActionDeps, sessionId: string): Promise<void> {
@@ -258,14 +273,35 @@ async function compactSession(deps: ActionDeps, sessionId: string): Promise<void
   deps.store.refresh();
 }
 
+/** An ended chat's queue went with it: its watched messages are lost. */
+async function killAndUnwatch(deps: MessageDeps, sessionId: string, closeTab: boolean): Promise<ClosedTarget> {
+  const closed = await killSession(deps, sessionId, closeTab);
+  deps.queue.endSession(sessionId, "the chat was ended");
+  return closed;
+}
+
+function messageDepsOf(deps: ActionDeps): MessageDeps {
+  const base = { ...deps, unconfirmed: new Map<string, Unconfirmed>() };
+  const queue: QueueWatch = createQueueWatch({
+    statusOf: (sessionId) => deps.store.find(sessionId)?.summary.status ?? null,
+    poll: () => { deps.store.poll(); },
+    retype: async (sessionId, text) => retypeQueued({ ...base, queue }, sessionId, text),
+    now: Date.now,
+    log: deps.log,
+    timing: queueWatchTiming(deps.config.delivery.pollMs),
+  });
+  return { ...base, queue };
+}
+
 export function createActions(deps: ActionDeps): Actions {
-  const messaging: MessageDeps = { ...deps, unconfirmed: new Map() };
+  const messaging = messageDepsOf(deps);
   return {
-    message: async (sessionId, text, attached) => sendMessage(messaging, sessionId, text, attached),
+    message: async (sessionId, text, attached, settle) => sendMessage(messaging, sessionId, { text, attached, settle }),
     stop: async (sessionId) => stopSession(deps, sessionId),
-    kill: async (sessionId, closeTab) => killSession(deps, sessionId, closeTab),
+    kill: async (sessionId, closeTab) => killAndUnwatch(messaging, sessionId, closeTab),
     clear: async (sessionId) => clearSession(deps, sessionId),
     compact: async (sessionId) => compactSession(deps, sessionId),
     setModel: async (sessionId, model) => setSessionModel(deps, sessionId, model),
+    close: (): void => { messaging.queue.close(); },
   };
 }

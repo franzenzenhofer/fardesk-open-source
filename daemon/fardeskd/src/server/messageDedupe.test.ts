@@ -1,31 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
-import { waitUntil } from "../../test/support/env.js";
-import { startInbox } from "../../test/support/inboxServer.js";
+import { startInboxChat } from "../../test/support/inboxChat.js";
+import type { InboxChat } from "../../test/support/inboxChat.js";
 import type { InboxServer } from "../../test/support/inboxServer.js";
 import { messageRequestSchema, messageResultSchema } from "../contract/schema.js";
 import { createMessageDedupe, DEDUPE_IDS_PER_SESSION, DEDUPE_MAX_AGE_MS } from "./messageDedupe.js";
 
-const PROMPTING = "02-interrupt-denied-bash-error";
 const QUEUED = { ok: true, queued: true };
 
 let daemon: TestDaemon;
 let inbox: InboxServer;
 let sessionId: string;
+let chat: InboxChat;
 
 beforeEach(async () => {
-  daemon = await startTestDaemon();
-  inbox = await startInbox(false, null);
-  const added = daemon.home.addTranscript({ fixture: PROMPTING });
-  daemon.home.addRegistry({ fixture: "busy", sessionId: added.sessionId, overrides: { messagingSocketPath: inbox.socketPath, status: "busy" } });
-  sessionId = added.sessionId;
-  await waitUntil(() => daemon.services.sessions().some((session) => session.id === sessionId));
+  chat = await startInboxChat();
+  ({ daemon, inbox, sessionId } = chat);
 });
 
 afterEach(async () => {
-  await daemon.close();
-  await inbox.close();
+  await chat.close();
 });
 
 const send = async (body: Record<string, unknown>): Promise<unknown> => {

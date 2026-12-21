@@ -130,6 +130,9 @@ type Broker = {
 //     are the request's labels numbered from 1 in order; and only while it is the session's one open request (409
 //     "has <n> open requests"). The words of an answered or declined question that stay on the screen above a new
 //     dialog never count. A question shorter than 10 characters is refused ("too short to be told apart on its screen").
+//     Claude Code 2.1.354 draws this dialog anew and both layouts are read (#571): the title "Ask · <header>" (several
+//     questions: "Ask  <header>   <header>   Submit") right below the rule, the footer in lower case ("enter to select", a
+//     multiple choice "space to toggle"). While the cursor stands in the free text option nothing is typed.
 //   - "Chat about this" (`POST .../questions/:qid/chat`) on a question of any shape that waits at the computer (#143):
 //     Escape, only when the screen shows this question's dialog (header and words as above; the options are not
 //     checked, so a dialog of several questions on its first one counts) and it is the session's one open request.
@@ -391,7 +394,8 @@ GET  /v1/folders/search?q=&limit=            -> FolderSearch (limit 1-30, defaul
 WS   /v1/stream                               -> StreamEvent (hello first, then session/activity/ping; a fresh hello after every hide or unhide; a WebSocket ping every `pingMs`, a socket that misses three pongs in a row is closed)
 POST /v1/sessions/:id/attachments  raw bytes + header X-Fardesk-Filename -> AttachmentResult {attachmentId, path, mediaType, bytes}  (Content-Type = the media type; stored in `.fardesk/attachments` of the chat's folder, or under the state folder when that folder cannot be written; limits under "Security defaults")
 GET  /v1/sessions/:id/attachment?path=<stored abs path> -> the stored bytes, content-type = stored media type (404 not_found unless that exact path was uploaded to this session)
-POST /v1/sessions/:id/message  MessageRequest          -> MessageResult  (queued: true when a busy terminal session has not read it yet; optional `clientMessageId` (1-100 chars): a repeat of an id the session accepted in the last hour (last 200 ids) is answered like the first time and not delivered again)
+POST /v1/sessions/:id/message  MessageRequest          -> MessageResult  (queued: true when a busy terminal session has not read it yet; optional `clientMessageId` (1-100 chars): a repeat of an id the session accepted in the last hour (last 200 ids) is answered like the first time and not delivered again, unless the computer found it lost (see the next line): then it is typed again)
+GET  /v1/sessions/:id/messages/:clientMessageId     -> {state: "queued" | "delivered" | "lost", reason?, failureId?}  (feature `queued-watch`: a message answered `queued` is watched until the transcript shows it; when the chat goes idle without it, it is typed once more; still missing, it is `lost` with a failure record (`failureId`); 404 `not_found` for an id this computer does not keep (after a restart, after an hour, or past 50 watched messages))
 POST /v1/sessions/:id/stop                             -> OkResult
 POST /v1/sessions/:id/kill     KillRequest {closeTab}  -> KillResult {ok, closed}  (ends the chat. The body is optional: `closeTab: true` also closes the terminal pane or tab the chat runs in, no body means false. `closed` says what was closed: `pane`, `tab` or `none`)
 POST /v1/sessions/:id/resume                           -> ActionResult
@@ -1003,6 +1007,9 @@ as above) can be answered from the phone by keys typed into Claude Code's own di
     computer does not offer this choice", "the plan dialog did not open "Tell Claude what to change", so the words were not typed",
     "the words did not show in the plan dialog, so Enter was not pressed", "the keys were typed but the dialog ... is still open", and
     those of every terminal answer (more than one open request, a screen that cannot be read, a terminal that cannot be typed into);
+    a refusal because the dialog is not (or no longer) on the screen ends in "tap Fix it to take the chat over and have it asked
+    again here" (`FIX_IT`, never "answer it at the computer", #442); the screen is read up to 4 times, 1 s apart, before it refuses;
+    a question asked again with the same tool input ends its handed-off earlier copy (#444);
     400 `invalid_request` for a choice not in `planChoices` and for `revise` without words.
 - An older app shows a plan at the computer as text with Take over (or Allow and Deny when `typable`, see above); an older daemon never
   sets `typable` on a plan, so a newer app shows text and Take over there.

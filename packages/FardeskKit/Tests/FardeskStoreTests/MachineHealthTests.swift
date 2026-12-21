@@ -16,9 +16,14 @@ struct MachineHealthTests {
         #expect(shown.unreadableLine == nil && shown.offersRepair)
     }
 
+    @Test func unreadableSessionsOfferRepairToo() throws {
+        let shown = try #require(MachineHealthPresentation(MachineHealth(homesWithoutHooks: [], unreadableSessions: 1)))
+        #expect(shown.offersRepair, "unreadable sessions can be repaired through the Fix it route")
+    }
+
     @Test func unreadableSessionsUseTheRightNumber() throws {
         let one = try #require(MachineHealthPresentation(MachineHealth(homesWithoutHooks: [], unreadableSessions: 1)))
-        #expect(one.unreadableLine == "1 chat could not be read." && !one.offersRepair)
+        #expect(one.unreadableLine == "1 chat could not be read.")
         let many = try #require(MachineHealthPresentation(MachineHealth(homesWithoutHooks: [], unreadableSessions: 3)))
         #expect(many.unreadableLine == "3 chats could not be read.")
     }

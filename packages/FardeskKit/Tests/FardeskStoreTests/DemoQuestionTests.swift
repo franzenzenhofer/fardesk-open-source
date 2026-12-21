@@ -1,4 +1,5 @@
 import FardeskDemo
+import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
 import Foundation
@@ -25,7 +26,7 @@ struct DemoQuestionTests {
         "Questions? Just reply to this post.",
     ].joined(separator: "\n")
 
-    private func demoModel() throws -> AppModel { AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20))) }
+    private func demoModel() throws -> AppModel { AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20))) }
 
     private func openGateway(_ model: AppModel) async throws -> (ref: SessionRef, question: QuestionActivity) {
         await model.start()

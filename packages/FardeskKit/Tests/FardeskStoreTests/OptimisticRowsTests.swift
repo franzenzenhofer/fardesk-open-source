@@ -131,7 +131,7 @@ struct OptimisticRowsTests {
 struct OptimisticRefusalTests {
     /// The started demo with its first listed chat that is stopped (or, for `stopped` false, still runs).
     private func demo(stopped: SessionStatus? = .ended, _ body: (AppModel, SessionRef) async throws -> Void) async throws {
-        let model = AppModel.makeDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
+        let model = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))
         defer { model.endDemo() }
         await model.start()
         for machine in model.state.machines {

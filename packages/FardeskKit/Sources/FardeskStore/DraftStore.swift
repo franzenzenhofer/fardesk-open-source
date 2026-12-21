@@ -33,6 +33,8 @@ public final class DraftStore {
     @ObservationIgnored private var forgottenMachines: Set<UUID> = []
     /// The banner above each composer (a quote, an edit); it lives while the app runs and goes with the draft.
     public private(set) var banners: [DraftKey: ComposerBanner] = [:]
+    /// The pictures, files and recordings the size limit left out of a draft (#532): the composer warns about them.
+    private(set) var omitted: [DraftKey: [DraftFileRecord]] = [:]
     /// Counts the texts put into each composer from elsewhere (`setText`): a composer on screen follows it. Never reset,
     /// so a count a composer saw is never seen again.
     public private(set) var fills: [DraftKey: Int] = [:]
@@ -83,34 +85,77 @@ public final class DraftStore {
 
     public func banner(_ key: DraftKey) -> ComposerBanner? { banners[key] }
 
+    /// The warning for a draft the size limit shortened (#532), naming what it did not keep; nil while all of it fits.
+    public func omittedWarning(_ key: DraftKey) -> String? {
+        DraftSizeWords.omitted(omitted[key] ?? [], limit: limit)
+    }
+
     // MARK: Changing
 
     /// What the composer holds now. An empty composer has no draft. Unchanged content changes nothing (not its age).
     /// Voice recordings are kept only with `keepsAudio` ("Attach voice recording" is on, #415); without it none is written.
-    public func keep(_ held: ComposerDraft, for key: DraftKey, at now: Date = Date(), keepsAudio: Bool = false) {
+    /// It also reports the attachments of this draft the size limit left out (`omittedWarning`), in draft order.
+    @discardableResult
+    public func keep(
+        _ held: ComposerDraft, for key: DraftKey, at now: Date = Date(), keepsAudio: Bool = false
+    ) -> [DraftFileRecord] {
         var draft = held
         if !keepsAudio { draft.attachments.removeAll { $0.kind == .audio } }
         touched.insert(key)
         guard !draft.isEmpty else {
-            guard index.contains(key) else { return }
+            omitted[key] = nil
+            guard index.contains(key) else { return [] }
             index.remove(key)
-            return changed()
+            changed()
+            return []
         }
         let entry = DraftEntry(key: key, text: draft.text, files: draft.attachments.map(\.record), updated: now)
-        if let old = index.entry(key), old.holdsTheSame(as: entry) { return }
+        guard index.entry(key)?.holdsTheSame(as: entry) != true else {
+            // The kept draft is exactly what the field holds, so nothing of it was left out any more.
+            omitted[key] = nil
+            return []
+        }
         for attachment in draft.attachments { fileBytes[attachment.id] = attachment.data }
         index.put(entry)
-        index.trim(limit: limit)
+        remember(index.trim(limit: limit), for: key)
         changed()
+        return omitted[key] ?? []
+    }
+
+    /// What the size limit just took (#532): only the draft it shortened lost anything, so only that draft's warning
+    /// is right. A draft it did not shorten keeps all of its files.
+    private func remember(_ trim: DraftTrim?, for key: DraftKey) {
+        let files = trim?.key == key ? trim?.files ?? [] : []
+        omitted[key] = files.isEmpty ? nil : files
     }
 
     /// The draft and its banner go and the disk follows at once: the message was sent, or the chat is gone.
     public func clear(_ key: DraftKey) {
         touched.insert(key)
         banners[key] = nil
+        omitted[key] = nil
         focusRequests.remove(key)
         guard index.contains(key) else { return }
         index.remove(key)
+        changed(writeNow: true)
+    }
+
+    /// A card answer Send went through: only the draft contents it submitted leave, never a newer draft saved under the
+    /// same key while the answer was in flight (#547). Compare what was submitted with what is stored now: a newer text
+    /// replaces the submitted one and stays whole; only when the stored text is still the submitted one is it taken out,
+    /// leaving any attachment added meanwhile. The banner is not touched: a newer quote stays for the view to keep.
+    public func clearSubmitted(_ submitted: ComposerDraft, for key: DraftKey) {
+        let words = submitted.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty, var entry = index.entry(key) else { return }
+        guard entry.text.trimmingCharacters(in: .whitespacesAndNewlines) == words else { return }
+        entry.files.removeAll { sent in submitted.attachments.contains { $0.id == sent.id } }
+        touched.insert(key)
+        if entry.files.isEmpty {
+            index.remove(key)
+        } else {
+            entry.text = ""
+            index.put(entry)
+        }
         changed(writeNow: true)
     }
 
@@ -146,8 +191,13 @@ public final class DraftStore {
             fileBytes[attachment.id] = attachment.data
             entry.files.append(attachment.record)
         }
-        if ComposerDraft(text: text).isEmpty, entry.files.isEmpty { index.remove(key) } else { index.put(entry) }
-        index.trim(limit: limit)
+        if ComposerDraft(text: text).isEmpty, entry.files.isEmpty {
+            index.remove(key)
+            omitted[key] = nil
+        } else {
+            index.put(entry)
+            remember(index.trim(limit: limit), for: key)
+        }
         fills[key, default: 0] += 1
         changed(writeNow: true)
     }
@@ -160,6 +210,13 @@ public final class DraftStore {
         focusRequests.remove(key) != nil
     }
 
+    /// The next composer that shows `key` takes the focus once, without a change of its text (Reply in a bubble's menu).
+    /// A composer on screen hears it as a fill of the text it already has (`fillCount`) and takes the focus.
+    public func requestFocus(for key: DraftKey) {
+        fills[key, default: 0] += 1
+        focusRequests.insert(key)
+    }
+
     /// Shows a banner above the composer of `key`, or takes it away with nil.
     public func setBanner(_ banner: ComposerBanner?, for key: DraftKey) {
         banners[key] = banner
@@ -170,6 +227,7 @@ public final class DraftStore {
         guard from != to else { return }
         touched.formUnion([from, to])
         banners[to] = banners.removeValue(forKey: from) ?? banners[to]
+        omitted[to] = omitted.removeValue(forKey: from) ?? omitted[to]
         guard index.contains(from) else { return }
         index.move(from, to: to)
         changed(writeNow: true)
@@ -179,6 +237,7 @@ public final class DraftStore {
     func removeAll(on machineID: UUID) {
         forgottenMachines.insert(machineID)
         banners = banners.filter { !$0.key.belongs(to: machineID) }
+        omitted = omitted.filter { !$0.key.belongs(to: machineID) }
         index.removeAll { $0.belongs(to: machineID) }
         changed(writeNow: true)
     }
@@ -191,6 +250,7 @@ public final class DraftStore {
         index = DraftIndex()
         fileBytes = [:]
         banners = [:]
+        omitted = [:]
         focusRequests = []
         writer.wipe()
     }

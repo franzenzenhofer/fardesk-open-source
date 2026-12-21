@@ -3,12 +3,10 @@ import Foundation
 
 private let tempPrefix = "fdk-"
 
-/// A short real temp directory (macOS temp paths are symlinks; Unix socket paths must stay short).
+/// A short real temp directory in the run folder (macOS temp paths are symlinks; Unix socket paths must stay
+/// short). It goes with the run folder when the test process exits (#439).
 public func makeTemporaryDirectory() throws -> URL {
-    let base = URL(filePath: "/tmp", directoryHint: .isDirectory)
-    let directory = base.appending(path: tempPrefix + String(UUID().uuidString.prefix(8)), directoryHint: .isDirectory)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    return directory
+    try TestRunFolder.folder(tempPrefix)
 }
 
 public func freePort() throws -> Int {

@@ -93,9 +93,15 @@ export type SourceEvents = { changed(sessionId: string): void };
 /** A start that went differently than asked: the session id plus what the phone should be told. */
 export type StartOutcome = { sessionId: string; notice: string };
 
+/** What became of a message answered "queued": delivered = the transcript shows it; lost = it never arrived (the reason says why); forgotten = the watch gave up without knowing. */
+export type MessageFate = "delivered" | "lost" | "forgotten";
+/** Told once, later, what became of a queued message (#446). */
+export type MessageSettle = (fate: MessageFate, reason: string) => void;
+
 export type AgentActions = Partial<{
   start(request: NewSessionRequest): Promise<string | StartOutcome>;
-  message(sessionId: string, text: string, attachments: readonly StoredAttachment[]): Promise<MessageOutcome>;
+  /** `settle`: called once when a message answered "queued" turns out delivered or lost (#446); never for any other outcome. */
+  message(sessionId: string, text: string, attachments: readonly StoredAttachment[], settle?: MessageSettle): Promise<MessageOutcome>;
   interrupt(sessionId: string): Promise<void>;
   end(sessionId: string, closeTab: boolean): Promise<ClosedTarget>;
   resume(sessionId: string): Promise<string>;

@@ -70,7 +70,7 @@ struct MachinesView: View {
             "Something went wrong",
             isPresented: Binding(get: { model.lastError != nil }, set: { if !$0 { model.dismissError() } })
         ) {
-            // A failure of a computer: Try again, and Report when it was recorded (`FailureWays`; FailureWaysView's words).
+            // A failure of a computer: Try again, Fix it, and Report when it was recorded (`FailureWays`; FailureWaysView's words).
             if let failure = model.lastErrorFailure {
                 ForEach(model.failureWays(for: failure), id: \.self) { way in
                     Button(way.title) { alertAction(way, failure) }

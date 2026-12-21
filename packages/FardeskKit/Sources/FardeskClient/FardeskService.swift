@@ -21,6 +21,8 @@ public protocol FardeskService: Sendable {
 
     @discardableResult
     func message(sessionID: String, text: String, attachments: [String]?, clientMessageId: String?) async throws -> MessageResult
+    /// What became of a message the computer answered `queued` (feature `queued-watch`); nil when it does not know the id.
+    func queuedMessageStatus(sessionID: String, clientMessageId: String) async throws -> QueuedMessageStatus?
     func stop(sessionID: String) async throws
     @discardableResult
     func kill(sessionID: String, closeTab: Bool) async throws -> KillResult

@@ -23,6 +23,7 @@ export type LocalServices = Pick<
   | "resume"
   | "clear"
   | "compact"
+  | "takeover"
   | "kill"
   | "setSessionImage"
   | "clearSessionImage"
@@ -87,6 +88,7 @@ export function createLocalEndpoint(services: LocalServices): MachineEndpoint {
     resume: async (sessionId) => (await services.resume(sessionId)).sessionId,
     clear: async (sessionId) => (await services.clear(sessionId)).sessionId,
     compact: async (sessionId) => (await services.compact(sessionId)).sessionId,
+    takeover: async (sessionId) => (await services.takeover(sessionId)).sessionId,
     kill: async (sessionId) => services.kill(sessionId, false),
     machine: () => Promise.resolve(services.machine()),
     renameMachine: async (name) => Promise.resolve(services.renameMachine(name)),

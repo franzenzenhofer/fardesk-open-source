@@ -21,6 +21,7 @@ struct ChatMissingView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(reason).font(.body).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("chat-missing-reason")
+                    RepairButton(target: .missingChat(ref), look: .full)
                     CardStack(rows: CardFace.stack(answers: CardButton.newChat(ChatMissing.actions), waysOn: []), ref: ref) { kind in
                         if case .newChat(let action) = kind { perform(action) }
                     }

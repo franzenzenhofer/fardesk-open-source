@@ -27,7 +27,12 @@ struct FailureWaysView: View {
     }
 
     var body: some View {
-        controls.onChange(of: ways.first(where: \.isReport)) { old, new in
+        VStack(alignment: .leading, spacing: 8) {
+            controls
+            // The repair Fix it started for this failure shows here, where it was tapped (#566).
+            RepairStatusView(target: model.repairTarget(for: failure))
+        }
+        .onChange(of: ways.first(where: \.isReport)) { old, new in
             Haptics.play(StateTick.tick(for: .reportChanged(from: old, to: new)))
         }
     }
@@ -75,9 +80,9 @@ struct FailureWaysView: View {
 }
 
 private extension View {
-    /// A report acts on a real computer: off in the demo like every session action. Try again stays (it repeats what
+    /// A report and Fix it act on a real computer: off in the demo like every session action. Try again stays (it repeats what
     /// the demo itself did).
     @ViewBuilder func reportGuard(_ way: FailureWay) -> some View {
-        if way.isReport { self.disabledInDemo(.sessionActions) } else { self }
+        if way.isReport || way == .fixIt { self.disabledInDemo(.sessionActions) } else { self }
     }
 }
