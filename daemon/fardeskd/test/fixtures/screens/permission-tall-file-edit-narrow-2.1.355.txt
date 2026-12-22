@@ -1,0 +1,30 @@
+    +ngly light and hollow inside.
+ 48 +California condors can live for more than fifty years i
+    +n the wild.
+ 49 +Sparrows and finches share seeds at backyard feeders du
+    +ring harsh winter months.
+ 50 +Penguin chicks huddle in nurseries while their parents
+    +hunt for fish offshore.
+ 51 +Blackbirds sing from rooftops in spring, defending thei
+    +r territory with bold melodies.
+ 52 +Shoebills stand motionless in swamps, then strike lungf
+    +ish with a sudden lunge.
+ 53 +Great tits learned to open milk bottles across Britain
+    +in the 1920s.
+ 54 +Frigatebirds can stay aloft for weeks, sleeping while g
+    +liding over open ocean.
+ 55 +Nightingales sing through the night, filling dark woodl
+    +ands with their rich melodies.
+ 56  Last bird line 1
+ 57  Last bird line 2
+ 58  Last bird line 3
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to make this edit to birds.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file
+      edits and common file commands) for this session
+      (shift+tab)
+   3. No
+ ↑ 92 more lines
+ tab to amend · esc to cancel

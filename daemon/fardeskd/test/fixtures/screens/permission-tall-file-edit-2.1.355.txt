@@ -1,0 +1,30 @@
+ 48 +Mycorrhizal fungi connect tree roots into vast hidden underground networks.
+ 49 +Lightning sometimes splits a tall tree straight down its trunk.
+ 50 +Fire can help certain pine cones open and release seeds.
+ 51 +Tree roots can crack sidewalks as they slowly expand outward.
+ 52 +Young saplings need careful protection from deer and strong sunlight.
+ 53 +Pollen drifts from conifers and coats parked cars every spring.
+ 54 +Tree planting helps busy cities reduce dangerous summer heat islands.
+ 55 +Old trees often become vital homes for countless forest insects.
+ 56 +Tropical rainforest trees compete very fiercely for precious overhead sunlight.
+ 57 +Juniper berries are actually small cones with fleshy, overlapping scales.
+ 58 +Tamarack trees turn bright golden before dropping all their needles.
+ 59 +Cork oaks can be harvested repeatedly without killing the tree.
+ 60 +Tree bark protects inner tissues from fire, insects, and disease.
+ 61 +Trees release water vapor through tiny pores called stomata on leaves.
+ 62 +Trees in dense forests often grow unusually tall and thin.
+ 63 +Dead trees, called snags, provide vital food for many woodpeckers.
+ 64 +Maple sap is boiled down slowly to produce sweet syrup.
+ 65 +Most trees keep adding new wood rings every single year.
+ 66  Last tree line 1
+ 67  Last tree line 2
+ 68  Last tree line 3
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to make this edit to trees.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this
+      session (shift+tab)
+   3. No
+ ↑ 51 more lines
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel

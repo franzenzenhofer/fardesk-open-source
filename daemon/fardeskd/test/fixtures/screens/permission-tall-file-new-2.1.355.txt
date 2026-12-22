@@ -1,0 +1,30 @@
+  40 Some tea lovers keep a notebook of favorite blends and brews.
+  41 The first sip of spring tea feels like a celebration.
+  42 Some people read fortunes in the patterns of tea leaves.
+  43 Kettles whistle when the water reaches a fierce rolling boil.
+  44 Chai blends black tea with warming spices, milk, and sugar.
+  45 White tea is minimally processed, so its flavor stays delicate.
+  46 A tea cozy keeps the pot warm during long conversations.
+  47 Brewing tea is a simple joy that rewards patience and attention.
+  48 Milk tea is hugely popular across much of Asia today.
+  49 Tea towels and tea caddies make lovely small gifts for friends.
+  50 Spilled tea can stain a tablecloth if left too long.
+  51 The aroma of brewing tea fills the whole kitchen nicely.
+  52 Ancient tea trade routes once linked distant empires across Asia.
+  53 Many cafes offer dozens of tea varieties on their menus.
+  54 A spoonful of honey can sweeten even a bitter brew.
+  55 Herbal tea often contains no true tea leaves at all.
+  56 Tea tastes noticeably different when brewed in a clay pot.
+  57 Long ago, tea was used as medicine in ancient China.
+  58 Tea breaks give tired workers a welcome chance to recharge.
+  59 Good tea deserves fresh water, clean cups, and real patience.
+  60 Every cup of tea invites a small moment of calm.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to create tea-lines.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this
+      session (shift+tab)
+   3. No
+ ↑ 44 more lines
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel

@@ -81,3 +81,6 @@ of 80 x 24; the folder is written as `~/projects/kettle`, the account as `Claude
   the free text option. A number key chooses a left out option too.
 - `dialog-trust-folder-2.1.355.txt`, `-narrow`: the folder trust question of 2.1.355: "No, exit" is marked first, small
   letters in the footer, and Claude Code has written no state file yet. The folder is written as in the older capture.
+- `permission-tall-file-*-2.1.355.txt`: a file's dialog taller than the pane, fullscreen renderer: a new file (100 and 60
+  columns), an overwrite, an edit (100 and 60 columns). `permission-tall-file-calls.json`: what each was called with, the
+  folder written as `/work/notes`.

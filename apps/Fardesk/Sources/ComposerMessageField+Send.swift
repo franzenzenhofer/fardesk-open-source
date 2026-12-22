@@ -2,10 +2,20 @@ import FardeskStore
 import SwiftUI
 
 /// Sending from the reply field: one rule for the Send button, Return and Stop and send (`canSend`, #413), the field
-/// cleared at once, and a refused send put back whole (#328).
+/// cleared at once, or once Face ID has answered when the app lock asks (`SendTap`, #577), and a refused send put back
+/// whole (#328).
 extension MessageField {
     func submit() {
         guard canSend else { return }
+        let chat = showing.key
+        sendTap.begin(promptAhead: BiometricGate.willAsk(.send), gate: BiometricGate.confirm, steps: SendTap.Steps(
+            save: { model.drafts.flush() },
+            isStillThere: { showing.key == chat && canSend },
+            leave: leaveField
+        ))
+    }
+
+    private func leaveField() {
         TapClock.start("send.pending")
         TapClock.start("send.bubble")
         // Cleared at once: a second tap on Send finds nothing to send, and the message is in the feed already.

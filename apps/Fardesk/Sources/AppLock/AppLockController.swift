@@ -139,11 +139,17 @@ final class AppLockController {
 
     // MARK: Actions
 
-    /// True when the action may go on. Asks for the unlock when the mode and the 30 second reuse say so.
-    func confirm(_ action: LockedAction) async -> Bool {
-        guard gate.needsUnlock(action, mode: state.mode, at: clock.now()) else { return true }
+    /// True when the action needs the owner's unlock now: the mode and the 30 second reuse say so, and the device has a
+    /// passcode to ask for.
+    func willAsk(_ action: LockedAction) -> Bool {
+        guard gate.needsUnlock(action, mode: state.mode, at: clock.now()) else { return false }
         refreshAvailability()
-        guard hasPasscode else { return true }
+        return hasPasscode
+    }
+
+    /// True when the action may go on. Asks for the unlock when `willAsk` says so.
+    func confirm(_ action: LockedAction) async -> Bool {
+        guard willAsk(action) else { return true }
         isAuthenticating = true
         let outcome = await authenticator.authenticate(reason: action.reason)
         isAuthenticating = false

@@ -1,9 +1,10 @@
-// #254 and #255 end to end with the real Claude Code (haiku): a chat in a tmux pane of 100 x 30 asks for something whose
+// #254, #255 and #579 end to end with the real Claude Code (haiku): a chat in a tmux pane of 100 x 30 asks for something whose
 // permission dialog is taller than the pane. The daemon hands the request off after 2 s; the phone's Allow through the
 // route reads the screen and types the key only when it proves the dialog is this request's:
 // - classic renderer: the lines above the screen that the dialog reaches into are read from the pane's history (#254);
-// - fullscreen renderer (nothing above the screen): a Bash dialog is proven by the end of its command (#255); a file's
-//   dialog cannot be (its path stands at the top), so nothing is typed;
+// - fullscreen renderer (nothing above the screen): a Bash dialog is proven by the end of its command (#255), a file's
+//   dialog by the end of its content (#579); a file of lines so short that too little of it is on the screen cannot be
+//   proven: its card says so from the start (`typable: false`), and nothing is typed;
 // - a chat started the way Fardesk opens a tab (CLASSIC_RENDERER_ENV) gets the classic renderer even when the user's
 //   setting says fullscreen, so its file dialog is answered too.
 // One turn that asks for the call, and one more after it ran. The chat gets only this test's hooks and renderer
@@ -24,6 +25,7 @@ const COMMAND = ["python3 - <<'PY'", ...Array.from({ length: 104 }, (_, index) =
 const BASH_PROMPT = `Run exactly this Bash command with the Bash tool, verbatim, in one single call, nothing else first. It only prints text:\n\n${COMMAND}\n`;
 const LINES = Array.from({ length: 150 }, (_, index) => `Line ${String(index + 1).padStart(3, "0")}: green tea, black tea, white tea, oolong; the kettle sings at ninety degrees.`);
 const WRITE_PROMPT = `Use the Write tool once to create the file notes.txt in the current folder with exactly these 150 lines, nothing else first:\n\n${LINES.join("\n")}\n`;
+const SHORT_PROMPT = `Use the Write tool once to create the file notes.txt in the current folder with exactly these 60 lines, nothing else first:\n\n${Array.from({ length: 60 }, (_, index) => `cup ${String(index + 1)}`).join("\n")}\n`;
 const MORE_LINES = /↑ \d+ more lines/;
 
 let chat: RealTerminalChat;
@@ -54,7 +56,7 @@ const allow = async (sessionId: string, request: Permission): Promise<{ status: 
 
 const notesWritten = (): boolean => existsSync(join(chat.cwd, "notes.txt")) && readFileSync(join(chat.cwd, "notes.txt"), "utf8").includes(LINES.at(-1) ?? "");
 
-describe("a permission dialog taller than the terminal, real Claude Code (haiku) in a pane of 100 x 30 (#254, #255)", () => {
+describe("a permission dialog taller than the terminal, real Claude Code (haiku) in a pane of 100 x 30 (#254, #255, #579)", () => {
   it("classic renderer: Allow reads the lines above the screen, types the key, and the command runs", async () => {
     const { sessionId, request } = await tallAtComputer("Bash", { prompt: BASH_PROMPT, tui: "default" });
     expect((await allow(sessionId, request)).status).toBe(200);
@@ -67,11 +69,18 @@ describe("a permission dialog taller than the terminal, real Claude Code (haiku)
     await waitUntil(() => transcriptText(sessionId).includes(RAN), TURN_TIMEOUT_MS);
   }, TEST_TIMEOUT_MS);
 
-  it("fullscreen renderer: a file's dialog cannot be proven without its top, so nothing is typed and the answer says why", async () => {
+  it("fullscreen renderer: Allow proves a file's dialog by the end of its content, and the file is written", async () => {
     const { sessionId, request } = await tallAtComputer("Write", { prompt: WRITE_PROMPT, tui: "fullscreen" });
+    expect((await allow(sessionId, request)).status).toBe(200);
+    await waitUntil(notesWritten, TURN_TIMEOUT_MS);
+  }, TEST_TIMEOUT_MS);
+
+  it("fullscreen renderer: a file whose end on the screen proves too little is no card with buttons, and nothing is typed", async () => {
+    const { sessionId, request } = await tallAtComputer("Write", { prompt: SHORT_PROMPT, tui: "fullscreen" });
+    await waitUntil(() => permissionAtComputer(chat, "Write")?.request.typable === false, 15_000);
     const answer = await allow(sessionId, request);
     expect(answer.status).toBe(409);
-    expect(JSON.stringify(answer.json)).toContain("taller than the terminal");
+    expect(JSON.stringify(answer.json)).toContain("cannot be answered from the phone");
     await sleep(1_000);
     expect(chat.screen()).toContain("Do you want to create notes.txt?");
     expect(notesWritten()).toBe(false);

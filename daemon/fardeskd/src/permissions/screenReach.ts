@@ -45,8 +45,24 @@ const BASH_QUESTION = "Do you want to proceed?";
 /** A row of a command in Claude Code's Bash dialog: " │ " before each line, also before a line the terminal wrapped. */
 const COMMAND_ROW = /^\s?│ ?/u;
 
-const compact = (text: string): string => text.replace(/\s+/gu, "");
+export const compact = (text: string): string => text.replace(/\s+/gu, "");
 const outsideDialog = (line: string): boolean => CHAT_LINE.test(line) || TOP_FRAME.test(line);
+
+/** A permission dialog cut at its top: the rows from the top of the screen to the dashed rule that ends what is asked about, and its question. */
+export type CutDialog = { rows: string[]; question: string };
+
+/** The open permission dialog that is taller than the screen and the last thing on it (its grounds: `tallCommandShown`); null for any other screen. */
+export function cutDialog(screen: string): CutDialog | null {
+  const lines = linesOf(screen);
+  const footer = lines.findLastIndex((line) => line.trim() !== "");
+  if (linesAboveScreen(screen) === 0 || !CANCEL_FOOTER.test(lines[footer] ?? "")) return null;
+  const question = lines.findLastIndex((line) => line.includes(QUESTION));
+  const firstOption = lines.findIndex((line, index) => index > question && FIRST_OPTION.test(line));
+  if (question < 0 || firstOption < 0 || lines.slice(firstOption + 1).some(outsideDialog)) return null;
+  const rule = lines.slice(0, question).findLastIndex((line) => DASHED_RULE.test(line));
+  if (rule < 1 || lines.slice(rule + 1, question).some(outsideDialog)) return null;
+  return { rows: lines.slice(0, rule), question: lines.slice(question, firstOption).join(" ").trim() };
+}
 
 /**
  * True when the screen shows the open Bash dialog of exactly `command`, cut at the top (#255): Claude Code's fullscreen
@@ -66,18 +82,10 @@ const outsideDialog = (line: string): boolean => CHAT_LINE.test(line) || TOP_FRA
  * while this is the session's one open request (terminalAnswer.ts). Any other screen: false, nothing is typed.
  */
 export function tallCommandShown(screen: string, command: string): boolean {
-  const lines = linesOf(screen);
-  const footer = lines.findLastIndex((line) => line.trim() !== "");
-  if (linesAboveScreen(screen) === 0 || !CANCEL_FOOTER.test(lines[footer] ?? "")) return false;
-  const question = lines.findLastIndex((line) => line.includes(QUESTION));
-  const firstOption = lines.findIndex((line, index) => index > question && FIRST_OPTION.test(line));
-  if (question < 0 || lines[question]?.trim() !== BASH_QUESTION || firstOption < 0) return false;
-  if (lines.slice(firstOption + 1).some(outsideDialog)) return false;
-  const rule = lines.slice(0, question).findLastIndex((line) => DASHED_RULE.test(line));
-  if (rule < 1 || lines.slice(rule + 1, question).some(outsideDialog)) return false;
-  const rows = lines.slice(0, rule);
-  if (!rows.every((row) => COMMAND_ROW.test(row))) return false;
-  const tail = compact(rows.map((row) => row.replace(COMMAND_ROW, "")).join(""));
+  const dialog = cutDialog(screen);
+  if (dialog === null || dialog.question !== BASH_QUESTION) return false;
+  if (!dialog.rows.every((row) => COMMAND_ROW.test(row))) return false;
+  const tail = compact(dialog.rows.map((row) => row.replace(COMMAND_ROW, "")).join(""));
   const whole = compact(command);
   return tail !== "" && whole.endsWith(tail) && (tail.length >= TAIL_LENGTH || tail === whole);
 }

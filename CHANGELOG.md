@@ -6,6 +6,13 @@ All notable changes to Fardesk are in this file. The format follows
 minor number, a fix the patch number, and every release ships a higher version than the one before.
 The daemon, the app and the command-line tool share one version and are updated together.
 
+## [4.48.1] - 2026-12-22
+
+### Fixed
+- The list scrolls when the swipe starts beside the New button, and a chat there opens. Before, the whole strip next to the button took every touch.
+- The permission to write or change a long file can be answered from the phone after the dialog moved to the computer, also in the fullscreen view of Claude Code. A permission that cannot be answered there no longer shows buttons that are then refused.
+- With the app lock for actions, a message stays in the reply field and in its draft until Face ID has answered. An app that ends while it asks loses nothing.
+
 ## [4.48.0] - 2026-12-22
 
 ### Added

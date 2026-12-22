@@ -1,5 +1,6 @@
 // A request that timed out stays visible with its question, and from the phone it can be answered by typing into the terminal dialog.
 // Real daemon, real broker (1 s window), real hook command, real private tmux server, real local APNs server.
+import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -222,13 +223,15 @@ describe("a permission that timed out", () => {
 });
 
 /** A pane of 100 x 30 that prints `text` (no echo of typed keys, as in Claude Code's raw mode) and records what is typed. */
-function showInSmallPane(text: string, status = "waiting"): void {
+function showInSmallPane(text: string, status = "waiting"): string {
   const dialog = join(daemon.config.stateDir, "pane-dialog.txt");
   writeFileSync(dialog, text);
   // The session moves to the new pane: its registry entry names the new pane's process instead of the first one's.
   daemon.home.removeRegistry(panePid);
-  panePid = sandbox.start(`sh -c 'stty -echo; cat ${dialog}; while IFS= read -r line; do printf "%s\\n" "$line" >> ${typed}; done; true'`, { width: 100, height: 30 }).panePid;
+  const started = sandbox.start(`sh -c 'stty -echo; cat ${dialog}; while IFS= read -r line; do printf "%s\\n" "$line" >> ${typed}; done; true'`, { width: 100, height: 30 });
+  panePid = started.panePid;
   daemon.home.addRegistry({ fixture: "busy", sessionId: HOOK_SESSION_ID, pid: panePid, overrides: { status, waitingFor: "dialog open" } });
+  return started.pane;
 }
 
 const screenFixture = (name: string): string => readFileSync(new URL(`../../test/fixtures/screens/${name}`, import.meta.url), "utf8");
@@ -293,24 +296,54 @@ describe("a dialog no request describes (feature screen-dialogs, #255)", () => {
 describe("a permission whose dialog is taller than the terminal (#254)", () => {
   const fixtureLines = (name: string): string[] => screenFixture(name).replace(/\n$/u, "").split("\n");
 
+  /** Resolves once the list names the new pane's process and the dialog's footer is drawn: before that the daemon reads the first pane, or an empty one. */
+  async function showTallDialog(dialog: string): Promise<void> {
+    const pane = showInSmallPane(dialog);
+    const screen = (): string => execFileSync(sandbox.binary, ["capture-pane", "-p", "-t", pane], { encoding: "utf8" });
+    await waitUntil(() => summary()?.pid === panePid && screen().split("\n").some((line) => CANCEL_FOOTER.test(line)));
+  }
+
   it("is answered from the phone: the screen is read with the lines above it that the dialog reaches into", async () => {
     // The classic renderer: the dialog's top went into the pane's history (from the tool-call line down to the footer).
     const lines = fixtureLines("permission-tall-bash-history.txt");
     const from = lines.findIndex((line) => line.startsWith("⏺ Bash("));
     const footer = lines.findLastIndex((line) => CANCEL_FOOTER.test(line));
-    showInSmallPane(`${lines.slice(from, footer + 1).join("\n")}\n`);
+    await showTallDialog(`${lines.slice(from, footer + 1).join("\n")}\n`);
     await allowedByKey(await handOff("PermissionRequest-bash.json", (input) => { input["command"] = TALL_BASH_COMMAND; }));
   });
 
   it("is answered from the phone when the terminal keeps no lines above the screen (fullscreen): by the command's end (#255)", async () => {
-    showInSmallPane(fixtureLines("permission-tall-bash-fullscreen.txt").join("\n"));
+    await showTallDialog(fixtureLines("permission-tall-bash-fullscreen.txt").join("\n"));
     await allowedByKey(await handOff("PermissionRequest-bash.json", (input) => { input["command"] = TALL_BASH_COMMAND; }));
   });
 
-  it("types nothing when the top cannot be read and the end on the screen is another command's, and says why", async () => {
-    showInSmallPane(fixtureLines("permission-tall-bash-fullscreen.txt").join("\n"));
-    const other = TALL_BASH_COMMAND.replace("line 104: the kettle", "line 104: the teapot");
-    const request = await handOff("PermissionRequest-bash.json", (input) => { input["command"] = other; });
+  const OTHER_COMMAND = TALL_BASH_COMMAND.replace("line 104: the kettle", "line 104: the teapot");
+
+  it("shows no buttons when the top cannot be read and the end on the screen does not prove the request (#579)", async () => {
+    await showTallDialog(fixtureLines("permission-tall-bash-fullscreen.txt").join("\n"));
+    const request = await handOff("PermissionRequest-bash.json", (input) => { input["command"] = OTHER_COMMAND; });
+    expect(request).toMatchObject({ kind: "permission", state: "terminal", typable: false });
+    const response = await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/permission/${request.requestId}`, { decision: "allow" });
+    expect(response.status).toBe(409);
+    expect(JSON.stringify(response.json)).toContain("cannot be answered from the phone");
+    await sleep(100);
+    expect(typedText()).toBe("");
+  });
+
+  it("does not judge a second request by the dialog of the first: its own comes after the first is answered (#579)", async () => {
+    await showTallDialog(fixtureLines("permission-tall-bash-fullscreen.txt").join("\n"));
+    const first = await handOff("PermissionRequest-bash.json", (input) => { input["command"] = TALL_BASH_COMMAND; });
+    expect(first).toMatchObject({ typable: true });
+    await handOff("PermissionRequest-bash.json", (input) => { input["command"] = OTHER_COMMAND; });
+    const requests = (): Request[] => daemon.services.activity(HOOK_SESSION_ID, {}).items.filter((item): item is Request => item.kind === "permission" && item.state === "terminal");
+    await waitUntil(() => requests().length === 2 && requests().every((request) => request.typable !== undefined));
+    expect(requests().map((request) => request.typable)).toEqual([true, true]);
+  });
+
+  it("types nothing when the dialog on the screen was cut after the hand-off and its end is another command's, and says why", async () => {
+    const request = await handOff("PermissionRequest-bash.json", (input) => { input["command"] = OTHER_COMMAND; });
+    expect(request).toMatchObject({ typable: true });
+    await showTallDialog(fixtureLines("permission-tall-bash-fullscreen.txt").join("\n"));
     const response = await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/permission/${request.requestId}`, { decision: "allow" });
     expect(response.status).toBe(409);
     expect(JSON.stringify(response.json)).toContain("taller than the terminal");

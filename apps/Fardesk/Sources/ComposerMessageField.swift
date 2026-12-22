@@ -18,6 +18,8 @@ struct MessageField: View {
     @State var field = ComposerFieldState()
     /// The last send: the keyboard may bring its text back into the field shortly after (see `SentTextEcho`).
     @State var echo = SentTextEcho()
+    /// Asks the app lock before the field empties (#577).
+    @State var sendTap = SendTap()
     /// The draft the field shows now, for work that ends later (a dictation, #416): the `draftKey` it captured may be old.
     @State var showing = ShownDraft()
     #if os(iOS)

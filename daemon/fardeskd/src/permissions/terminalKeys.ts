@@ -6,6 +6,8 @@ import { FardeskError } from "../core/errors.js";
 import { permissionMark, planMark } from "./dialogScreen.js";
 import type { PermissionMark } from "./dialogScreen.js";
 import { ASK_USER_QUESTION, BASH, EDIT_TOOLS, EXIT_PLAN_MODE, WEB_FETCH, isMcpTool } from "./describe.js";
+import { fileCallOf } from "./fileReach.js";
+import type { FileCall } from "./fileReach.js";
 import { isPlanChoice } from "./plan.js";
 
 const MAX_NUMBERED_OPTIONS = 9;
@@ -19,8 +21,8 @@ const ALLOW_KEY = "1";
  */
 export type TerminalShape = { kind: "question"; labels: string[] } | ({ kind: "permission" } & PermissionMark & PermissionCommand) | { kind: "plan"; mark: string };
 
-/** A Bash request's whole command: its dialog, cut at the top, is proven by the command's end (#255, screenReach.ts). */
-type PermissionCommand = { command?: string };
+/** What proves a dialog cut at its top by its end: a Bash request's whole command (#255, screenReach.ts), a file's content (#579, fileReach.ts). */
+type PermissionCommand = { command?: string; file?: FileCall };
 
 /** Where the session's terminal can be typed into; "none" when it cannot. */
 export type TerminalReach = "pane" | "ghostty" | "none";
@@ -57,7 +59,8 @@ export function terminalShapeOf(toolName: string, toolInput: unknown): TerminalS
   const permission = permissionMark(toolName, toolInput);
   if (permission.mark === "") return null;
   const command = toolName === BASH ? (toolInput as { command?: unknown } | null)?.command : undefined;
-  return { kind: "permission", ...permission, ...(typeof command === "string" ? { command } : {}) };
+  const file = fileCallOf(toolName, toolInput);
+  return { kind: "permission", ...permission, ...(typeof command === "string" ? { command } : {}), ...(file === null ? {} : { file }) };
 }
 
 /**

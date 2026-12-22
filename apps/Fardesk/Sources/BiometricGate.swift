@@ -12,6 +12,13 @@ enum BiometricGate {
         return await services.lock.confirm(action)
     }
 
+    /// True when `confirm` would open the system prompt now.
+    @MainActor
+    static func willAsk(_ action: LockedAction) -> Bool {
+        let services = AppServices.shared
+        return services.demo.running == nil && services.lock.willAsk(action)
+    }
+
     /// Confirms, then calls: the one "gate, then do it" every action screen uses. False when the unlock was refused.
     @MainActor
     @discardableResult

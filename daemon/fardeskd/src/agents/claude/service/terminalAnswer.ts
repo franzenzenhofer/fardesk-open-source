@@ -10,11 +10,12 @@ import type { AnswerDetails, Broker, HandedOff } from "../../../permissions/brok
 import { permissionDialogShown } from "../../../permissions/dialogScreen.js";
 import { emptyPromptShown, questionDialogShown, questionMarkOf } from "../../../permissions/questionScreen.js";
 import type { QuestionMark } from "../../../permissions/questionScreen.js";
+import { tallFileShown } from "../../../permissions/fileReach.js";
 import { tallCommandShown, tallQuestionShown } from "../../../permissions/screenReach.js";
 import { createScreenDialogs } from "./screenDialogs.js";
 import type { ScreenAccess, ScreenDialogs } from "./screenDialogs.js";
 import { permissionKey, questionKey } from "../../../permissions/terminalKeys.js";
-import type { TerminalKey, TerminalReach } from "../../../permissions/terminalKeys.js";
+import type { TerminalKey, TerminalReach, TerminalShape } from "../../../permissions/terminalKeys.js";
 import { sleep } from "../foreign/sleep.js";
 import { pollUntil } from "../foreign/timing.js";
 import { sendArrow, sendEnter, sendEscape, sendLiteral } from "../foreign/tmux.js";
@@ -40,6 +41,8 @@ export type TerminalAnswers = AgentAnswers & ScreenDialogs & {
   reach(sessionId: string): Promise<TerminalReach>;
   /** The choices the plan dialog of a handed-off plan shows on its terminal now; empty when it is not on the screen (#204). */
   planOffer(sessionId: string, requestId: string): Promise<PlanChoice[]>;
+  /** False when a handed-off permission's dialog is cut at its top and what is left does not prove it (#579): no answer could be typed. */
+  provable(sessionId: string, requestId: string): Promise<boolean>;
 };
 
 /** Ghostty's names of the keys a dialog takes: "digit1" ... "digit9", Enter and the arrows. */
@@ -291,7 +294,11 @@ export function watchHandOffs(parts: { bus: Pick<Bus, "subscribe">; broker: Brok
     if ((activity.kind !== "question" && activity.kind !== "permission") || activity.state !== "terminal" || activity.typable !== undefined) return;
     const planOffer = async (reach: TerminalReach): Promise<PlanChoice[] | undefined> =>
       (activity.kind === "permission" && activity.plan !== undefined && reach !== "none" ? answers.planOffer(sessionId, activity.requestId) : undefined);
-    answers.reach(sessionId).then(async (reach) => ({ reach, offered: await planOffer(reach) })).then(
+    const reachable = async (): Promise<TerminalReach> => {
+      const reach = await answers.reach(sessionId);
+      return reach === "none" || (await answers.provable(sessionId, activity.requestId)) ? reach : "none";
+    };
+    reachable().then(async (reach) => ({ reach, offered: await planOffer(reach) })).then(
       ({ reach, offered }) => { parts.broker.markReach(sessionId, activity.requestId, reach, offered); },
       (error: unknown) => { log.warn("hand_off_reach_failed", { sessionId, error: error instanceof Error ? error.message : String(error) }); },
     );
@@ -310,11 +317,31 @@ async function decideOn(deps: ActionDeps, broker: Broker, { sessionId, handed }:
   const key = permissionKey(decision);
   const { shape, activity } = handed;
   if (shape?.kind !== "permission") throw new FardeskError("conflict", `this dialog of session ${sessionId} cannot be answered from the phone: ${FIX_IT}`);
-  // Claude Code shows a file's path relative to the chat's folder (M-1): the folder the request was asked in.
-  const cwd = activity.kind === "permission" ? activity.cwd : "";
-  // A Bash dialog taller than a terminal that keeps no history is proven by the command's end instead of its top (#255).
-  const tail = shape.command;
-  await answerOnScreen(deps, sessionId, (screen) => permissionDialogShown(screen, shape, cwd) || (tail !== undefined && tallCommandShown(screen, tail)), key);
+  await answerOnScreen(deps, sessionId, permissionCheck(shape, activity.kind === "permission" ? activity.cwd : ""), key);
+}
+
+/**
+ * True when a screen shows the open dialog of this permission. `cwd`: Claude Code shows a file's path relative to the
+ * chat's folder (M-1), the folder the request was asked in. A dialog taller than a terminal that keeps no history is
+ * proven by the end of its command (#255) or its file's content (#579) instead of its top.
+ */
+function permissionCheck(shape: Extract<TerminalShape, { kind: "permission" }>, cwd: string): DialogCheck {
+  const { command, file } = shape;
+  return (screen) => permissionDialogShown(screen, shape, cwd)
+    || (command !== undefined && tallCommandShown(screen, command))
+    || (file !== undefined && tallFileShown(screen, file));
+}
+
+/**
+ * Read when a permission is handed off. Only its own cut dialog says no: with a second open request the screen may show
+ * the other one's, and a dialog still being drawn or a screen that cannot be read is decided when an answer comes.
+ */
+async function permissionProvable(deps: ActionDeps, broker: Broker, sessionId: string, requestId: string): Promise<boolean> {
+  const handed = broker.handedOff(sessionId, requestId);
+  if (handed?.shape?.kind !== "permission" || openRequests(broker, sessionId).length > 1) return true;
+  const isShown = permissionCheck(handed.shape, handed.activity.kind === "permission" ? handed.activity.cwd : "");
+  const read = await screenOf(deps, sessionId, await placementOf(deps, sessionId)).catch(() => null);
+  return read === null || !read.topUnread || isShown(read.text);
 }
 
 /** An option of a single-choice question that waits at the computer: its number, typed only into its own dialog (L-2). */
@@ -340,6 +367,7 @@ export function createTerminalAnswers(deps: ActionDeps, broker: Broker): Termina
       if (shape?.kind !== "plan") return [];
       return planChoicesOnScreen(keyPadOf(deps, sessionId, await placementOf(deps, sessionId)), shape.mark, KEY_SETTLE_MS);
     },
+    provable: async (sessionId, requestId) => permissionProvable(deps, broker, sessionId, requestId),
     decide: async (sessionId, requestId, decision, message) =>
       answer({ sessionId, requestId }, () => { broker.decide(sessionId, requestId, decision, message); }, async (at) => decideOn(deps, broker, at, { decision, message })),
     chat: async (sessionId, requestId, message) =>

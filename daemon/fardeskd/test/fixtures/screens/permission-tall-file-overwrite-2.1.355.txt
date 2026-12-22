@@ -1,0 +1,30 @@
+  40 +Erosion has cut deep canyons through the ancient red rock.
+  41 +A small chapel stands on the hill overlooking the bend.
+  42 +Hikers follow the trail beside the river for many miles.
+  43 +Winter ice thickens along the edges, creating glittering white shelves.
+  44 +Water quality improved once factories moved away from the banks.
+  45 +Wildflowers crowd the meadow where floodwaters receded early last spring.
+  46 +Children built sandcastles on the riverbank before the rising water.
+  47 +Heavy rain swelled the tributaries until they flooded the valley.
+  48 +A stone monument marks where the old treaty was signed.
+  49 +Photographers wait patiently on the bank for golden hour light.
+  50 +The river turns silver and bright under a full moon.
+  51 +Tiny fish dart between the roots of submerged fallen trees.
+  52 +Local poets have written songs about the river for centuries.
+  53 +Slow brown water gently carries leaves toward the distant estuary.
+  54 +Lightning flashed across the sky, illuminating the rushing torrent below.
+  55 +Herds of deer come down to the water at dawn.
+  56 +Old boatmen still know every hidden sandbar by its name.
+  57 +Wetlands along the lower course filter water before the sea.
+  58 +A rusted railway bridge spans the gorge above the rapids.
+  59 +Every spring the wild river returns to its ancient path.
+  60 +Travelers remember the river long after they have gone home.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to overwrite rivers.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this
+      session (shift+tab)
+   3. No
+ ↑ 55 more lines
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel

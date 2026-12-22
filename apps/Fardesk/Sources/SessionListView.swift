@@ -184,11 +184,8 @@ private struct NewSessionButton: View {
         }
         // The style's own reach is part of the margin: the capsule keeps its place at the edge of the screen.
         .padding(.horizontal, 16 - FloatingButtonStyle.reach)
-        // The strip New floats in takes a tap that misses New: it never reaches the chat row behind the strip. A layer of its
-        // own, hidden from accessibility: with a tap handler on the row itself, New was reported as wide as the whole strip.
-        .background {
-            Color.clear.contentShape(.rect).onTapGesture {}.accessibilityHidden(true)
-        }
+        // Nothing else here takes a touch (#580): beside New the list scrolls and its rows open. A thumb on the rim of New is
+        // caught by the reach of its style (#215).
     }
 }
 

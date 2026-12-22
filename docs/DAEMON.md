@@ -174,8 +174,13 @@ type Broker = {
 //     300 signs, or all of it), and the numbered options are exactly the request's, then only the ones Claude Code adds.
 //     Claude Code 2.1.355 leaves out options that do not fit and says "↓ N more" (its own included): the ones on the
 //     screen must then be the request's first ones and N the rest; a number key chooses a left out one too.
-//     Any other tall dialog there (a file, an MCP tool): 409 "taller than the terminal ... answer it at the computer",
-//     nothing typed, Deny included. A chat Fardesk opens in a tab runs with the classic renderer
+//     A Write or an Edit is proven by its content's end (#579, `src/permissions/fileReach.ts`): the question names the
+//     request's file ("create", "overwrite", "make this edit to"), and the rows from the top of the screen to the
+//     dashed rule are the end of the new file with its last line numbers, or, of an overwrite or an edit, only new ("+")
+//     and gone ("-") lines the request holds; at least 300 signs of them. Any other tall dialog there (an MCP tool, a
+//     file of very short lines): `typable: false` when the hand-off sees it cut and unproven and it is the only open
+//     request (with two, the screen may show the other one), else 409 "taller than the terminal ... answer it at the
+//     computer"; nothing typed, Deny included. A chat Fardesk opens in a tab runs with the classic renderer
 //     (`CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1`, set after the shell's profile; `foreign/openTerminal.ts`), so its
 //     dialogs keep their top in the tab's history whatever the user's `tui` setting says.
 //     Ghostty's screen file holds its scrollback as well (Ghostty 1.4 source), none on the alternate screen. Otherwise 409 `conflict` ("not on the screen" /

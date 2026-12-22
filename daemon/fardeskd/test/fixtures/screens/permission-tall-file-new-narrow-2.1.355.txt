@@ -1,0 +1,30 @@
+  50
+  51 A good barista remembers your order and warmly asks ab
+     out your day.
+  52 Espresso shots should ideally pull for roughly twenty
+     to thirty seconds each.
+  53 Coffee with close friends usually tastes better than c
+     offee alone at home.
+  54 The bag of single origin beans arrived fresh from Colo
+     mbia last month.
+  55 Brewing coffee is a small, delightful daily experiment
+      with many subtle variables.
+  56 Coffee tastings gradually teach you to notice fruity s
+     weetness, acidity, and body.
+  57 Every morning, the old man at the bakery brews coffee
+     for strangers.
+  58 Instant coffee is convenient, but it rarely tastes lik
+     e freshly roasted beans.
+  59 Always keep your coffee beans sealed, cool, and away f
+     rom direct sunlight.
+  60
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to create coffee-lines.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file
+      edits and common file commands) for this session
+      (shift+tab)
+   3. No
+ ↑ 99 more lines
+ tab to amend · esc to cancel

@@ -43,9 +43,33 @@ extension FlowTourUITests {
         check(!chatIsOpen, "N15: a tap 6 pt left of New opens no chat")
         shot("N15-02 after a tap 6 pt outside New")
         if element("start-session-button").exists { close() }
-        // Far left in the same strip: the strip takes the tap, the row behind it does not open.
-        tapScreen(CGPoint(x: app.windows.firstMatch.frame.minX + 40, y: capsule.midY))
+    }
+
+    /// #580: the strip beside New belongs to the list. A swipe that starts there scrolls, a tap on a row there opens its chat.
+    func testN44TheListWorksBesideNew() {
+        defer { failOnFailedChecks() }
+        launchDemo(["-FardeskWidth", "320"])
+        let button = element("new-session-button")
+        guard button.waitForExistence(timeout: 8), rows.firstMatch.waitForExistence(timeout: 8) else {
+            return check(false, "N44: New and the chat rows")
+        }
+        let beside = CGPoint(x: app.windows.firstMatch.frame.minX + 60, y: button.frame.midY)
+        let row = rows.element(boundBy: 0)
+        let before = row.frame.minY
+        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: beside.x, dy: beside.y))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -150)))
         Thread.sleep(forTimeInterval: 1)
-        check(!chatIsOpen, "N15: a tap in the strip left of New opens no chat")
+        let moved = !row.exists || before - row.frame.minY > 60
+        check(moved, "N44: a swipe that starts beside New scrolls the list")
+        shot("N44-01 the list after a swipe that started beside New")
+        for _ in 0..<6 where rowBehind(beside) == nil { app.swipeUp(velocity: .slow) }
+        guard rowBehind(beside) != nil else { return check(false, "N44: a chat row lies beside New") }
+        tapScreen(beside)
+        check(element("session-title").waitForExistence(timeout: 6), "N44: a tap on the row beside New opens its chat")
+        shot("N44-02 the chat of the row beside New")
+    }
+
+    private func rowBehind(_ point: CGPoint) -> CGRect? {
+        rows.allElementsBoundByIndex.map(\.frame).first { $0.insetBy(dx: 0, dy: 12).contains(point) }
     }
 }
