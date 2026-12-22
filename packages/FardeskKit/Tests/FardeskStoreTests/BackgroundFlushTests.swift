@@ -31,3 +31,35 @@ struct BackgroundFlushTests {
         #expect(try await waitUntil { sandbox.cache.load(machineID: id) != nil }, "the write still happens")
     }
 }
+
+/// Switching apps does not wait for the telemetry file (#461).
+@MainActor
+struct BackgroundTelemetryTests {
+    @Test func stopReturnsWhileTheTelemetryWriterIsBusyAndTheBackgroundWritePutsTheRecordsOnDisk() async throws {
+        try await StoreSandbox.with { sandbox in
+            let (model, _) = try await sandbox.startedModelWithDeadMachines(["Studio"])
+            let queue = model.configuration.telemetry
+            for number in 0..<TelemetryQueue.capacity {
+                model.recordEvent("test", "record \(number) " + String(repeating: "x", count: 200))
+            }
+            let release = holdQueue(queue.writer)
+            let began = ContinuousClock.now
+            model.stop()
+            let waited = began.duration(to: .now)
+            print("MEASURE background transition: stop() returned after \(waited) with \(queue.pending.count) records and the writer held for up to 2 s")
+            #expect(waited < .milliseconds(500), "the main thread does not wait for the telemetry writer")
+            model.recordEvent("test", "after a quick return")
+            release()
+            let cost = ContinuousClock().measure { for _ in 0..<10 { queue.flushToDisk() } }
+            print("MEASURE telemetry write that stop() used to wait for: \(cost / 10) each, 10 samples")
+            let write = model.backgroundWrites()
+            await Task.detached { write() }.value
+            let stored = TelemetryQueue(file: sandbox.telemetryFile).pending
+            #expect(stored.map(\.id) == queue.pending.map(\.id), "every unsent record is on disk")
+            #expect(stored.last?.message == "after a quick return", "a newer record is kept")
+            queue.remove(ids: Set(stored.map(\.id)))
+            await Task.detached { write() }.value
+            #expect(TelemetryQueue(file: sandbox.telemetryFile).isEmpty, "retired records stay removed")
+        }
+    }
+}

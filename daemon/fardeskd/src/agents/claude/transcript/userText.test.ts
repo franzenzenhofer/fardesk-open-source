@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseFixture, user } from "../../../../test/support/transcriptLines.js";
 import type { UserLine } from "./lineTypes.js";
 import { activityFixtures } from "../../../contract/fixturesActivity.js";
-import { COMPACTED_TEXT } from "./collect.js";
+import { COMPACTED_TEXT } from "./systemText.js";
 import { PEER_PREFIX, PEER_SUFFIX_START, userRowOf } from "./userText.js";
 
 function userLine(content: unknown, extra: Record<string, unknown> = {}): UserLine {
@@ -33,7 +33,6 @@ describe("userRowOf", () => {
     ["an empty string", ""],
     ["only a system reminder", "<system-reminder>\nuse the tools\n</system-reminder>"],
     ["a local command caveat", "<local-command-caveat>The command below was run directly</local-command-caveat>"],
-    ["local command output", "<local-command-stdout>Catch you later!</local-command-stdout>"],
     ["a task notification", "<task-notification>\n<task-id>x</task-id>\n</task-notification>"],
     ["a reminder cut off before its closing tag", "<system-reminder>\ntruncated forever"],
   ])("drops %s", (_name, content) => {

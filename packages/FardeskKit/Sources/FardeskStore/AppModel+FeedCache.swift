@@ -22,6 +22,15 @@ extension AppModel {
         reconcileOutbox(ref)
         rowsArrived(for: ref)
         onFeedChange?(ref, feeds.feed(for: ref))
+        trimStreamedFeeds()
+    }
+
+    /// Drops the rows of the never opened chats beyond the limit, after handing what is not on disk yet to the writer.
+    private func trimStreamedFeeds() {
+        let stale = feeds.streamedEvictionCandidates()
+        guard !stale.isEmpty else { return }
+        for ref in stale where dirtyFeeds.remove(ref) != nil { saveFeed(ref) }
+        feeds.evict(stale)
     }
 
     /// Notes the chat as opened and drops the rows of chats beyond the recent ones from memory, after writing what is
@@ -41,8 +50,10 @@ extension AppModel {
     func restoreCachedFeed(_ ref: SessionRef) async {
         feedCacheReads += 1
         let cache = configuration.cache
+        // A file Reload chat is throwing away is not read back (#457).
+        let stamp = cacheWriter.feedStamp(machineID: ref.machineID, sessionID: ref.sessionID)
         let snapshot = await Task.detached { cache.loadFeed(machineID: ref.machineID, sessionID: ref.sessionID) }.value
-        guard let snapshot else { return }
+        guard let snapshot, let stamp, stamp == cacheWriter.feedStamp(machineID: ref.machineID, sessionID: ref.sessionID) else { return }
         feeds.restore(snapshot, for: ref)
     }
 
@@ -82,10 +93,17 @@ extension AppModel {
         feedFlush = nil
         let dirty = dirtyFeeds
         dirtyFeeds = []
-        for ref in dirty {
-            let snapshot = feeds.feed(for: ref).snapshot()
-            guard !snapshot.activities.isEmpty else { continue }
+        dirty.forEach(saveFeed)
+    }
+
+    /// Hands a chat's rows to the writer. Rows only the stream brought are added to the cached file, not put in its place.
+    private func saveFeed(_ ref: SessionRef) {
+        let snapshot = feeds.feed(for: ref).snapshot()
+        guard !snapshot.activities.isEmpty else { return }
+        if feeds.showsHistory(ref) {
             cacheWriter.saveFeed(snapshot, machineID: ref.machineID, sessionID: ref.sessionID)
+        } else {
+            cacheWriter.addRows(snapshot, machineID: ref.machineID, sessionID: ref.sessionID)
         }
     }
 }

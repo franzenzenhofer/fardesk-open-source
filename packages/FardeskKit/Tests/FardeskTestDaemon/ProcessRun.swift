@@ -75,6 +75,10 @@ public final class RunningProcess: Sendable {
 
     public func terminate() { process.terminate() }
 
+    /// Freezes the process (SIGSTOP) and lets it run on (SIGCONT): it keeps its sockets and answers nothing meanwhile.
+    public func suspend() { _ = process.suspend() }
+    public func resume() { _ = process.resume() }
+
     public func result() async -> ProcessResult {
         await withCheckedContinuation { continuation in
             let ready = store.state.withLock { state -> ProcessResult? in

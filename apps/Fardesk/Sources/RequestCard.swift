@@ -42,10 +42,8 @@ struct RequestCard: View {
             if let plan {
                 PlanText(plan: plan.plan)
             } else {
-                Text(presentation.summary)
-                    .font(.system(.body, design: .monospaced))
-                    .textSelection(.enabled)
-                    .insetBox()
+                // Everything that is approved, whole: a long one scrolls inside its box, so Deny and Allow stay in reach.
+                CollapsiblePreview(preview: QuestionDetails.Preview(presentation.summary), identifier: "permission-summary")
             }
         }
         .confirmationDialog(

@@ -10,7 +10,7 @@ import Testing
 /// outbox facts.
 @MainActor
 @Observable
-private final class RenderSource {
+final class RenderSource {
     var version = 1
     var blocks: [FeedBlock]
     var edits = FeedBlockEdits()

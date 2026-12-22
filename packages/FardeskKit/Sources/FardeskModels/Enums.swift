@@ -70,7 +70,7 @@ public enum PermissionDecision: String, TolerantEnum {
     case approveBypass = "approve_bypass"
     case approveManual = "approve_manual"
     case revise
-    /// "Yes, and use auto mode": only for a plan that waits at the computer whose dialog offers it ("plan-at-terminal").
+    /// "Yes, and use auto mode": offered when the machine names it, in place of bypass where that is not allowed.
     case approveAuto = "approve_auto"
 }
 

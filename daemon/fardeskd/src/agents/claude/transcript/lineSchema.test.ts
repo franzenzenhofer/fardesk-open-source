@@ -30,6 +30,7 @@ describe("parseLine", () => {
       isMeta: true,
       isCompactSummary: true,
       originKind: "peer",
+      peer: { from: null, name: null, body: null, isSubagent: false },
       queuedPrompt: false,
       permissionMode: "plan",
       denialKind: "user-rejected",

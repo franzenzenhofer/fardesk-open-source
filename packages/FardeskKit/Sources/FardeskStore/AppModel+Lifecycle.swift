@@ -87,11 +87,26 @@ extension AppModel {
     /// the disk: the app asks the system for background time around `stop()` so the queued write can finish.
     func suspendConnections() {
         closeConnections()
-        configuration.telemetry.flushToDisk()
+        configuration.telemetry.flushInBackground()
         // Feeds first: flushFeeds only queues them on the cache writer, and the flush then writes the queue to disk.
         flushFeeds()
         cacheWriter.flushInBackground()
         Task { await flushTelemetry() }
+    }
+
+    /// Writes what `stop()` queued and returns when it is on disk. It blocks its thread: the app runs it detached,
+    /// inside the background time it asked the system for.
+    public func backgroundWrites() -> @Sendable () -> Void {
+        let cache = cacheWriter
+        let drafts = drafts.writer
+        let outbox = outboxKeeper.writer
+        let telemetry = configuration.telemetry
+        return {
+            cache.flush()
+            drafts.flush()
+            outbox.flush()
+            telemetry.flushToDisk()
+        }
     }
 
     /// The app became active or went away. The session list order is held during active use; coming back after a

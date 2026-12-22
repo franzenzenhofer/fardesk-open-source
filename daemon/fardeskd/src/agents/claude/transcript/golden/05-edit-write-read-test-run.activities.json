@@ -4,7 +4,7 @@
     "id": "toolu_60U36cLZHAgHaRSMCrNZUZPb",
     "ts": "2025-10-03T13:37:08.814Z",
     "tool": "ToolSearch",
-    "title": "Used ToolSearch",
+    "title": "Loaded tools",
     "status": "ok",
     "hasDetail": false,
     "durationMs": 2
@@ -24,7 +24,7 @@
     "id": "toolu_75XbAZtU923d6SbDBHQGqD5I",
     "ts": "2025-10-03T13:37:18.097Z",
     "tool": "Monitor",
-    "title": "Used Monitor",
+    "title": "Watching alpha nectar coral willow opal delta fern glade iris aspe...",
     "status": "ok",
     "hasDetail": true,
     "durationMs": 645
@@ -114,6 +114,12 @@
     "id": "4dbfac3f-2bb3-7e03-ecc3-db6321d3dc3f",
     "ts": "2025-10-03T13:38:31.343Z",
     "text": "ember yarrow juniper wren delta jade drift fern reed maple yarrow ember iris coral willow cedar nectar vale meadow lotus amber glad"
+  },
+  {
+    "kind": "system",
+    "id": "39a4ecd5-9c41-7b17-b104-458def2d0be0",
+    "ts": "2025-10-03T13:41:34.602Z",
+    "text": "Recap: wren elm iris quartz cedar reed amber coral kernel bravo opal pixel willow vale aspen nectar nimbus orbit dune river iris birch opal nectar alpha coral thistle willow alpha coral ember clover birch bravo ember quartz indigo clover kernel quartz elm cedar cedar l"
   },
   {
     "kind": "tool",

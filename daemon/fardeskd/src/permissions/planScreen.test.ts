@@ -32,6 +32,11 @@ describe("planDialogOptions", () => {
     expect(planDialogOptions(" Bash command\n   ls\n Do you want to proceed?\n ❯ 1. Yes\n   2. No", MARK)).toBeNull();
   });
 
+  it("knows the first option of a session that may bypass permissions (read on 2.1.354)", () => {
+    const text = screen("plan-dialog").replace("Yes, and use auto mode", "Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session");
+    expect(planChoicesShown(planDialogOptions(text, MARK) ?? [])).toEqual(["approve_bypass", "approve_manual", "revise"]);
+  });
+
   it("names the choices by the dialog's own words, in its order, and only those it knows", () => {
     const options = planDialogOptions(screen("plan-dialog"), MARK) ?? [];
     expect(planChoicesShown(options)).toEqual(["approve_auto", "approve_manual", "revise"]);

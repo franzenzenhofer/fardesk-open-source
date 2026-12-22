@@ -15,9 +15,15 @@ public final class CacheWriter: Sendable {
         let sessionID: String
     }
 
+    /// A feed that waits to be written: the whole file, or rows to add to it.
+    private struct PendingFeed {
+        var snapshot: FeedSnapshot
+        var addsToFile = false
+    }
+
     private struct Book {
         var snapshots: [UUID: MachineSnapshot] = [:]
-        var feeds: [FeedKey: FeedSnapshot] = [:]
+        var feeds: [FeedKey: PendingFeed] = [:]
         var machines: MachineList?
     }
 
@@ -36,7 +42,14 @@ public final class CacheWriter: Sendable {
         }
     }
 
+    /// How often a chat's file was asked to be removed, and how often that is done.
+    private struct Removal {
+        var asked = 0
+        var done = 0
+    }
+
     private struct State {
+        var removals: [FeedKey: Removal] = [:]
         var pending = Book()
         /// A digest of the bytes last written to each file: enough to skip an unchanged write without keeping a second
         /// copy of every feed in memory. Only the writer queue reads and changes it.
@@ -51,7 +64,7 @@ public final class CacheWriter: Sendable {
     private let delay: TimeInterval
     private let feedLimit: Int
     private let onFailure: @Sendable (String, any Error) -> Void
-    private let queue = DispatchQueue(label: "fardesk.cache-writer", qos: .utility)
+    let queue = DispatchQueue(label: "fardesk.cache-writer", qos: .utility)
     private let state = Mutex(State())
 
     public init(
@@ -79,7 +92,20 @@ public final class CacheWriter: Sendable {
 
     public func saveFeed(_ feed: FeedSnapshot, machineID: UUID, sessionID: String) {
         let key = FeedKey(machineID: machineID, sessionID: sessionID)
-        enqueue { $0.feeds[key] = feed }
+        enqueue { $0.feeds[key] = PendingFeed(snapshot: feed) }
+    }
+
+    /// Rows of a chat whose history is not in memory (#460): they join what the file or a waiting write holds.
+    func addRows(_ rows: FeedSnapshot, machineID: UUID, sessionID: String) {
+        let key = FeedKey(machineID: machineID, sessionID: sessionID)
+        enqueue { book in
+            guard var waiting = book.feeds[key] else {
+                book.feeds[key] = PendingFeed(snapshot: rows, addsToFile: true)
+                return
+            }
+            waiting.snapshot = waiting.snapshot.adding(rows.activities)
+            book.feeds[key] = waiting
+        }
     }
 
     public func saveMachines(_ list: MachineList) {
@@ -140,17 +166,34 @@ public final class CacheWriter: Sendable {
         }
     }
 
-    /// Reload chat: drops a pending write of the session's rows and deletes its file on the writer queue. The writer
-    /// then knows the file is gone, so the same rows saved again are written again.
-    public func removeFeed(machineID: UUID, sessionID: String) throws {
+    /// Reload chat: drops a pending write of the session's rows at once and deletes its file on the writer queue, after
+    /// what that queue is writing now. The caller suspends meanwhile, its thread is free. The writer then knows the file
+    /// is gone, so the same rows saved again are written again.
+    public func removeFeed(
+        machineID: UUID, sessionID: String, isolation: isolated (any Actor)? = #isolation
+    ) async throws {
         let key = FeedKey(machineID: machineID, sessionID: sessionID)
-        try queue.sync {
-            state.withLock { state in
-                state.pending.feeds[key] = nil
-                state.written[.feed(key)] = nil
-            }
-            try cache.removeFeed(machineID: machineID, sessionID: sessionID)
+        state.withLock { state in
+            state.pending.feeds[key] = nil
+            state.removals[key, default: Removal()].asked += 1
         }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            queue.async { continuation.resume(with: Result { try self.deleteFeed(key) }) }
+        }
+    }
+
+    /// Changes with every removal of the chat's file and is nil while one waits: rows read from the file count only when
+    /// the stamp is the same before and after the read.
+    func feedStamp(machineID: UUID, sessionID: String) -> Int? {
+        let key = FeedKey(machineID: machineID, sessionID: sessionID)
+        let removal = state.withLock { $0.removals[key] ?? Removal() }
+        return removal.asked == removal.done ? removal.asked : nil
+    }
+
+    private func deleteFeed(_ key: FeedKey) throws {
+        defer { state.withLock { $0.removals[key]?.done += 1 } }
+        state.withLock { $0.written[.feed(key)] = nil }
+        try cache.removeFeed(machineID: key.machineID, sessionID: key.sessionID)
     }
 
     private func enqueue(_ change: (inout Book) -> Void) {
@@ -174,13 +217,21 @@ public final class CacheWriter: Sendable {
         for snapshot in book.snapshots.values {
             attempt("cache the chats", .snapshot(snapshot.machineID), snapshot) { try cache.write($0, snapshotOf: snapshot.machineID) }
         }
-        for (key, feed) in book.feeds {
+        for (key, pending) in book.feeds {
+            let feed = whole(pending, key)
             attempt("cache the activity", .feed(key), feed) { try cache.write($0, feedOf: key.machineID, sessionID: key.sessionID) }
         }
         if !book.feeds.isEmpty { trimFeeds() }
         if let list = book.machines {
             attempt("save the machine list", .machines, list) { _ in try writeMachines(list) }
         }
+    }
+
+    private func whole(_ pending: PendingFeed, _ key: FeedKey) -> FeedSnapshot {
+        guard pending.addsToFile, let file = cache.loadFeed(machineID: key.machineID, sessionID: key.sessionID) else {
+            return pending.snapshot
+        }
+        return file.adding(pending.snapshot.activities)
     }
 
     /// Keeps the cached chats within `feedLimit`. A removed file is no longer what was written last: the same rows saved
@@ -220,5 +271,19 @@ public final class CacheWriter: Sendable {
         } catch {
             onFailure(what, error)
         }
+    }
+}
+
+extension SessionFeed {
+    /// The cached rows with newer ones put in.
+    init(snapshot: FeedSnapshot, adding rows: [Activity]) {
+        self.init(snapshot: snapshot)
+        for row in rows { upsert(row) }
+    }
+}
+
+extension FeedSnapshot {
+    fileprivate func adding(_ rows: [Activity]) -> FeedSnapshot {
+        SessionFeed(snapshot: self, adding: rows).snapshot()
     }
 }

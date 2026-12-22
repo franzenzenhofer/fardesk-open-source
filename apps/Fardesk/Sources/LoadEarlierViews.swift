@@ -2,7 +2,7 @@ import FardeskStore
 import SwiftUI
 
 /// "Load earlier messages": underlined so it reads as something to tap, with a small spinner while the page loads.
-/// The feed also starts it by itself when the owner's scroll rests with it in sight (`FeedEarlierLoad`).
+/// The feed also starts the load by itself before the owner gets there (`FeedEarlierLoad`).
 struct LoadEarlierButton: View {
     let isLoading: Bool
     let action: () -> Void

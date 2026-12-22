@@ -85,6 +85,8 @@ public final class AppModel {
     /// The online machines with what the New Session sheet needs of them, set only when it changes (the sheet does not
     /// read the whole state, so a stream of activity rows does not rebuild it).
     public internal(set) var onlineMachines: [OnlineMachine] = []
+    /// Each Resend while its files are still loading from the computer (AppModel+Resend.swift).
+    var preparingResends: [ResendKey: Task<SubmitResult, Never>] = [:]
     /// Chats whose image the coordinator is making: the Image section shows it and does not offer the button again.
     public internal(set) var pendingImageRequests = PendingImageRequests()
     /// Debug flow tour only (`-FardeskDemoActions`): the demo acts on its pretend machines instead of greying actions.
@@ -112,7 +114,7 @@ public final class AppModel {
     /// Every Fix it by what it repairs: at most one active per target, and its progress (`AppModel+Repair.swift`).
     public internal(set) var repairs = Repairs()
     /// Each chat start (resume, fork...) while it runs.
-    @ObservationIgnored var chatStarts = InFlight<ChatStart.Key>()
+    @ObservationIgnored var chatStarts: [ChatStart.Key: Task<SessionRef?, Never>] = [:]
     /// The coordinator's session on the hub machine; nil until it exists. Cached on disk.
     public internal(set) var coordinatorSessionID: String?
     /// The update time of the newest Coordinator answer the owner has seen; nil = never opened. Cached on disk.
@@ -218,6 +220,8 @@ public final class AppModel {
     /// Counts the live updates of a chat's feed and of a machine's state; an HTTP answer that was asked for before the
     /// count moved is older than what the stream said since and must not put it back (AppModel+Generations.swift).
     @ObservationIgnored var feedGenerations: [SessionRef: Int] = [:]
+    /// The chats whose catch-up read is on its way; true when another was asked for meanwhile.
+    @ObservationIgnored var catchUpAskedAgain: [SessionRef: Bool] = [:]
     @ObservationIgnored var machineGenerations: [UUID: Int] = [:]
     @ObservationIgnored var streamTokens: [UUID: UUID] = [:]
     @ObservationIgnored var dirtyFeeds: Set<SessionRef> = []

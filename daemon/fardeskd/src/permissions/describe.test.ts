@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { thrown } from "../../test/support/errors.js";
 import { TWO_QUESTIONS_INPUT } from "../../test/support/questions.js";
 import { FardeskError } from "../core/errors.js";
-import { DESTRUCTIVE_PATTERNS, SUMMARY_MAX_LENGTH, describeRequest, isMcpTool, parseAskUserQuestion } from "./describe.js";
+import { DESTRUCTIVE_PATTERNS, describeRequest, isMcpTool, parseAskUserQuestion } from "./describe.js";
 
 type PatternCase = { positive: string[]; negative: string[] };
 
@@ -120,7 +120,7 @@ describe("describeRequest", () => {
   });
 
   it("treats a malformed mcp name like any other tool", () => {
-    expect(describeRequest("mcp__only", { a: 1 })).toMatchObject({ title: "Allow mcp__only?", summary: '{"a":1}' });
+    expect(describeRequest("mcp__only", { a: 1 })).toMatchObject({ title: "Allow mcp__only?", summary: "a: 1" });
   });
 
   it("tells a tool of an MCP server by its prefix", () => {
@@ -128,16 +128,18 @@ describe("describeRequest", () => {
     expect(["mcp", "mcpserver__do", "Bash", "my_mcp__x"].map(isMcpTool)).toEqual([false, false, false, false]);
   });
 
-  it("summarises unknown tools as compact JSON and truncates long input", () => {
-    expect(describeRequest("Grep", { pattern: "x" })).toMatchObject({ title: "Allow Grep?", summary: '{"pattern":"x"}' });
-    const long = describeRequest("Grep", { pattern: "y".repeat(500) });
-    if (long.kind !== "permission") throw new Error("expected permission");
-    expect(long.summary).toHaveLength(SUMMARY_MAX_LENGTH + 3);
-    expect(long.summary.endsWith("...")).toBe(true);
+  it("shows what an edit changes and what an MCP tool sends, whole", () => {
+    expect(describeRequest("Write", { file_path: "/a/n.md", content: "one\ntwo" })).toMatchObject({ summary: "/a/n.md\n\none\ntwo" });
+    expect(describeRequest("mcp__mail__send", { to: "team@example.com", body: "Hello" })).toMatchObject({ title: "Allow send?", summary: "mail\n\nto: team@example.com\nbody: Hello" });
   });
 
-  it("falls back to the JSON summary when the expected field is missing", () => {
-    expect(describeRequest("Bash", { cmd: "ls" })).toMatchObject({ title: "Allow command?", summary: '{"cmd":"ls"}' });
+  it("shows the fields of an unknown tool whole", () => {
+    const pattern = "y".repeat(500);
+    expect(describeRequest("Grep", { pattern })).toMatchObject({ title: "Allow Grep?", summary: `pattern: ${pattern}` });
+  });
+
+  it("falls back to the fields when the expected field is missing", () => {
+    expect(describeRequest("Bash", { cmd: "ls" })).toMatchObject({ title: "Allow command?", summary: "cmd: ls" });
     expect(describeRequest("Bash", "oops")).toMatchObject({ summary: '"oops"' });
     expect(describeRequest("Bash", undefined)).toMatchObject({ summary: "" });
   });

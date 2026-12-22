@@ -5,6 +5,7 @@ import { collect } from "./collect.js";
 import type { Item } from "./collect.js";
 import type { TranscriptLine } from "./lineTypes.js";
 import { mergeRuns } from "./merge.js";
+import { planActivity } from "./plans.js";
 import type { Row } from "./rowTypes.js";
 import { toolTitle } from "./titles.js";
 import { detailKind, outputOfCall, ownDurationMs } from "./toolCalls.js";
@@ -84,19 +85,19 @@ function toolRow(call: ToolCall, running: boolean): Row {
   return { activity, title, members: [call], detail };
 }
 
+const textRow = (activity: Activity): Row => ({ activity, title: "", members: [], detail: null });
+
 // An unanswered question yields no row: the live pending card comes from the permission broker.
-function resolve(item: Item, lastMoveSeq: number): Row | null {
-  if (item.type === "activity") return { activity: item.activity, title: "", members: [], detail: null };
+function resolve(item: Item, lastMoveSeq: number): Row[] {
+  if (item.type === "activity") return [textRow(item.activity)];
   const { call } = item;
-  if (call.name !== QUESTION_TOOL) return toolRow(call, lastMoveSeq < call.seq);
-  return call.result === null ? null : (questionRow(call, call.result) ?? toolRow(call, false));
+  if (call.name === QUESTION_TOOL) return call.result === null ? [] : [questionRow(call, call.result) ?? toolRow(call, false)];
+  const plan = planActivity(call);
+  const row = toolRow(call, lastMoveSeq < call.seq);
+  return plan === null ? [row] : [row, textRow(plan)];
 }
 
 export function buildRows(lines: readonly TranscriptLine[], cwd: string): Row[] {
   const { items, lastMoveSeq } = collect(lines);
-  const rows = items.flatMap((item) => {
-    const row = resolve(item, lastMoveSeq);
-    return row === null ? [] : [row];
-  });
-  return mergeRuns(rows, cwd);
+  return mergeRuns(items.flatMap((item) => resolve(item, lastMoveSeq)), cwd);
 }

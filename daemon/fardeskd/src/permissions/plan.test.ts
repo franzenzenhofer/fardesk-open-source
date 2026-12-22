@@ -59,9 +59,12 @@ describe("the plan request in the broker", () => {
     expect(activity).toMatchObject({ kind: "permission", requestId, title: PLAN_TITLE, plan: LONG_PLAN, planChoices: ["approve_bypass", "approve_manual", "revise"], state: "pending" });
   });
 
-  it("leaves out approve_bypass where bypass is not allowed on the machine", () => {
+  it("offers auto mode in place of bypass where the machine or the session does not allow bypass", () => {
     const { broker } = planAsk(PLAN, false);
-    expect(broker.activities("s1")[0]).toMatchObject({ planChoices: ["approve_manual", "revise"] });
+    expect(broker.activities("s1")[0]).toMatchObject({ planChoices: ["approve_auto", "approve_manual", "revise"] });
+    const rig = setupBroker(60_000, true);
+    rig.broker.ask({ sessionId: "s1", toolName: EXIT_PLAN_MODE, toolInput: planInput, cwd: "/work", mayBypass: false });
+    expect(rig.broker.activities("s1")[0]).toMatchObject({ planChoices: ["approve_auto", "approve_manual", "revise"] });
   });
 
   it("answers approve_manual, approve_bypass and revise, and records the activity state", () => {

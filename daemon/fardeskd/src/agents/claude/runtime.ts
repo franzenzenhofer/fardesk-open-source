@@ -4,6 +4,7 @@
 import { join } from "node:path";
 import { FardeskError } from "../../core/errors.js";
 import { isAutomationCwd } from "./sessions/automation.js";
+import { mayBypass } from "./service/mayBypass.js";
 import { homeNames, homePaths } from "../../config/claudeHomes.js";
 import type { NewSessionRequest } from "../../contract/schema.js";
 import type { AgentActions, AgentHost, AgentHostRuntime, AgentMachineInfo, AgentRuntime, StartOutcome } from "../types.js";
@@ -216,7 +217,7 @@ async function partsOf(host: AgentHost): Promise<Parts> {
   const typable = createTypableTrigger();
   const answers = createTerminalAnswers({ config, store: host.sessions, owned, run, runWithInput, ghostty, log, placements }, broker);
   const terminal = createTerminalOpen({ config, core: { store: host.sessions, owned }, ghostty, log, available: options.terminal?.available, listedWait: options.terminal?.listedWait });
-  const onEvent = createHookHandler({ broker, owned, store: host.sessions, typable, notifier: host.notifier, log });
+  const onEvent = createHookHandler({ broker, owned, store: host.sessions, typable, notifier: host.notifier, log, mayBypass: async (sessionId) => mayBypass({ pidOf: (id) => host.sessions.find(id)?.process?.pid ?? null, run, log }, sessionId) });
   // The one step that can fail for a reason outside the config (a state folder whose socket path is too long): release the runner first.
   const receiver = await createHookReceiver({ socketPath: join(config.stateDir, HOOK_SOCKET_FILE), onEvent, log }).catch(async (error: unknown) => {
     await owned.close();

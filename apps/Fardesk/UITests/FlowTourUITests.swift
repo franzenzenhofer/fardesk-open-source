@@ -114,7 +114,7 @@ final class FlowTourUITests: XCTestCase {
             if tap(id: "home-filter-menu") { tap(label: "All") }
         }
         if tap(label: "Notifications") { shot("F29-01 pause menu"); app.tap() }
-        let needs = app.buttons.matching(NSPredicate(format: "label ENDSWITH 'needs you'")).firstMatch
+        let needs = app.buttons.matching(NSPredicate(format: "label MATCHES '[0-9]+ needs? you'")).firstMatch
         if needs.exists, needs.isHittable { needs.tap(); shot("F19-01 first that needs me"); close() } else { missing("need you button") }
     }
 

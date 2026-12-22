@@ -27,9 +27,21 @@ public enum Linkify {
         return result
     }
 
-    /// Own words: the text as it is (no markdown, so `*` and `_` stay) with the addresses as links.
+    /// Own words: the text as it is (no markdown, so `*` and `_` stay) with the addresses as links. Detected once per
+    /// text (`LinkCache`).
     public static func plain(_ text: String) -> AttributedString {
-        link(AttributedString(text))
+        LinkCache.shared.plain(text)
+    }
+
+    /// What `plain` found before, without scanning.
+    public static func prepared(_ text: String) -> AttributedString? {
+        LinkCache.shared.prepared(text)
+    }
+
+    /// `plain` off the caller's thread: a new bubble shows its words first and its links a moment later.
+    public static func prepare(_ text: String) async -> AttributedString {
+        if let found = prepared(text) { return found }
+        return await Task.detached { plain(text) }.value
     }
 
     private static func isCode(_ run: AttributedString.Runs.Run) -> Bool {

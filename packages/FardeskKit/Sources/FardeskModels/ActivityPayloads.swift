@@ -30,6 +30,10 @@ public struct AssistantActivity: Codable, Sendable, Hashable, Identifiable {
     public let id: String
     public let ts: Date
     public let text: String
+    /// "plan": a plan Claude wrote to be read; "session": a message of another session; "command": what a
+    /// "!" command of the user printed. Absent on Claude's own words and
+    /// from an older daemon. The first line of the text names it already.
+    public let origin: String?
 }
 
 public struct SystemActivity: Codable, Sendable, Hashable, Identifiable {
@@ -167,8 +171,8 @@ public struct PermissionActivity: Codable, Sendable, Hashable, Identifiable {
     public let typable: Bool?
     /// ExitPlanMode only: the whole plan as markdown. Absent for every other tool.
     public let plan: String?
-    /// ExitPlanMode only: the choices the machine offers, a subset of "approve_bypass", "approve_manual", "revise", and at the
-    /// computer ("plan-at-terminal") "approve_auto". Absent from a daemon without the "plan-approval" feature.
+    /// ExitPlanMode only: the choices the machine offers, a subset of "approve_bypass", "approve_auto", "approve_manual"
+    /// and "revise". Absent from a daemon without the "plan-approval" feature.
     public let planChoices: [String]?
     /// On a request row (id "req-..."): the tool call it was asked for, once the computer knows it (#249). Absent from an
     /// older daemon.

@@ -348,6 +348,9 @@ Sessions whose working folder is inside the system temp folder (`os.tmpdir()`, `
 example test runs of real Claude Code: the session store never takes them in (`storeSources.ts`), so they are
 not listed, not streamed and never cause a push. A transcript is recognised by its project folder name, which
 encodes the working folder, so it is not even read. Sessions started from the phone never run in a temp folder.
+One exception: a chat somebody opened himself in a terminal in a temp folder (`kind: interactive`, `entrypoint: cli`) is listed
+while it runs, so it can be answered from the phone, and leaves the list when it ends. The temp folders of Fardesk's own tests
+(`fd...-`) and Claude Code's scratch folder (`claude-<uid>`) stay out in any case.
 Tests override the roots with `FARDESK_AUTOMATION_ROOTS` (a path-delimiter separated list that replaces the
 defaults); the test config points it at a folder no test uses, because test homes live in the temp folder.
 
@@ -940,6 +943,12 @@ came, and the daemon asks the owner itself.
   summary and after Resume in the same chat, after New conversation as the first message of the new chat, whose id the old
   chat's question names (#246).
 
+## What a permission card shows (`src/permissions/describe.ts`, `inputText.ts`)
+
+`summary` holds everything that is approved, as the terminal shows it: a command whole; an edit as its file, an empty line and the
+changed lines ("- " out, "+ " in) or the content of a new file; an MCP tool as its server, an empty line and every field of its
+input; any other tool as its fields. Above 60,000 characters the rest is cut and counted.
+
 ## Plan approval (`src/permissions/plan.ts`, `describe.ts`, `src/agents/claude/hooks/hookReply.ts`; feature `plan-approval`)
 
 A session in plan mode ends its plan with the `ExitPlanMode` tool. Claude Code's terminal shows the plan ("Ready to code?")
@@ -947,8 +956,10 @@ with three choices; the phone offers the same.
 
 - The request stays `kind: "permission"` (older apps show it with Allow and Deny), with optional additions: `title` is
   `"Ready to code?"`, `summary` the first line of the plan, `plan` the whole plan Markdown from the tool input (never cut),
-  `planChoices` the decisions valid for this request, in display order. `approve_bypass` is listed only where
-  `owned.allowBypass` is on. An `ExitPlanMode` call without plan text is an ordinary permission request.
+  `planChoices` the decisions valid for this request, in display order, as Claude Code's own dialog offers them (2.1.354): first
+  `approve_bypass` where `owned.allowBypass` is on and the session may bypass (a terminal session: started with one of Claude Code's
+  bypass options, read from its command line), else `approve_auto`. In a session that may not bypass, `setMode bypassPermissions`
+  silently ended in manual mode. An `ExitPlanMode` call without plan text is an ordinary permission request.
 
   ```
   { "id": "req-<requestId>", "ts": "...", "kind": "permission", "requestId": "...", "tool": "ExitPlanMode",
@@ -964,6 +975,7 @@ with three choices; the phone offers the same.
   request. The activity ends `allowed` for both approvals and `denied` for `revise`.
 - Effect, the same in a terminal session (PermissionRequest hook reply) and an owned session (`canUseTool`):
   - `approve_bypass`: allow with `updatedPermissions: [{ "type": "setMode", "mode": "bypassPermissions", "destination": "session" }]`.
+  - `approve_auto`: allow with `setMode` `auto` (seen to take effect through the hook with 2.1.354).
   - `approve_manual`: allow with `setMode` `default` (edits are approved one by one).
   - `revise`: deny with the message `The user does not approve this plan yet and asks for changes: <message>`. Claude stays in plan mode,
     reads the message as the tool result and calls `ExitPlanMode` again with a revised plan, which arrives as a new request.
@@ -992,7 +1004,7 @@ as above) can be answered from the phone by keys typed into Claude Code's own di
   and white space ignored, a link by its words), and numbered options below. The options it knows by their exact words become the
   request's `planChoices`, in the dialog's order: `approve_auto` ("Yes, and use auto mode"), `approve_manual` ("Yes, manually approve
   edits"), `revise` ("Tell Claude what to change"). `typable: true` only when the terminal can be typed into and at least one known option
-  shows. `approve_bypass` is never offered here (its words were not seen on a live dialog); `approve_auto` is offered only here.
+  shows. `approve_bypass` ("Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session") only where `owned.allowBypass` is on.
 - `POST /v1/sessions/:id/permission/:requestId` on such a request, with the read-before-type rule of #240 and only while it is the
   session's one open request:
   - `approve_auto`, `approve_manual`: the screen is read; the option's number is pressed alone (the real dialog chooses on the key);

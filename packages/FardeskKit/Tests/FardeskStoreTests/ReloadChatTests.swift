@@ -1,6 +1,7 @@
 import FardeskFixtures
 import FardeskModels
 @testable import FardeskStore
+import FardeskTestDaemon
 import Foundation
 import Testing
 
@@ -27,6 +28,27 @@ struct ReloadChatTests {
             #expect(model.outbox.message(unsent) != nil, "a message that never left the phone stays")
             #expect(sandbox.cache.loadFeed(machineID: ref.machineID, sessionID: ref.sessionID) == nil, "the cached chat file is gone")
             model.stop()
+        }
+    }
+
+    /// #457: the step shows at once and the main actor stays free while the cache writer is busy with other chats.
+    @Test func reloadShowsItsStepWhileTheCacheWriterIsBusyAndTheOldRowsDoNotComeBack() async throws {
+        try await StoreSandbox.with { sandbox in
+            let (model, ref) = try await sandbox.stoppedModelWithDeadChat()
+            let old = FeedSnapshot(activities: [try Fixtures.activity("assistant")], nextBefore: nil)
+            try sandbox.cache.saveFeed(old, machineID: ref.machineID, sessionID: ref.sessionID)
+            let release = holdQueue(model.cacheWriter.queue)
+            let began = ContinuousClock.now
+            let reload = Task { await model.reloadChat(ref) }
+            try await eventually("the reload step", timeout: .seconds(5), every: .milliseconds(5)) { model.stepLogs[ref] != nil }
+            print("MEASURE reload: the step showed after \(began.duration(to: .now)) while the writer was held for up to 2 s")
+            #expect(model.stepLogs[ref]?.steps.first?.text == "Reloading the chat from Studio...")
+            #expect(sandbox.cache.loadFeed(machineID: ref.machineID, sessionID: ref.sessionID) == old, "the writer has not come to it yet")
+            await model.restoreCachedFeed(ref)
+            #expect(model.feeds.feed(for: ref).activities.isEmpty, "a chat being reloaded is not filled from the old file")
+            release()
+            await reload.value
+            #expect(sandbox.cache.loadFeed(machineID: ref.machineID, sessionID: ref.sessionID) == nil)
         }
     }
 

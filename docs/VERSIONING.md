@@ -74,6 +74,10 @@ Example, when an away computer last answered: a new optional `lastAnswered` (ISO
 body. An older app ignores it and shows the hub's words, which name the computer and the problem; a newer app adds the time in
 the phone's time zone. An older hub sends no field and its words as before.
 
+Example, words that are not Claude's: a new optional `origin` on an assistant activity: `"plan"` (a plan Claude wrote to be read), `"session"`
+(a message another session sent into the chat) or `"command"` (what a `!` command of the user printed). An older app ignores it and shows the row
+as text, whose first line names a plan or a session; an older daemon sends no such rows.
+
 Never in 4.x: removing or renaming a field, a route or an enum value; changing a field's type or meaning; making an
 optional field required. A change of that kind waits for the next major.
 

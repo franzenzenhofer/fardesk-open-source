@@ -22,7 +22,7 @@ function askedWith(event: HookEvent): Promise<AskInput> {
     const nothing = (): void => undefined;
     const quiet = { refresh: nothing, poll: nothing };
     const typable = { refresh: async (): Promise<void> => Promise.resolve() };
-    const handle = createHookHandler({ broker, owned: { isOwned: () => false }, store: quiet, typable, notifier: { done: nothing, handOff: nothing }, log });
+    const handle = createHookHandler({ broker, owned: { isOwned: () => false }, store: quiet, typable, notifier: { done: nothing, handOff: nothing }, log, mayBypass: async () => Promise.resolve(false) });
     void handle(event, new AbortController().signal);
   });
 }

@@ -2,40 +2,59 @@
 import Foundation
 import Testing
 
-/// Round 12 row 2.8 (first half): older rows load by themselves when the owner's scroll rests with "Load earlier" in
-/// sight, and never in a loop.
+/// Round 12 row 2.8 (#180): older rows load by themselves a few screens before the owner reaches them, one load at a
+/// time, paced, and never in a loop.
 struct FeedEarlierLoadTests {
+    private let now = Date(timeIntervalSinceReferenceDate: 1000)
+
     private func viewport(offset: Double, content: Double = 6000, container: Double = 500) -> FeedPinning.Viewport {
         FeedPinning.Viewport(offset: offset, visibleBottom: offset + container, contentHeight: content, containerHeight: container)
     }
 
-    @Test func theButtonIsInSightOnlyAtTheTopOfAFeedThatScrolls() {
-        #expect(FeedEarlierLoad.buttonInSight(viewport(offset: 0)))
-        #expect(FeedEarlierLoad.buttonInSight(viewport(offset: -40)), "pulled past the top")
-        #expect(FeedEarlierLoad.buttonInSight(viewport(offset: FeedMetrics.feedPadding + 22)), "half of it shows")
-        #expect(!FeedEarlierLoad.buttonInSight(viewport(offset: FeedMetrics.feedPadding + 23)))
-        #expect(!FeedEarlierLoad.buttonInSight(viewport(offset: 2400)), "reading further down")
+    @Test func theEdgeIsNearFromThreeScreensAhead() {
+        #expect(FeedEarlierLoad.isNearLoadedEdge(viewport(offset: 1500)), "three screens above are left")
+        #expect(FeedEarlierLoad.isNearLoadedEdge(viewport(offset: 0)))
+        #expect(FeedEarlierLoad.isNearLoadedEdge(viewport(offset: -40)), "pulled past the top")
+        #expect(!FeedEarlierLoad.isNearLoadedEdge(viewport(offset: 1501)))
     }
 
     @Test func aShortHistoryOpenedAtItsEndNeverCounts() {
-        // The whole feed fits: the button is in sight on the first layout without any scroll.
-        #expect(!FeedEarlierLoad.buttonInSight(viewport(offset: 0, content: 420, container: 500)))
-        #expect(!FeedEarlierLoad.buttonInSight(viewport(offset: 0, content: 500, container: 500)))
+        #expect(!FeedEarlierLoad.isNearLoadedEdge(viewport(offset: 0, content: 420)))
+        #expect(!FeedEarlierLoad.isNearLoadedEdge(viewport(offset: 0, content: 500)))
     }
 
-    @Test func aLoadStartsOnlyWhenEveryGuardSaysSo() {
-        #expect(may(), "at rest, the button in sight, nothing running")
-        #expect(!may(canLoadMore: false), "the start of the chat is there")
-        #expect(!may(isLoading: true), "one load at a time")
-        #expect(!may(nothing: true), "the last load brought nothing: no loop of empty or failed loads")
-        #expect(!may(follows: true), "a feed that follows its end")
-        #expect(!may(inSight: false), "the button is not in sight")
+    @Test func oneLoadRunsAtATime() {
+        var load = FeedEarlierLoad()
+        #expect(may(load))
+        #expect(!load.mayStart(canLoadMore: false, follows: false, nearEdge: true), "the start of the chat is there")
+        #expect(!load.mayStart(canLoadMore: true, follows: true, nearEdge: true), "a feed that follows its end")
+        #expect(!load.mayStart(canLoadMore: true, follows: false, nearEdge: false))
+        load.begin(at: now)
+        #expect(load.isLoading && !may(load))
     }
 
-    /// A feed that follows its end starts no load by itself, and older rows that land there (a tap on the button while
-    /// at the end) hold no place: following keeps the end in sight.
-    @Test @MainActor func aLoadWhileFollowingTheEndDoesNothing() {
-        #expect(!may(follows: true, inSight: true))
+    @Test func startsAreTwoSecondsApart() {
+        var load = FeedEarlierLoad()
+        #expect(load.begin(at: now) == 0)
+        load.ended(arrived: true)
+        #expect(load.begin(at: now.addingTimeInterval(0.5)) == 1.5)
+        load.ended(arrived: true)
+        #expect(load.begin(at: now.addingTimeInterval(9)) == 0)
+    }
+
+    @Test func nothingStartsByItselfAfterALoadThatBroughtNothingUntilOneDid() {
+        var load = FeedEarlierLoad()
+        load.begin(at: now)
+        load.ended(arrived: false)
+        #expect(!load.isLoading && !may(load), "the button is the way to try again")
+        load.begin(at: now)
+        load.ended(arrived: true)
+        #expect(may(load))
+    }
+
+    /// Older rows that land while the feed follows its end (a tap on the button there) hold no place: following keeps
+    /// the end in sight.
+    @Test @MainActor func aLoadWhileFollowingTheEndHoldsNoPlace() {
         let memory = FeedScrollMemory()
         memory.measured(viewport(offset: 0))
         let older = FeedAnchorFixtures.render(FeedRowFixtures.blocks(3, from: 90) + FeedRowFixtures.blocks(6), load: .older, over: FeedAnchorFixtures.base)
@@ -43,11 +62,7 @@ struct FeedEarlierLoadTests {
         #expect(memory.anchorID == nil && memory.target() == nil)
     }
 
-    private func may(
-        canLoadMore: Bool = true, isLoading: Bool = false, nothing: Bool = false, follows: Bool = false, inSight: Bool = true
-    ) -> Bool {
-        FeedEarlierLoad.mayStart(
-            canLoadMore: canLoadMore, isLoading: isLoading, lastLoadBroughtNothing: nothing, follows: follows,
-            buttonInSight: inSight)
+    private func may(_ load: FeedEarlierLoad) -> Bool {
+        load.mayStart(canLoadMore: true, follows: false, nearEdge: true)
     }
 }

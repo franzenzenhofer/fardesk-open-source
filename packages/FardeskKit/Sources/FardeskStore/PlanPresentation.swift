@@ -4,7 +4,7 @@ import FardeskModels
 public struct PlanPresentation: Equatable, Sendable {
     public enum Choice: String, CaseIterable, Equatable, Sendable {
         case approveBypass = "approve_bypass"
-        /// Only on a plan that waits at the computer, when its dialog offers it ("plan-at-terminal").
+        /// Only when the machine offers it: the sessions that may not bypass permissions.
         case approveAuto = "approve_auto"
         case approveManual = "approve_manual"
         case revise

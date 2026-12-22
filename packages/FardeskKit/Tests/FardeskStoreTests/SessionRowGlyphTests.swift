@@ -26,6 +26,6 @@ struct SessionRowGlyphTests {
     @Test func needsYouTextAppearsOnlyWhenSomethingWaits() {
         #expect(NeedsYouLabel.text(count: 0) == nil)
         #expect(NeedsYouLabel.text(count: 1) == "1 needs you")
-        #expect(NeedsYouLabel.text(count: 3) == "3 needs you")
+        #expect(NeedsYouLabel.text(count: 3) == "3 need you")
     }
 }

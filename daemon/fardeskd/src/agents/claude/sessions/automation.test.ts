@@ -89,16 +89,16 @@ describe("the automation roots", () => {
   });
 });
 
-type Run = { pushes: number; listed: string[]; logs: string[] };
+type Run = { pushes: number; listed: string[]; listedAfter: string[]; logs: string[] };
 
 /** One real session lifecycle: live in `cwd`, then its process ends. Counts the pushes the phone gets. */
-async function lifecycle(cwd: string, projectDir: string): Promise<Run> {
+async function lifecycle(cwd: string, projectDir: string, entrypoint = "cli"): Promise<Run> {
   const server = await startApnsServer();
   servers.push(server);
   const home = createClaudeHome();
   homes.push(home);
   home.addTranscript({ fixture: "01-simple-session", sessionId: SESSION_ID, projectDir });
-  const live = home.addRegistry({ fixture: "idle", sessionId: SESSION_ID, overrides: { cwd } });
+  const live = home.addRegistry({ fixture: "idle", sessionId: SESSION_ID, overrides: { cwd, entrypoint } });
   const bus = createBus();
   const logs: string[] = [];
   const log = createLogger((line) => logs.push(line), () => new Date());
@@ -117,17 +117,34 @@ async function lifecycle(cwd: string, projectDir: string): Promise<Run> {
   await home.killLive(live.pid);
   store.refresh();
   await sleep(300);
-  return { pushes: server.requests.length, listed, logs };
+  return { pushes: server.requests.length, listed, listedAfter: store.list().map((session) => session.id), logs };
 }
 
 describe("a session lifecycle", () => {
   it("in an automation folder is not listed and sends no push when it ends", async () => {
     const root = makeTempDir("fd-auto-");
     process.env[AUTOMATION_ROOTS_ENV] = root;
-    const run = await lifecycle(join(root, "work"), `${root.replace(/[^A-Za-z0-9]/g, "-")}-work`);
+    const run = await lifecycle(join(root, "work"), `${root.replace(/[^A-Za-z0-9]/g, "-")}-work`, "sdk-cli");
     expect(run.listed).toEqual([]);
     expect(run.pushes).toBe(0);
     expect(run.logs).toEqual([]);
+  });
+
+  it("in a terminal in a temp folder is listed while it runs, and leaves the list when it ends", async () => {
+    const root = makeTempDir("fd-auto-");
+    process.env[AUTOMATION_ROOTS_ENV] = root;
+    const run = await lifecycle(join(root, "work"), `${root.replace(/[^A-Za-z0-9]/g, "-")}-work`);
+    expect(run.listed).toEqual([SESSION_ID]);
+    expect(run.listedAfter).toEqual([]);
+    expect(run.logs).toEqual([]);
+  });
+
+  it.each(["fd-owned-Ab12", "fdv-x/fd-tall-term-1", "claude-501/-Users-dev/scratchpad"])("in the machine-made temp folder %s is not listed", async (folder) => {
+    const root = makeTempDir("fd-auto-");
+    process.env[AUTOMATION_ROOTS_ENV] = root;
+    const run = await lifecycle(join(root, folder), `${root.replace(/[^A-Za-z0-9]/g, "-")}-${folder.replace(/[^A-Za-z0-9]/g, "-")}`);
+    expect(run.listed).toEqual([]);
+    expect(run.pushes).toBe(0);
   });
 
   it("in a normal folder is listed and pushes when it ends", async () => {

@@ -16,7 +16,7 @@ export const questionStateSchema = z.enum(["pending", "answered", "expired", "te
 export const dialogStateSchema = z.enum(["pending", "answered", "expired"]);
 /**
  * The decisions only a plan request ("Ready to code?", tool ExitPlanMode) takes, as in Claude Code's terminal prompt.
- * `approve_auto` ("Yes, and use auto mode") only for a plan that waits at the computer whose dialog offers it (feature `plan-at-terminal`).
+ * `approve_auto` ("Yes, and use auto mode") where Claude Code's own dialog offers it: in a session that may not bypass permissions.
  */
 export const planChoiceSchema = z.enum(["approve_bypass", "approve_manual", "revise", "approve_auto"]);
 export const permissionDecisionSchema = z.enum(["allow", "deny", "allow_always", ...planChoiceSchema.options]);

@@ -32,7 +32,7 @@ The app is black and white. Colour means state, and there are exactly four state
   stands out; the rest of that line stays grey (`StateColor.yourTurn`, `PreviewLead.yourTurn`). When jobs Claude started
   still run after its turn, the lead reads "Your turn · 1 job running" in green, without a dot (`PreviewLead.jobsRunning`).
 - **Text and buttons stay black and white** (`.primary`, `.secondary`, `FardeskButtonStyle`). The app tint is `.primary`.
-  The only coloured text is a state word next to its dot (e.g. "3 needs you") and "Not sent" under a failed message.
+  The only coloured text is a state word next to its dot (e.g. "3 need you") and "Not sent" under a failed message.
 - **No permanent spinner for "working".** A working session is a green dot or glyph; the row glyph may pulse
   (`symbolEffect(.pulse)`), nothing else. No spinner in titles or in the rows of the chat list.
   A spinner is allowed only for a wait that ends by itself: something the user started (pairing, a login, a notice

@@ -77,6 +77,7 @@ struct MessageMenu<Content: View, Actions: View>: View {
 
     var body: some View {
         content
+            .overlay(alignment: .leading) { preparing }
             .contextMenu {
                 Group {
                     if !text.isEmpty {
@@ -100,6 +101,16 @@ struct MessageMenu<Content: View, Actions: View>: View {
         .sheet(isPresented: $isSelecting) { SelectableTextSheet(title: "Message", text: text) }
         .sheet(item: $details) { MessageDetailsSheet(subject: $0, ref: session) }
         .accessibilityIdentifier("message-menu-\(bubble.rawValue)")
+    }
+
+    /// Beside the bubble being resent while its files load; the chat's notice says the words (#462).
+    @ViewBuilder private var preparing: some View {
+        if let resend, let session, model.isPreparingResend(resend, in: session) {
+            Spinner(size: .small)
+                .offset(x: -FeedMetrics.ownLeadingGap * 0.75)
+                .accessibilityLabel(ResendWords.preparing)
+                .accessibilityIdentifier("resend-preparing")
+        }
     }
 
     /// A message in the outbox has its facts in the outbox; a row of a chat needs that chat.

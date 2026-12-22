@@ -18,7 +18,7 @@ extension FlowTourUITests {
 
     /// The number in "N needs you", or nil when no chat needs the owner (the button is gone then).
     private func needsYouCount() -> Int? {
-        let label = app.buttons.matching(NSPredicate(format: "label ENDSWITH 'needs you'")).firstMatch
+        let label = app.buttons.matching(NSPredicate(format: "label MATCHES '[0-9]+ needs? you'")).firstMatch
         guard label.exists else { return nil }
         return Int(label.label.split(separator: " ").first ?? "")
     }
@@ -42,7 +42,7 @@ extension FlowTourUITests {
               "N28: the count drops by one (\(String(describing: before)) before, \(String(describing: needsYouCount())) after)")
         check(waitRow.exists, "N28: the chat stays in the list, it is not muted or closed")
         shot("N28-02 the row dismissed, quiet")
-        let filter = app.buttons.matching(NSPredicate(format: "label ENDSWITH 'needs you'")).firstMatch
+        let filter = app.buttons.matching(NSPredicate(format: "label MATCHES '[0-9]+ needs? you'")).firstMatch
         if filter.exists, filter.isHittable {
             filter.tap()
             check(waitFor { !self.waitRow.exists }, "N28: the dismissed chat is not under 'Only chats that need you'")

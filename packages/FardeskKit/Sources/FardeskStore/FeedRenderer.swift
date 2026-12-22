@@ -16,8 +16,9 @@ import Observation
 ///     line, an own message, a request card) is built in the hop itself (`FeedItems.buildsDirectly`): no background
 ///     build, the rows and the lines below them in one update.
 /// - A feed that shows nothing yet and has rows gets its newest screen built at once, the rest in the background: a chat
-///   opens on its rows, never on a blank feed. This is the one place markdown may be parsed on the main actor: at most
-///   one screen of answers, once per open, and only those the cache does not hold.
+///   opens on its rows. This is the one place markdown may be parsed on the main actor: at most
+///   `FeedItems.firstScreenCharacters` of answers the cache does not hold, once per open. A screen that cannot be filled
+///   within that (one very long answer) is built in the background too; the feed shows nothing until it is there.
 /// - A finished render lands when the owner's hand is free (`FeedLanding`, spec 1.9): while the app reports a reason
 ///   (`began`, `ended`: the keyboard moving, a menu open, a drag, a row fading in, and for older rows the owner's own
 ///   scroll) it waits, the newest one wins, and it lands on the event that ends the last reason, or after
@@ -142,13 +143,26 @@ public final class FeedRenderer {
     }
 
     /// The newest screen of the feed, built now and not measured (text is measured off the main thread); the rest, and
-    /// every size, follows in the background.
+    /// every size, follows in the background. Over the parse budget the screen itself is built in the background.
     private func firstScreen(_ input: FeedInput) {
+        guard let start = FeedItems.startBuiltAtOnce(of: input.blocks, needsParse: builder.needsParse) else {
+            return buildFirstScreen(input)
+        }
         ChatSignposts.begin(.build)
-        let start = FeedItems.firstScreenStart(of: input.blocks)
         publish(FeedItems.make(input, style: style.unmeasured, previous: nil, from: start, parse: builder.parsed), answering: nil)
         ChatSignposts.end(.build)
         startBuildIfNeeded()
+    }
+
+    /// The first screen of `input`, built in the background. The queued load stays queued for the whole build after it.
+    private func buildFirstScreen(_ input: FeedInput) {
+        guard source != nil, inFlight == nil else { return }
+        inFlight = queued ?? .samePlace()
+        ChatSignposts.begin(.build)
+        Task(priority: .userInitiated) { [builder, style] in
+            let start = FeedItems.firstScreenStart(of: input.blocks)
+            self.finished(await builder.buildFirstScreen(input, style: style.unmeasured, from: start))
+        }
     }
 
     /// The render of `input` made now, on the main actor, when that parses nothing and touches few rows; nil when it

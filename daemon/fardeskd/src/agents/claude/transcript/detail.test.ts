@@ -127,7 +127,7 @@ describe("output detail", () => {
 
   it("shows the output of a failed edit and caps a very long command title", () => {
     const failed = [toolUse(1, "e1", "Edit", { file_path: `${CWD}/a.ts` }), toolResult(2, "e1", "String not found", { isError: true })];
-    expect(buildDetail(failed, "e1", OPTIONS).sections[0]).toMatchObject({ title: "Edited a.ts", lines: [{ text: "String not found" }] });
+    expect(buildDetail(failed, "e1", OPTIONS).sections[0]).toMatchObject({ title: "Could not change a.ts", lines: [{ text: "String not found" }] });
     const long = buildDetail(bash(1, "b1", `echo ${"x".repeat(300)}`, { stdout: "x", stderr: "" }), "b1", OPTIONS);
     expect(long.sections[0]?.title).toHaveLength(OUTPUT_TITLE_MAX);
   });

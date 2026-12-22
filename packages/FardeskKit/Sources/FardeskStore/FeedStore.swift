@@ -18,12 +18,20 @@ public final class FeedBox {
             return stored
         }
         set {
+            holdsHistory = true
             withMutation(keyPath: \.feed) { stored = newValue }
             revision += 1
             load = load.adding(.open)
             refreshOwnAnswer()
         }
     }
+
+    /// False while only the live stream has filled the feed: the rows of the cache file and the machine's pages are not
+    /// in it (#460).
+    @ObservationIgnored private(set) var holdsHistory = false
+
+    /// A request in the feed still waits for the owner.
+    var hasOpenRequest: Bool { !stored.pendingRequests.isEmpty || !stored.terminalRequests.isEmpty }
 
     /// The loads that changed the feed since the renderer last took them, merged (`FeedLoadRequest`). A feed put in
     /// place as a whole (a cache restored, a reload) is an open.
@@ -102,6 +110,7 @@ public final class FeedBox {
     /// `request` is the kind of load the change is.
     func change(_ request: FeedLoadRequest, _ mutation: (inout SessionFeed) -> Bool) -> Bool {
         guard mutation(&stored) else { return false }
+        if request.kind != .samePlace { holdsHistory = true }
         withMutation(keyPath: \.feed) {}
         revision += 1
         load = load.adding(request)
@@ -147,10 +156,14 @@ public final class FeedBox {
 public final class FeedStore {
     /// How many chats besides the open one keep their rows in memory; older ones come back from the disk cache.
     public static let recentChatLimit = 8
+    /// How many chats never opened keep the rows the live stream brought them; older ones are on disk (#460).
+    public static let streamedChatLimit = 8
 
     private var boxes: [SessionRef: FeedBox] = [:]
     /// The opened chats, least recently opened first.
     private var openedOrder: [SessionRef] = []
+    /// The chats only the live stream fills, the one with the oldest row first.
+    private var streamedOrder: [SessionRef] = []
 
     public init() {}
 
@@ -161,6 +174,7 @@ public final class FeedStore {
     func markOpened(_ ref: SessionRef) {
         openedOrder.removeAll { $0 == ref }
         openedOrder.append(ref)
+        streamedOrder.removeAll { $0 == ref }
     }
 
     /// The chats opened in this run and still in memory, least recently opened first.
@@ -171,10 +185,20 @@ public final class FeedStore {
         Array(openedOrder.dropLast(Self.recentChatLimit + 1))
     }
 
+    /// The never opened chats beyond `streamedChatLimit`, never one on screen; those with an open request go last.
+    func streamedEvictionCandidates() -> [SessionRef] {
+        let excess = streamedOrder.count - Self.streamedChatLimit
+        guard excess > 0 else { return [] }
+        let hidden = streamedOrder.filter { boxes[$0]?.isOnScreen != true }
+        let waiting = hidden.filter { boxes[$0]?.hasOpenRequest == true }
+        return Array((hidden.filter { !waiting.contains($0) } + waiting).prefix(excess))
+    }
+
     /// Drops these chats' rows from memory. Whatever is not yet on disk must be written before.
     func evict(_ refs: [SessionRef]) {
         for ref in refs { boxes[ref] = nil }
         openedOrder.removeAll { refs.contains($0) }
+        streamedOrder.removeAll { refs.contains($0) }
     }
 
     /// The box of a session (created empty on first use).
@@ -192,14 +216,24 @@ public final class FeedStore {
     /// Applies one activity; true when the feed changed (an identical row changes nothing and wakes nobody).
     @discardableResult
     public func upsert(_ activity: Activity, for ref: SessionRef) -> Bool {
-        change(ref, .samePlace([activity.id])) { $0.upsert(activity) }
+        if !openedOrder.contains(ref) {
+            streamedOrder.removeAll { $0 == ref }
+            streamedOrder.append(ref)
+        }
+        return change(ref, .samePlace([activity.id])) { $0.upsert(activity) }
     }
 
-    /// Puts a cached feed in place, unless the session already shows rows.
+    /// Whether the chat shows rows from its cache file or its machine, not only what the stream brought.
+    func showsHistory(_ ref: SessionRef) -> Bool {
+        boxes[ref].map { $0.holdsHistory && !$0.feed.activities.isEmpty } ?? false
+    }
+
+    /// Puts a cached feed in place, unless the session already shows its history; rows only the stream brought stay
+    /// on top of the cached ones.
     @discardableResult
     public func restore(_ snapshot: FeedSnapshot, for ref: SessionRef) -> Bool {
-        guard feed(for: ref).activities.isEmpty else { return false }
-        box(for: ref).feed = SessionFeed(snapshot: snapshot)
+        guard !showsHistory(ref) else { return false }
+        box(for: ref).feed = SessionFeed(snapshot: snapshot, adding: feed(for: ref).activities)
         return true
     }
 
@@ -224,12 +258,14 @@ public final class FeedStore {
     public func removeAll() {
         boxes = [:]
         openedOrder = []
+        streamedOrder = []
     }
 
     /// Forget-machine: the rows of every chat of that machine leave memory.
     func removeAll(on machineID: UUID) {
         boxes = boxes.filter { $0.key.machineID != machineID }
         openedOrder.removeAll { $0.machineID == machineID }
+        streamedOrder.removeAll { $0.machineID == machineID }
     }
 
     /// Empties one session's rows (Reload chat); the box stays, so the open screen shows the fresh page in place.

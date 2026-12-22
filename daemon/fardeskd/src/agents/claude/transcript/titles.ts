@@ -2,6 +2,7 @@
 import type { ToolActivity } from "../../../contract/schema.js";
 import { testSummarySuffix } from "./testSummary.js";
 import { baseName, cleanForTitle, firstLine, truncate } from "../../../feed/text.js";
+import { EXIT_PLAN_TOOL, isPlanDraft } from "./plans.js";
 import { field } from "./toolCalls.js";
 
 export const COMMAND_TITLE_MAX = 48;
@@ -41,8 +42,57 @@ function bashTitle(input: Record<string, unknown>, context: TitleContext): strin
   return `Ran ${command}${testSummarySuffix(context.output)}`;
 }
 
+/** A failed one of these changed nothing, so it must not read as done. */
+const CHANGE_TOOLS: readonly string[] = ["Edit", "MultiEdit", "Write"];
+const PLAN_SUBJECT = "the plan";
+/** A subagent is addressed by its id, which tells the reader nothing; a session by its name. */
+const AGENT_ID = /^a[0-9a-f]{12,}$/;
+
+/** Tools of Claude Code itself whose name says little: the input field that names their subject, and the words around it. */
+const HARNESS_TITLES: Record<string, (subjectText: string) => string> = {
+  EnterPlanMode: () => "Started planning",
+  [EXIT_PLAN_TOOL]: () => "Showed the plan",
+  Monitor: (what) => `Watching ${what}`,
+  Skill: (what) => `Used the skill ${what}`,
+  SendMessage: (what) => `Sent a message to ${AGENT_ID.test(what) ? "a subagent" : what}`,
+  TaskCreate: (what) => `Added a task: ${what}`,
+  TaskUpdate: (what) => `Updated task ${what}`,
+  TaskList: () => "Looked at the task list",
+  TaskStop: () => "Stopped a background task",
+  TaskOutput: () => "Read the output of a background task",
+  ListAgents: () => "Looked for other sessions",
+  PushNotification: () => "Sent a notification",
+  CronCreate: () => "Scheduled a task",
+  CronDelete: () => "Removed a scheduled task",
+  CronList: () => "Looked at the scheduled tasks",
+  ToolSearch: () => "Loaded tools",
+  Workflow: () => "Started a workflow",
+};
+const HARNESS_SUBJECTS: Record<string, string> = {
+  Monitor: "description",
+  Skill: "skill",
+  SendMessage: "to",
+  TaskCreate: "subject",
+  TaskUpdate: "taskId",
+};
+
+function harnessSubject(name: string, input: Record<string, unknown>): string {
+  const key = Object.hasOwn(HARNESS_SUBJECTS, name) ? HARNESS_SUBJECTS[name] : undefined;
+  return key === undefined ? "" : subject(field(input, key));
+}
+
+/** null when the tool is not one of these, or its subject is missing: the caller falls back to the tool's name. */
+function harnessTitle({ name, input }: Named): string | null {
+  const title = Object.hasOwn(HARNESS_TITLES, name) ? HARNESS_TITLES[name] : undefined;
+  if (title === undefined) return null;
+  const what = harnessSubject(name, input);
+  return what === "" && Object.hasOwn(HARNESS_SUBJECTS, name) ? null : title(what);
+}
+
 // What the call acted on: the shared noun of both the normal and the "Denied: ..." title.
-export function subjectOf({ name, input }: Named): string {
+export function subjectOf(call: Named): string {
+  const { name, input } = call;
+  if (isPlanDraft(call) || name === EXIT_PLAN_TOOL) return PLAN_SUBJECT;
   switch (name) {
     case "Bash":
       return commandOf(input);
@@ -69,6 +119,7 @@ export function toolTitle(call: Named, context: TitleContext): string {
   if (context.denied) return `Denied: ${subjectOf(call)}`;
   const { name, input } = call;
   const what = subjectOf(call);
+  if (context.status === "error" && CHANGE_TOOLS.includes(name)) return `Could not change ${what}`;
   switch (name) {
     case "Bash":
       return bashTitle(input, context);
@@ -90,6 +141,6 @@ export function toolTitle(call: Named, context: TitleContext): string {
     case "WebSearch":
       return `Searched the web for ${what}`;
     default:
-      return name.startsWith(MCP_PREFIX) ? what : `Used ${name}`;
+      return name.startsWith(MCP_PREFIX) ? what : (harnessTitle(call) ?? `Used ${name}`);
   }
 }

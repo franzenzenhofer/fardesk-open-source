@@ -181,6 +181,7 @@ struct NoDeadEndTests {
             "SessionListView.swift": "places the list's NoticeRow",
             "CoordinatorView.swift": "places StepLogView and NoticeRow",
             "SessionFeedOverlays.swift": "places StepLogView",
+            "FeedScroll.swift": "places the chat's NoticeRow; the one about a quote that is not loaded floats at the top",
             "FeedView.swift": "tells the feed whether a step log shows (FeedStepLog draws it with StepLogView)",
             "DeliveryMarkView.swift": "colours the footer of the message surface (PendingMessageRow)",
             "MessageDetailsSheet.swift": "the Info screen of a message; the message itself carries Try again and Report",

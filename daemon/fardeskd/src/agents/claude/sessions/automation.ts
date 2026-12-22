@@ -1,6 +1,7 @@
 // Sessions whose working folder is in the system temp folder are automation (test runs, scripts): they never
 // enter the session store, so they are not listed, streamed or pushed. Tests of real claude start and end such
-// sessions by the hundred and move their folders to the trash afterwards.
+// sessions by the hundred and move their folders to the trash afterwards. The one exception is a chat somebody has open
+// in a terminal in a temp folder of his own: it is listed while it runs, and gone from the list when it ends.
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, relative, resolve } from "node:path";
@@ -47,6 +48,23 @@ function roots(): Roots {
 export function isAutomationCwd(cwd: string): boolean {
   const candidates = [resolve(cwd), canonical(cwd)];
   return roots().paths.some((root) => candidates.some((candidate) => isUnder(candidate, root)));
+}
+
+/** Temp folders no person starts a chat in: Fardesk's own tests ("fd-owned-...", "fdv-...") and Claude Code's scratch folder. */
+const MACHINE_MADE = /^(?:fd[a-z]*-|claude-\d+$)/;
+const TERMINAL_ENTRYPOINT = "cli";
+const INTERACTIVE_KIND = "interactive";
+
+function isMachineMade(cwd: string): boolean {
+  const path = canonical(cwd);
+  return roots().paths.some((root) => isUnder(path, root) && relative(root, path).split("/").some((part) => MACHINE_MADE.test(part)));
+}
+
+/** A running process that must stay out of the list: in a temp folder, and not a terminal somebody opened there. */
+export function isAutomationProcess(process: { cwd: string; kind: string; entrypoint: string }): boolean {
+  if (!isAutomationCwd(process.cwd)) return false;
+  const isTerminal = process.kind === INTERACTIVE_KIND && process.entrypoint === TERMINAL_ENTRYPOINT;
+  return !isTerminal || isMachineMade(process.cwd);
 }
 
 const CWD_PROBE_BYTES = 64_000;

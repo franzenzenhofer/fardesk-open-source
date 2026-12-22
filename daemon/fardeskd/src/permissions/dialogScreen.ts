@@ -169,6 +169,7 @@ export const PLAN_MARK_LENGTH = 60;
 
 /** The options as the dialog names them, and the choice each one is. */
 export const PLAN_LABELS: ReadonlyMap<string, PlanChoice> = new Map([
+  ["Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session", "approve_bypass"],
   ["Yes, and use auto mode", "approve_auto"],
   ["Yes, manually approve edits", "approve_manual"],
   ["Tell Claude what to change", "revise"],

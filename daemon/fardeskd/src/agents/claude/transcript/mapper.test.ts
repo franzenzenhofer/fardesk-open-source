@@ -257,7 +257,7 @@ describe("merging edits", () => {
 
   it("does not merge a failed or running edit, or edits split by text", () => {
     const failed = [toolUse(3, "e2", "Edit", { file_path: `${CWD}/b.ts` }), toolResult(4, "e2", "no match", { isError: true })];
-    expect(titles([...edit(1, "e1", "a.ts"), ...failed, ...edit(5, "e3", "c.ts")])).toEqual(["Edited a.ts", "Edited b.ts", "Edited c.ts"]);
+    expect(titles([...edit(1, "e1", "a.ts"), ...failed, ...edit(5, "e3", "c.ts")])).toEqual(["Edited a.ts", "Could not change b.ts", "Edited c.ts"]);
     expect(titles([...edit(1, "e1", "a.ts"), say(3, "next"), ...edit(4, "e2", "b.ts")])).toEqual(["Edited a.ts", "assistant", "Edited b.ts"]);
     expect(titles([...edit(1, "e1", "a.ts"), toolUse(3, "e2", "Edit", { file_path: `${CWD}/b.ts` })])).toEqual(["Edited a.ts", "Edited b.ts"]);
   });

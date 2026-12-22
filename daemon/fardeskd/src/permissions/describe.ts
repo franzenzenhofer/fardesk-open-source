@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { QuestionPart } from "../contract/schema.js";
 import { FardeskError } from "../core/errors.js";
+import { editText, fieldsText } from "./inputText.js";
 
 export const SUMMARY_MAX_LENGTH = 200;
 const ELLIPSIS = "...";
@@ -93,24 +94,15 @@ function stringField(input: unknown, key: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-function serialize(input: unknown): string {
-  if (input === undefined) return "";
-  return JSON.stringify(input);
-}
-
 /** At most SUMMARY_MAX_LENGTH characters of the text, then the ellipsis. */
 function cut(text: string): string {
   return text.length > SUMMARY_MAX_LENGTH ? `${text.slice(0, SUMMARY_MAX_LENGTH)}${ELLIPSIS}` : text;
 }
 
-function compactJson(input: unknown): string {
-  return cut(serialize(input));
-}
-
 type PermissionDescription = Extract<RequestDescription, { kind: "permission" }>;
 
 function permission(title: string, summary: string | undefined, input: unknown): PermissionDescription {
-  return { kind: "permission", title, summary: summary ?? compactJson(input), destructive: false };
+  return { kind: "permission", title, summary: summary ?? fieldsText(input), destructive: false };
 }
 
 function describeBash(input: unknown): PermissionDescription {
@@ -123,7 +115,8 @@ function describeMcp(toolName: string, input: unknown): RequestDescription | nul
   const parts = toolName.split(MCP_SEPARATOR);
   const [prefix, server] = parts;
   if (prefix !== MCP_PREFIX || parts.length < MCP_MIN_PARTS) return null;
-  return permission(`Allow ${parts.slice(2).join(MCP_SEPARATOR)}?`, server, input);
+  const fields = fieldsText(input);
+  return permission(`Allow ${parts.slice(2).join(MCP_SEPARATOR)}?`, fields === "" ? server : `${server ?? ""}\n\n${fields}`, input);
 }
 
 function firstLine(text: string): string {
@@ -150,7 +143,7 @@ export function describeRequest(toolName: string, toolInput: unknown): RequestDe
   if (toolName === BASH) return describeBash(toolInput);
   if (EDIT_TOOLS.includes(toolName)) {
     const path = stringField(toolInput, "file_path") ?? stringField(toolInput, "notebook_path");
-    return permission("Allow edit?", path, toolInput);
+    return permission("Allow edit?", path === undefined ? undefined : editText(path, toolInput), toolInput);
   }
   if (toolName === WEB_FETCH) return permission("Allow fetch?", stringField(toolInput, "url"), toolInput);
   return describeMcp(toolName, toolInput) ?? permission(`Allow ${toolName}?`, undefined, toolInput);

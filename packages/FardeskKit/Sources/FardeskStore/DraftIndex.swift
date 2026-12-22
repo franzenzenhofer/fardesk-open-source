@@ -65,8 +65,13 @@ public struct DraftEntry: Codable, Equatable, Sendable {
 /// go first; a single draft that is too big alone keeps its text and loses its newest pictures and files until it fits.
 public struct DraftIndex: Codable, Equatable, Sendable {
     public private(set) var entries: [DraftKey: DraftEntry] = [:]
+    /// How often the drafts were sorted by age to make room (tests: never below the limit).
+    private(set) var ageSorts = 0
 
     public init() {}
+
+    /// Two indexes are the same when they hold the same drafts, whatever it took to get there.
+    public static func == (lhs: DraftIndex, rhs: DraftIndex) -> Bool { lhs.entries == rhs.entries }
 
     public func entry(_ key: DraftKey) -> DraftEntry? { entries[key] }
 
@@ -97,6 +102,8 @@ public struct DraftIndex: Codable, Equatable, Sendable {
     /// and what that one lost, so the composer can name it (#532); nil when nothing was left out.
     @discardableResult
     mutating func trim(limit: Int) -> DraftTrim? {
+        guard bytes > limit else { return nil }
+        ageSorts += 1
         var oldestFirst = entries.values.sorted { $0.updated < $1.updated }
         var total = bytes
         while total > limit, oldestFirst.count > 1 {

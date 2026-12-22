@@ -128,6 +128,15 @@ struct OutboxAndStepTests {
         #expect(FeedPinning.isAtEnd(visibleBottom: 6300, contentHeight: 6000, containerHeight: 700), "past the end is the end too")
     }
 
+    /// A tall card was answered and left: the content is shorter than where the screen stands, nothing is drawn there.
+    @Test func aScreenLeftBelowTheEndIsPastIt() {
+        let leftBehind = FeedPinning.Viewport(offset: 900, visibleBottom: 1600, contentHeight: 300, containerHeight: 700)
+        #expect(leftBehind.isPastEnd && leftBehind.isAtEnd, "at the end by the old rule, so nothing brought it back")
+        #expect(FeedPinning.Viewport(offset: 1300, visibleBottom: 2000, contentHeight: 1500, containerHeight: 700).isPastEnd)
+        #expect(!FeedPinning.Viewport(offset: 0, visibleBottom: 700, contentHeight: 300, containerHeight: 700).isPastEnd, "a short feed at its start")
+        #expect(!FeedPinning.Viewport(offset: 5300, visibleBottom: 6000, contentHeight: 6000, containerHeight: 700).isPastEnd)
+    }
+
     @Test func olderRowsAboveLeaveTheRowsBeingReadWhereTheyWere() {
         // Read at the top of 6000 pt of rows on a 700 pt screen: 5300 pt from the end.
         let before = FeedPinning.Viewport(offset: 0, visibleBottom: 700, contentHeight: 6000, containerHeight: 700)

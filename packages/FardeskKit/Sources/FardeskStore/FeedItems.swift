@@ -92,6 +92,35 @@ public enum FeedItems {
         return start
     }
 
+    /// An answer part of a first screen that fills a phone window, or this many rows: a screen cut short to stay within
+    /// the parse budget is only shown when it holds that much, else it would sit at the top and jump down.
+    static let filledScreenCharacters = firstScreenCharacters / 4
+    static let filledScreenBlocks = firstScreenBlocks / 2
+
+    /// Where the screen that may be built on the main actor starts: the first screen, cut before the answer that would
+    /// take the text still to parse (`needsParse`) over `firstScreenCharacters`. Nil when what is left below that answer
+    /// does not fill a window: the whole screen is then built in the background.
+    static func startBuiltAtOnce(of blocks: [FeedBlock], needsParse: (String) -> Bool) -> Int? {
+        let whole = firstScreenStart(of: blocks)
+        var start = blocks.endIndex
+        var toParse = 0
+        var shown = 0
+        while start > whole {
+            if case .assistant(_, let text) = blocks[start - 1] {
+                if needsParse(text) {
+                    toParse += text.utf8.count
+                    if toParse > firstScreenCharacters {
+                        let filled = shown >= filledScreenCharacters || blocks.endIndex - start >= filledScreenBlocks
+                        return filled ? start : nil
+                    }
+                }
+                shown += text.utf8.count
+            }
+            start -= 1
+        }
+        return start
+    }
+
     /// How many leading rows of `previous` are rows of `input`'s blocks as they are: none when either is a first screen.
     private static func unchangedRows(_ previous: FeedRender, of input: FeedInput, from start: Int) -> Int {
         guard start == 0, !previous.isFirstScreen else { return 0 }

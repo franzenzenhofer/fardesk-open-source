@@ -2,17 +2,12 @@
 // tool call joined with its result. Tool rows are resolved later, once it is known how the
 // conversation went on after each call.
 import type { Activity } from "../../../contract/schema.js";
-import { COMPACT_SUBTYPE, isConversationLine } from "./lineTypes.js";
+import { isConversationLine } from "./lineTypes.js";
 import type { AssistantLine, SystemLine, TranscriptLine, UserLine } from "./lineTypes.js";
 import { resultFromBlock } from "./toolCalls.js";
 import type { ToolCall } from "./toolCalls.js";
-import { truncate, firstLine } from "../../../feed/text.js";
+import { systemText } from "./systemText.js";
 import { userRowOf } from "./userText.js";
-
-export const ERROR_TEXT_MAX = 200;
-export const COMPACTED_TEXT = "Conversation compacted";
-export const API_ERROR_SUBTYPE = "api_error";
-export const API_ERROR_FALLBACK = "API error";
 
 export type Item = { type: "activity"; activity: Activity } | { type: "call"; call: ToolCall };
 /** settled: every tool call has its result and no queued prompt waits for its real line, so later lines cannot change these items. */
@@ -44,12 +39,6 @@ function pushNonMoving(state: State, activity: Activity): void {
   state.items.push({ type: "activity", activity });
 }
 
-function systemText(line: SystemLine): string | null {
-  if (line.subtype === COMPACT_SUBTYPE) return COMPACTED_TEXT;
-  if (line.subtype !== API_ERROR_SUBTYPE) return null;
-  return truncate(firstLine(line.errorMessage ?? API_ERROR_FALLBACK), ERROR_TEXT_MAX);
-}
-
 const isFresh = (queued: QueuedPrompt, nowMs: number): boolean => nowMs - queued.atMs <= QUEUED_MATCH_WINDOW_MS;
 
 // A prompt absorbed mid-turn is shown from its queued_command attachment; if Claude Code later also
@@ -70,7 +59,8 @@ function addUser(state: State, line: UserLine): void {
   }
   const row = userRowOf(line);
   if (row === null) return;
-  const activity: Activity = { kind: row.kind, id: line.uuid, ts: line.timestamp, text: row.text };
+  const base = { id: line.uuid, ts: line.timestamp, text: row.text };
+  const activity: Activity = row.kind === "assistant" ? { kind: row.kind, ...base, origin: row.origin } : { kind: row.kind, ...base };
   if (line.queuedPrompt) {
     state.queued.push({ text: row.text, atMs: Date.parse(line.timestamp) });
     pushNonMoving(state, activity);

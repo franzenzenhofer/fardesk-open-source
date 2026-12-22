@@ -17,6 +17,9 @@ public struct LocalHTTPResponse: Sendable {
     public let contentType: String
     public let body: Data
 
+    /// No answer at all: the server closes the connection, as a link that breaks does.
+    public static let hangUp = LocalHTTPResponse(status: "", body: Data())
+
     public init(status: String = "200 OK", contentType: String = "application/json", body: Data) {
         self.status = status
         self.contentType = contentType
@@ -75,6 +78,7 @@ public final class LocalHTTPServer: @unchecked Sendable {
 
     private func answer(_ request: LocalHTTPRequest, on connection: NWConnection) {
         let answer = handler(request)
+        guard !answer.status.isEmpty else { return connection.cancel() }
         let head = "HTTP/1.1 \(answer.status)\r\nContent-Type: \(answer.contentType)\r\n"
             + "Content-Length: \(answer.body.count)\r\nConnection: close\r\n\r\n"
         connection.send(content: Data(head.utf8) + answer.body, completion: .contentProcessed { _ in connection.cancel() })

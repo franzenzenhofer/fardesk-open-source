@@ -1,0 +1,11 @@
+{
+  "type": "activity",
+  "sessionId": "sess_7f3a91",
+  "activity": {
+    "id": "act_0042",
+    "ts": "2026-11-14T09:00:24.000Z",
+    "kind": "assistant",
+    "text": "**Message from \"api-gateway\"**\n\nThe tests are green.",
+    "origin": "session"
+  }
+}

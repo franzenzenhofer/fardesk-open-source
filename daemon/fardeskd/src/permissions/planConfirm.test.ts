@@ -22,7 +22,7 @@ describe("a plan answered from the phone", () => {
     expect(broker.waitsAtTerminal("s1")).toBe(false);
     const reopened = broker.reopenUnconfirmed("s1");
     expect(reopened).toHaveLength(1);
-    expect(reopened[0]).toMatchObject({ requestId, kind: "permission", title: "Ready to code?", plan: PLAN, planChoices: ["approve_manual", "revise"], state: "terminal" });
+    expect(reopened[0]).toMatchObject({ requestId, kind: "permission", title: "Ready to code?", plan: PLAN, planChoices: ["approve_auto", "approve_manual", "revise"], state: "terminal" });
     expect(reopened[0]).not.toHaveProperty("typable");
     expect(events.at(-1)).toMatchObject({ type: "activity", activity: { requestId, state: "terminal" } });
     expect(broker.waitsAtTerminal("s1")).toBe(true);

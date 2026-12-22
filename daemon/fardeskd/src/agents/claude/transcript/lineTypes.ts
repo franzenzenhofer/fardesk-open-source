@@ -9,11 +9,16 @@ export type ContentBlock = TextBlock | ImageBlock | ToolUseBlock | ToolResultBlo
 
 type LineBase = { uuid: string; timestamp: string; isSidechain: boolean; cwd: string | null };
 
+/** `from`: "fardesk" for a message of the app; `name`: the sending session; `isSubagent`: the final report of a subagent. */
+export type PeerOrigin = { from: string | null; name: string | null; body: string | null; isSubagent: boolean };
+
 export type UserLine = LineBase & {
   type: "user";
   isMeta: boolean;
   isCompactSummary: boolean;
   originKind: string | null;
+  /** Who sent it, when another session or a subagent did (origin kind "peer"); null otherwise. */
+  peer: PeerOrigin | null;
   /** True for a prompt Claude Code absorbed mid-turn (queued_command attachment): it has no user line of its own. */
   queuedPrompt: boolean;
   permissionMode: string | null;
@@ -39,6 +44,8 @@ export type SystemLine = LineBase & {
   subtype: string;
   content: string | null;
   errorMessage: string | null;
+  /** How loud an `informational` line is ("info", "notice", "warning"); null on lines without one. */
+  level: string | null;
   /** Context size right after a compaction (`compactMetadata.postTokens` of a compact boundary); null otherwise. */
   compactPostTokens: number | null;
 };

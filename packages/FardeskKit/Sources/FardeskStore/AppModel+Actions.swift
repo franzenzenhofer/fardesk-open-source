@@ -57,7 +57,7 @@ extension AppModel {
         guard await chatExists(ref) else { return }
         trimFeeds(opening: ref)
         let readAt = feedGeneration(ref)
-        let inMemory = !feeds.feed(for: ref).activities.isEmpty
+        let inMemory = feeds.showsHistory(ref)
         async let restored: Void = inMemory ? () : restoreCachedFeed(ref)
         let limit = firstPageRows
         async let fetched = perform(
@@ -85,17 +85,6 @@ extension AppModel {
         stepLogs[ref]?.dropFailures(matching: Self.loadingStepPrefix)
         refreshFeed(with: page, of: ref, readAt: readAt, as: .open)
         recordEvent("session.open", hasCache ? "cache hit, refreshed" : "cache miss, content shown", machineID: ref.machineID, sessionID: id, since: opened)
-    }
-
-    /// Loads the next older page, when there is one.
-    public func loadOlder(_ ref: SessionRef) async {
-        let id = ref.sessionID
-        guard let cursor = feeds.feed(for: ref).nextBefore else { return }
-        guard let page = await perform(
-            on: ref.machineID, action: "load older activity", notice: .failure(ref), again: { [weak self] in await self?.loadOlder(ref) },
-            { try await $0.activity(sessionID: id, before: cursor, limit: nil) }
-        ) else { return }
-        feeds.prepend(page: page, to: ref)
     }
 
     public func detail(activityID: String, in ref: SessionRef) async -> ActivityDetail? {

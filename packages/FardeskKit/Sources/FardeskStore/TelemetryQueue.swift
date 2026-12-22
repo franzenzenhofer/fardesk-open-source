@@ -65,10 +65,10 @@ public final class TelemetryQueue: Sendable {
     private let file: URL?
     private let state: Mutex<State>
     private let persistDelay: TimeInterval
-    private let writer = DispatchQueue(label: "fardesk.telemetry-queue", qos: .utility)
+    let writer = DispatchQueue(label: "fardesk.telemetry-queue", qos: .utility)
 
     /// `file` nil keeps the queue in memory only (tests). Changes reach the file after `persistDelay`, off the
-    /// calling thread; `flushToDisk()` writes at once (the app calls it when it goes to the background).
+    /// calling thread; `flushInBackground()` writes now, `flushToDisk()` also waits for it (never on the main thread).
     public init(file: URL?, persistDelay: TimeInterval = 2) {
         self.file = file
         self.persistDelay = persistDelay
@@ -118,6 +118,11 @@ public final class TelemetryQueue: Sendable {
     /// Writes the queue now, on the writer queue, and returns when it is on disk.
     public func flushToDisk() {
         writer.sync { writeNow() }
+    }
+
+    /// Queues the write on the writer queue and returns at once (the app goes to the background).
+    public func flushInBackground() {
+        writer.async { self.writeNow() }
     }
 
     private func schedulePersist() {

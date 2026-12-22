@@ -11,8 +11,8 @@ extension FlowTourUITests {
         return own.exists ? own : element("needs-you-filter").buttons.matching(label).firstMatch
     }
 
-    /// "N needs you" (`NeedsYouLabel`).
-    private var needsYouButton: XCUIElement { filterButton(NSPredicate(format: "label ENDSWITH 'needs you'")) }
+    /// "1 needs you", "3 need you" (`NeedsYouLabel`).
+    private var needsYouButton: XCUIElement { filterButton(NSPredicate(format: "label MATCHES '[0-9]+ needs? you'")) }
 
     private var onlyNeedsYou: XCUIElement {
         app.staticTexts.matching(NSPredicate(format: "label == 'Only chats that need you'")).firstMatch

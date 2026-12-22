@@ -3,10 +3,13 @@
 import { z } from "zod";
 import { parseJsonOrUndefined } from "../homes/files.js";
 import { createParseStats } from "./lineTypes.js";
+import { goalText } from "./systemText.js";
 import { parseUsage } from "./usage.js";
-import type { ContentBlock, ParseStats, TranscriptLine } from "./lineTypes.js";
+import type { ContentBlock, ParseStats, PeerOrigin, TranscriptLine } from "./lineTypes.js";
 
 export { createParseStats };
+
+export const PEER_ORIGIN_KIND = "peer";
 
 const toolResultPartsSchema = z.array(z.looseObject({ type: z.string(), text: z.string().optional() }));
 
@@ -74,6 +77,19 @@ const lineBase = {
   cwd: z.string().optional(),
 };
 
+const originSchema = z.looseObject({
+  kind: z.string().optional(),
+  from: z.string().optional(),
+  name: z.string().optional(),
+  body: z.string().optional(),
+  senderTaskId: z.string().optional(),
+});
+
+function peerOf(origin: z.infer<typeof originSchema> | undefined): PeerOrigin | null {
+  if (origin?.kind !== PEER_ORIGIN_KIND) return null;
+  return { from: origin.from ?? null, name: origin.name ?? null, body: origin.body ?? null, isSubagent: origin.senderTaskId !== undefined };
+}
+
 const userSchema = z
   .looseObject({
     ...lineBase,
@@ -81,7 +97,7 @@ const userSchema = z
     message: z.looseObject({ content: contentSchema }),
     isMeta: z.boolean().default(false),
     isCompactSummary: z.boolean().default(false),
-    origin: z.looseObject({ kind: z.string().optional() }).optional(),
+    origin: originSchema.optional(),
     permissionMode: z.string().optional(),
     toolDenialKind: z.string().optional(),
     toolUseResult: z.unknown().optional(),
@@ -96,6 +112,7 @@ const userSchema = z
       isMeta: raw.isMeta,
       isCompactSummary: raw.isCompactSummary,
       originKind: raw.origin?.kind ?? null,
+      peer: peerOf(raw.origin),
       queuedPrompt: false,
       permissionMode: raw.permissionMode ?? null,
       denialKind: raw.toolDenialKind ?? null,
@@ -115,7 +132,7 @@ const queuedPromptSchema = z
       type: z.literal("queued_command"),
       prompt: z.union([z.string().min(1), z.array(z.unknown()).min(1)]),
       commandMode: z.literal(QUEUED_PROMPT_MODE),
-      origin: z.looseObject({ kind: z.string().optional() }).optional(),
+      origin: originSchema.optional(),
     }),
   })
   .transform(
@@ -128,6 +145,7 @@ const queuedPromptSchema = z
       isMeta: false,
       isCompactSummary: false,
       originKind: raw.attachment.origin?.kind ?? null,
+      peer: peerOf(raw.attachment.origin),
       queuedPrompt: true,
       permissionMode: null,
       denialKind: null,
@@ -175,6 +193,7 @@ const systemSchema = z
     type: z.literal("system"),
     subtype: z.string().min(1),
     content: z.string().optional(),
+    level: z.string().optional(),
     error: z.unknown().optional(),
     compactMetadata: z.unknown().optional(),
   })
@@ -188,7 +207,41 @@ const systemSchema = z
       subtype: raw.subtype,
       content: raw.content ?? null,
       errorMessage: errorSchema.safeParse(raw.error).data?.message ?? null,
+      level: raw.level ?? null,
       compactPostTokens: compactMetadataSchema.safeParse(raw.compactMetadata).data?.postTokens ?? null,
+    }),
+  );
+
+// Two attachments the terminal shows as a line of the chat: the state of a goal and the words of a hook for the user.
+const shownAttachmentSchema = z
+  .looseObject({
+    ...lineBase,
+    type: z.literal("attachment"),
+    attachment: z.discriminatedUnion("type", [
+      z
+        .looseObject({
+          type: z.literal("goal_status"),
+          met: z.boolean(),
+          sentinel: z.boolean().default(false),
+          condition: z.string(),
+          reason: z.string().default(""),
+        })
+        .transform((goal) => ({ subtype: goal.type, content: goalText(goal) })),
+      z.looseObject({ type: z.literal("hook_system_message"), content: z.string() }).transform((hook) => ({ subtype: hook.type, content: hook.content })),
+    ]),
+  })
+  .transform(
+    (raw): TranscriptLine => ({
+      type: "system",
+      uuid: raw.uuid,
+      timestamp: raw.timestamp,
+      isSidechain: raw.isSidechain,
+      cwd: raw.cwd ?? null,
+      subtype: raw.attachment.subtype,
+      content: raw.attachment.content,
+      errorMessage: null,
+      level: null,
+      compactPostTokens: null,
     }),
   );
 
@@ -222,7 +275,7 @@ const attachmentNoticeSchema = z
 
 const KEPT_LINE_SCHEMAS = {
   user: userSchema,
-  attachment: z.union([queuedPromptSchema, attachmentNoticeSchema]),
+  attachment: z.union([queuedPromptSchema, attachmentNoticeSchema, shownAttachmentSchema]),
   "queue-operation": queueNoticeSchema,
   assistant: assistantSchema,
   system: systemSchema,

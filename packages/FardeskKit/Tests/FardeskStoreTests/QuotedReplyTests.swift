@@ -1,3 +1,5 @@
+import FardeskModels
+import FardeskFixtures
 @testable import FardeskStore
 import Foundation
 import Testing
@@ -51,5 +53,41 @@ struct QuotedReplyTests {
         #expect(store.fillCount(key) == before + 1)
         #expect(store.takeFocusRequest(key))
         #expect(!store.takeFocusRequest(key), "once")
+    }
+}
+
+/// A tap on a quote whose original is not among the loaded rows says so in the chat (#463).
+@MainActor
+struct QuoteNotLoadedTests {
+    private let ref = SessionRef(machineID: UUID(), sessionID: "s1")
+
+    private func rows(_ model: AppModel) -> [(id: String, text: String)] {
+        model.feeds.feed(for: ref).activities.map { row in
+            guard case .user(let user) = row else { return (row.id, "") }
+            return (row.id, user.text)
+        }
+    }
+
+    private func page(_ text: String, id: String, at seconds: Double, before: String?) throws -> ActivityPage {
+        let row = try Fixtures.userRow(text, id: id, at: Date(timeIntervalSince1970: 1_800_000_000 + seconds))
+        return try Fixtures.page(items: [row], nextBefore: before)
+    }
+
+    @Test func theChatSaysSoWithLoadEarlierOnlyWhileThereIsMoreAndTheNextTapFindsIt() async throws {
+        try await StoreSandbox.with { sandbox in
+            let model = AppModel(configuration: sandbox.configuration())
+            let reply = QuotedReply.compose(quote: "the original words", answer: "yes")
+            model.feeds.refresh(with: try page(reply, id: "reply", at: 60, before: "reply"), for: ref)
+            #expect(model.quotedRow(of: "the original words", before: "reply", in: ref, rows: rows(model)) == nil)
+            #expect(model.notices[.session(ref)]?.text == "Original not loaded. Tap Load earlier.")
+
+            model.feeds.prepend(page: try page("something else", id: "other", at: 30, before: nil), to: ref)
+            #expect(model.quotedRow(of: "the original words", before: "reply", in: ref, rows: rows(model)) == nil)
+            #expect(model.notices[.session(ref)]?.text == "The original message is not in this chat.")
+
+            model.feeds.prepend(page: try page("the original words", id: "original", at: 0, before: nil), to: ref)
+            #expect(model.quotedRow(of: "the original words", before: "reply", in: ref, rows: rows(model)) == "original")
+            #expect(model.notices[.session(ref)] == nil, "no missing-message notice any more")
+        }
     }
 }

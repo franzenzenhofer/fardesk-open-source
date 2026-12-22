@@ -18,7 +18,7 @@ export type ClaudeHome = {
   removeRegistry(pid: number): void;
   appendLine(path: string, raw: string): void;
   setMtime(path: string, when: Date): void;
-  spawnLive(): number;
+  spawnLive(args?: readonly string[]): number;
   killLive(pid: number): Promise<void>;
   deadPid(): number;
   dispose(): void;
@@ -26,8 +26,9 @@ export type ClaudeHome = {
 
 type Children = Map<number, ChildProcess>;
 
-function spawnLiveChild(children: Children): number {
-  const child = spawn(process.execPath, ["-e", LIVE_CHILD_SCRIPT], { stdio: "ignore" });
+/** `args` stand on its command line, as the options of a real `claude` do; the child ignores them. */
+function spawnLiveChild(children: Children, args: readonly string[] = []): number {
+  const child = spawn(process.execPath, ["-e", LIVE_CHILD_SCRIPT, "--", ...args], { stdio: "ignore" });
   if (child.pid === undefined) throw new Error("child did not start");
   children.set(child.pid, child);
   return child.pid;
@@ -73,7 +74,7 @@ export function createClaudeHome(): ClaudeHome {
     setMtime(path, when): void {
       utimesSync(path, when, when);
     },
-    spawnLive: () => spawnLiveChild(children),
+    spawnLive: (args) => spawnLiveChild(children, args),
     killLive: async (pid) => killChild(children, pid),
     deadPid: () => spawnSync(process.execPath, ["-e", ""]).pid,
     /** Ends the live children and removes the home's folder: a test run leaves no home behind in the temp folder. */

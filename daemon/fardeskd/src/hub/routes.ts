@@ -4,7 +4,6 @@ import { MAX_ATTACHMENT_BYTES } from "../attachments/store.js";
 import { MAX_IMAGE_BYTES } from "../service/imageStore.js";
 import { MAX_UPDATE_PACKAGE_BYTES } from "../update/updater.js";
 import { MACHINE_UPDATE_PATH } from "../update/lifeline.js";
-import { MS_PER_SECOND } from "../core/time.js";
 import { MASTER_DEVICE_ID } from "../auth/deviceRegistry.js";
 import { ACTING_DEVICE_HEADER } from "../server/context.js";
 import { MAX_JSON_BYTES, readBoundedBody } from "../server/boundedBody.js";
@@ -17,7 +16,7 @@ import { serveFromCache } from "./cached.js";
 import { watchForward } from "./forwardLog.js";
 import { DEVICES_PATH } from "./devices.js";
 import { assertForwardable } from "./forwardRules.js";
-import { ATTACHMENT_UPLOAD_SEGMENT, IMAGE_SEGMENT, isLongAction, isSessionRoute } from "./transferRoutes.js";
+import { ATTACHMENT_UPLOAD_SEGMENT, forwardTimeoutMs, IMAGE_SEGMENT, isSessionRoute } from "./transferRoutes.js";
 import { decodeMachine, knownPeer, requireOnline, requireReachable } from "./guard.js";
 import { HUB_QUEUE_HEADER } from "../contract/hubMessages.js";
 import { keep, keepable } from "./keepMessage.js";
@@ -27,11 +26,6 @@ import { RENAME_PATH, checkMachineRename, rememberRenamed } from "./renameCheck.
 import type { PeerMonitor } from "./monitor.js";
 import type { HeldMessage } from "./heldMessages.js";
 
-const SHORT_TIMEOUT_MS = 30 * MS_PER_SECOND;
-const LONG_TIMEOUT_MS = 120 * MS_PER_SECOND;
-// /compact waits up to 180 s for the compact boundary, plus a resume of an ended session first.
-const COMPACT_TIMEOUT_MS = 240 * MS_PER_SECOND;
-const COMPACT_SEGMENT = "compact";
 // Logout is about the caller's session with the hub itself (the peer token belongs to the hub, not to the
 // phone); the other /v1/auth/* routes (devices, revoke) are about the machine that is addressed.
 const HUB_OWN_AUTH = new Set(["/v1/auth/logout"]);
@@ -41,10 +35,11 @@ const DROPPED_HEADERS = new Set(["authorization", "host", "content-length", "con
 const BAD_GATEWAY = 502;
 const READS = new Set(["GET", "HEAD"]);
 
-type Target = { name: string; path: string; search: string; body: Uint8Array<ArrayBuffer> | undefined };
+/** `receivedAt`: the request is here whole; from then on the caller counts its own timeout. */
+type Target = { name: string; path: string; search: string; body: Uint8Array<ArrayBuffer> | undefined; receivedAt: number };
 type Ctx = Context<AppEnv>;
 
-function parseTarget(url: URL): Omit<Target, "body"> {
+function parseTarget(url: URL): Omit<Target, "body" | "receivedAt"> {
   const [, , raw = "", ...rest] = url.pathname.split("/");
   return { name: decodeMachine(raw), path: `/${rest.join("/")}`, search: url.search };
 }
@@ -76,13 +71,8 @@ function forwardHeaders(c: Ctx): Record<string, string> {
   return headers;
 }
 
-function timeoutFor(path: string): number {
-  if (isSessionRoute(path, COMPACT_SEGMENT)) return COMPACT_TIMEOUT_MS;
-  return isLongAction(path) ? LONG_TIMEOUT_MS : SHORT_TIMEOUT_MS;
-}
-
 async function forward(peer: PeerMonitor, c: Ctx, target: Target): Promise<Response> {
-  const timeoutMs = timeoutFor(target.path);
+  const timeoutMs = forwardTimeoutMs(target.path, Date.now() - target.receivedAt);
   const response = await peer.call({ method: c.req.method, path: `${target.path}${target.search}`, headers: forwardHeaders(c), body: target.body, timeoutMs });
   const limit = answerLimitFor(target.path);
   const answer = await readBoundedAnswer(response, limit);
@@ -151,7 +141,8 @@ async function viaPeer(handler: Handler, c: Ctx, target: Target & { startedAt: n
 async function handle(handler: Handler, c: Ctx): Promise<Response> {
   const startedAt = Date.now();
   const route = parseTarget(new URL(c.req.url));
-  const target = { ...route, body: await bodyOf(c, route.path), startedAt };
+  const body = await bodyOf(c, route.path);
+  const target = { ...route, body, startedAt, receivedAt: Date.now() };
   if (c.req.method === "POST" && target.path === RENAME_PATH) checkMachineRename(handler.hub, target.name, target.body);
   if (target.name === handler.config.name || HUB_OWN_AUTH.has(target.path)) return local(handler.app, c, target);
   return viaPeer(handler, c, target);

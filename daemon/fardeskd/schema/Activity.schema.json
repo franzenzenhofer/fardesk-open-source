@@ -82,6 +82,14 @@
         },
         "text": {
           "type": "string"
+        },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "plan",
+            "session",
+            "command"
+          ]
         }
       },
       "required": [

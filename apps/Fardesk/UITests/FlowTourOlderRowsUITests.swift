@@ -1,8 +1,8 @@
 import XCTest
 
-/// Round 12 row 2.8, first half (180), with rows 2.6 and 2.7: older rows load by themselves when the owner's scroll
-/// comes to rest with "Load earlier" in sight, and the row that was at the top stays where it was, also when the owner
-/// goes on swiping while they are on their way. The demo answers a page of older rows six seconds late
+/// Round 12 row 2.8 (180), with rows 2.6 and 2.7: older rows load by themselves while the owner reads within three screens
+/// of the oldest loaded row, before "Load earlier" is in sight, and the row being read stays where it was; the owner may go
+/// on swiping while they are on their way. The demo answers a page of older rows six seconds late
 /// (`-FardeskSlowOlderRows`), so the place is read while the load is on its way. Never on the first layout of a chat
 /// that opens at its end with a short history, and the button still works with a tap. At 320 pt on the demo. Every
 /// check fails the test; every step keeps its screenshot.
@@ -16,10 +16,28 @@ extension FlowTourUITests {
     /// A load runs and its rows are on their way: the button says so (it stays in the tree when out of sight).
     private var olderRowsOnTheirWay: Bool { loadEarlier.exists && loadEarlier.label.hasPrefix("Loading") }
 
-    /// The topmost message bubble: the rows at the top of a page are laid out for real, so the first in the tree.
-    private var topMessage: XCUIElement? {
-        let first = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH 'message-menu'")).firstMatch
-        return first.exists ? first : nil
+    /// The messages in the tree with their frames, read in one go: asking each element would take longer than the rows
+    /// are on their way.
+    private func messagesNow() -> [(label: String, frame: CGRect)] {
+        guard let tree = try? app.snapshot() else { return [] }
+        var found: [(label: String, frame: CGRect)] = []
+        var open: [any XCUIElementSnapshot] = [tree]
+        while let next = open.popLast() {
+            if next.elementType == .staticText, next.identifier.hasPrefix("message-menu") { found.append((next.label, next.frame)) }
+            open.append(contentsOf: next.children)
+        }
+        return found
+    }
+
+    /// The message being read: in sight, and no other message has its words. An answer taller than the screen starts
+    /// above the bar: its top edge is measured all the same.
+    private func messageInSight() -> (label: String, frame: CGRect)? {
+        let all = messagesNow()
+        let bottom = feedBottom
+        return all.filter { row in
+            row.frame.maxY > Self.underTheBar && row.frame.minY < bottom - 20 && all.filter { $0.label == row.label }.count == 1
+        }
+        .min { $0.frame.minY < $1.frame.minY }
     }
 
     /// Swipes towards the top, never tapping, and lets each fling come to rest, until a load started by itself.
@@ -50,43 +68,36 @@ extension FlowTourUITests {
         note("\(step): a finger dragged and stayed on the feed past the moment the rows were ready")
     }
 
-    /// Swipes to the top until a load starts by itself, reads the row at the top while the rows are on their way, and
-    /// (with `keepSwiping`) swipes on and holds a finger on the feed meanwhile. Once they landed, STRICT: that row is
-    /// within `keptPlace` of where it was, and the "earlier messages loaded" mark is in sight right above it, with no
-    /// message between them. Without the place kept the row would be a whole page further down.
+    /// Swipes up the history until a load starts by itself and reads the message in sight while the rows are on their way.
+    /// Once they landed, STRICT: that message is within `keptPlace` of where it was. With `keepSwiping` the owner's finger
+    /// moves the feed meanwhile: then a message must be in sight at the end, the feed is never left blank.
     func olderRowsLoadByThemselves(_ step: String, keepSwiping: Bool = false, onItsWay: String, landed: String) {
         guard swipeUntilALoadStarts() else {
-            check(false, "\(step): a load started by itself when the scroll rested at the top")
+            check(false, "\(step): a load started by itself while reading up the history")
             return
         }
-        guard let top = topMessage else {
-            check(false, "\(step): a message at the top of the feed")
+        guard let read = messageInSight() else {
+            check(false, "\(step): a message in sight while the rows are on their way")
             return
         }
-        let label = top.label
-        let before = top.frame.minY
-        note("\(step): rows on their way; top message '\(label.prefix(30))' at \(before), button \(box(loadEarlier))")
+        check(olderRowsOnTheirWay, "\(step): the message was read before the rows landed")
+        note("\(step): rows on their way; reading '\(read.label.prefix(30))' at \(read.frame.minY), button \(box(loadEarlier))")
         shot(onItsWay)
         if keepSwiping { keepSwipingWhileOnTheirWay(step) }
-        let deadline = Date().addingTimeInterval(10)
+        let deadline = Date().addingTimeInterval(12)
         while olderRowsOnTheirWay, Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
         // The place is held for up to a second while the rows settle (the mark comes one layout after them).
         Thread.sleep(forTimeInterval: 1.5)
-        let mark = element("earlier-loaded")
-        let row = sameRow(label)
-        let after = minY(row)
-        let moved = abs(after - before)
-        let markBottom = mark.exists ? mark.frame.maxY : -10_000
-        let between = messageTexts.filter { $0.frame.minY > markBottom && $0.frame.minY < after - 1 }
-        note("\(step): top message \(before) -> \(after), moved \(moved); mark \(box(mark)); messages between: \(between.count)")
-        // With a finger that drags the feed meanwhile, the finger itself moves the place (seen: 28 pt, the row and the
-        // mark right under the bar as after a load at rest). There the row must stay near; the mark check below is strict.
-        let allowed = keepSwiping ? Self.keptPlace + 60 : Self.keptPlace
-        check(row.exists && moved <= allowed, "\(step): STRICT the row that was at the top moved by \(moved) pt when the older rows landed")
-        check(
-            mark.exists && markBottom <= after + 1 && markBottom > Self.underTheBar && between.isEmpty,
-            "\(step): the 'earlier messages loaded' mark is in sight right above the row that was at the top")
+        check(element("earlier-loaded").exists, "\(step): the 'earlier messages loaded' mark stands above the rows that were there")
         check(loadEarlier.exists, "\(step): Load earlier stays a button above the rows (VoiceOver, fallback)")
+        if keepSwiping {
+            check(messageInSight() != nil, "\(step): a message is in sight after swiping on")
+        } else {
+            let after = messagesNow().first { $0.label == read.label }?.frame.minY ?? -10_000
+            let moved = abs(after - read.frame.minY)
+            note("\(step): the message being read \(read.frame.minY) -> \(after), moved \(moved)")
+            check(moved <= Self.keptPlace, "\(step): STRICT the message being read moved by \(moved) pt when the older rows landed")
+        }
         shot(landed)
     }
 
@@ -97,12 +108,12 @@ extension FlowTourUITests {
         check(!element("earlier-loaded").exists && !olderRowsOnTheirWay, "180: nothing loads by itself while the chat rests on its end")
         shot("N30-01 long chat opened at its end, nothing loaded yet, 320 pt")
         olderRowsLoadByThemselves(
-            "180 first page", onItsWay: "N30-02 at the top: the load started by itself, the oldest rows right under the button",
-            landed: "N30-03 first page landed: the mark right above the row that was at the top, at the same height")
+            "180 first page", onItsWay: "N30-02 reading up the history: the load started by itself",
+            landed: "N30-03 first page landed: the message being read at the same height")
         olderRowsLoadByThemselves(
             "180 next page, swiping on", keepSwiping: true,
-            onItsWay: "N30-04 at the new top: the next page on its way, before swiping on",
-            landed: "N30-05 next page landed after swiping and a held finger: the mark right above the row that was at the top")
+            onItsWay: "N30-04 further up: the next page on its way, before swiping on",
+            landed: "N30-05 next page landed after swiping and a held finger: messages in sight")
 
         // A short history opened at its end: the button is in sight without any scroll, so nothing loads by itself.
         launchDemo(["-FardeskWidth", "320", "-FardeskOpenSession", "2222", "-FardeskFirstPage", "3"])

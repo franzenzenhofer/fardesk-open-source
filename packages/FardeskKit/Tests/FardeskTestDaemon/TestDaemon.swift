@@ -128,6 +128,10 @@ public final class TestDaemon: @unchecked Sendable {
         releaseSlot()
     }
 
+    /// The daemon stops answering without going away, like a computer on a dead link; `thaw` before it is stopped.
+    public func freeze() { server?.suspend() }
+    public func thaw() { server?.resume() }
+
     /// Everything the daemon process printed to stdout and stderr in the runs that have ended (after `stopServer`).
     public var log: String { logLock.withLock { $0 } }
 

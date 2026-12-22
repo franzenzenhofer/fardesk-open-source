@@ -31,6 +31,14 @@ extension StoreSandbox {
         return (model, endpoints)
     }
 
+    /// A stopped model with one machine, "Studio", that nobody answers for, and a chat on it.
+    @MainActor
+    func stoppedModelWithDeadChat() async throws -> (AppModel, SessionRef) {
+        let (model, machines) = try await startedModelWithDeadMachines(["Studio"])
+        model.stop()
+        return (model, SessionRef(machineID: machines[0].id, sessionID: "s1"))
+    }
+
     /// A model in hub mode that was told by the hub (at an address nobody answers) which machines it lists. The model is
     /// not started: no stream, no poll; the test applies what it needs.
     @MainActor

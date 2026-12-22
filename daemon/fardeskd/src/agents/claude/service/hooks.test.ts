@@ -67,7 +67,7 @@ async function setup(deviceKinds: ("permission" | "question")[]): Promise<{
   resources.push({ server, client, notifier, broker });
   const store = { refresh: (): void => { storeCalls.push("refresh"); }, poll: (): void => { storeCalls.push("poll"); } };
   const typable = { refresh: async (): Promise<void> => { storeCalls.push("typable"); return Promise.resolve(); } };
-  const handle = createHookHandler({ broker, owned: { isOwned: () => false }, store, typable, notifier, log });
+  const handle = createHookHandler({ broker, owned: { isOwned: () => false }, store, typable, notifier, log, mayBypass: async () => Promise.resolve(false) });
   return { handle, broker, server };
 }
 

@@ -7,19 +7,9 @@ import Testing
 
 private struct NoDemoChat: Error {}
 
-/// #383: one in-flight helper turns away a second start of the same action while the first runs.
+/// #383: a second start of the same action while the first runs is turned away.
 @MainActor
 struct InFlightTests {
-    @Test func aKeyRunsOnceUntilItEnds() {
-        var running = InFlight<Int>()
-        let answers = [running.begin(1), running.begin(1), running.begin(2)]
-        #expect(answers == [true, false, true], "the same key is turned away, another key runs next to it")
-        running.end(1)
-        #expect(!running.contains(1) && running.contains(2))
-        let again = running.begin(1)
-        #expect(again)
-    }
-
     /// A stuck chat on an online demo computer and the model that shows it; the caller ends the demo.
     private func demoChat() async throws -> (AppModel, SessionRef) {
         let model = AppModel.makeTestDemo(world: try DemoWorld(replyDelay: .milliseconds(20)))

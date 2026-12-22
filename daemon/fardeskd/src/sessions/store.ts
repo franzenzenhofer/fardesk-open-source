@@ -22,7 +22,8 @@ export type SessionStore = {
   list(): SessionSummary[];
   find(sessionId: string): SessionRecord | undefined;
   get(sessionId: string): SessionRecord;
-  activities(sessionId: string): Activity[];
+  /** The agent's own rows, not a copy: read them at once and never change them (a page copies only its rows, #465). */
+  activities(sessionId: string): readonly Activity[];
   /** The raw rows the detail of a session is built from; empty for an agent without such rows. */
   lines(sessionId: string): readonly unknown[];
   /** The detail of one feed row; `not_found` for a session or row the agent has no detail for. */
@@ -209,7 +210,7 @@ function storeOf(ctx: Context, stopPolling: () => void): SessionStore {
       return shown === undefined ? undefined : recordOf(shown);
     },
     get: (sessionId): SessionRecord => recordOf(shownOf(ctx, sessionId)),
-    activities: (sessionId): Activity[] => [...sourceOf(sessionId).activities(sessionId)],
+    activities: (sessionId): readonly Activity[] => sourceOf(sessionId).activities(sessionId),
     lines: (sessionId): readonly unknown[] => sourceOf(sessionId).lines?.(sessionId) ?? [],
     detail(sessionId, activityId, limits): ActivityDetail {
       const source = sourceOf(sessionId);

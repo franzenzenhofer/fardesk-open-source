@@ -41,6 +41,8 @@ export type AskInput = {
   maxWaitMs?: number;
   /** An agent whose tools are not Claude's says itself what a permission card shows (PLAN-AGENT-ADAPTERS): the whole command, the files and their diff. */
   view?: { title: string; summary: string };
+  /** False: this session was not started with bypass allowed, so a plan never offers it. Absent: `owned.allowBypass` alone decides. */
+  mayBypass?: boolean;
   /** The tool call Claude Code asked with, when it says (a chat the daemon runs): the request row names it (ticket 249). */
   toolUseId?: string;
 };
@@ -199,7 +201,7 @@ function buildActivity(input: AskInput, requestId: string, ts: string, allowBypa
   const { destructive, plan } = description;
   const { title, summary } = input.view ?? description;
   const permission = { ...base, kind: "permission", tool: input.toolName, title, summary, cwd: input.cwd, destructive } as const;
-  return plan === undefined ? permission : { ...permission, plan, planChoices: planChoicesFor(allowBypass) };
+  return plan === undefined ? permission : { ...permission, plan, planChoices: planChoicesFor(allowBypass && input.mayBypass !== false) };
 }
 
 /** Turns a decision into the answer the waiting hook or session gets; a plan decision must fit the request. */
@@ -557,7 +559,7 @@ export function createBroker(options: BrokerOptions): Broker {
     waitsAtTerminal: (sessionId): boolean => ledger.entriesOf(sessionId).some(isHandedOff),
     handedOff: (sessionId, requestId): HandedOff | null => handedOffView(handedOffEntry(ledger, sessionId, requestId)),
     markReach: (sessionId, requestId, reach, planOffered): void => {
-      markReach(ledger, { sessionId, requestId, reach, planOffered });
+      markReach(ledger, { sessionId, requestId, reach, planOffered: planOffered?.filter((choice) => choice !== "approve_bypass" || options.allowBypass) });
     },
     restore: (stillWaits): void => { restoreKept(ledger, options.store, stillWaits); },
     stopKeeping: (): void => { ledger.keep(false); },

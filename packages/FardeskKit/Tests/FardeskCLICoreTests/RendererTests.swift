@@ -149,6 +149,9 @@ struct FeedRendererTests {
         09:00:05 > Make the brush smear softer.
         09:00:06 > Like this one? Attached image: /Users/dev/smear-studio/.fardesk/attachments/20261114T090006000Z-picture-1.png
         09:00:20 < I will adjust the blend falloff in PaintEngine.swift.
+        09:00:22 < **Plan** # Soften the brush smear 1. Lower the falloff. 2. Add a test.
+        09:00:24 < **Message from "api-gateway"** The tests are green.
+        09:00:26 < ``` total 8 -rw-r--r-- 1 dev README.md ```
         09:00:30 $ Running swift test (running)
         09:01:10 $ Ran swift test - 31 passed (ok)
         09:02:00 $ Failed to edit PaintEngine.swift (error)

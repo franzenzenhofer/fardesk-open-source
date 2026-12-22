@@ -12,7 +12,7 @@ import Foundation
 ///   a render that lands meanwhile keeps the same row while it is still there. The owner's scroll (`scrolling`) or
 ///   following the end ends it at once, and while he scrolls none is taken.
 /// - The row is taken when the render LANDS, not when its load started: where the owner scrolled to while older rows
-///   were on their way is the place that is kept (a load that starts by itself at rest, `FeedEarlierLoad`, is often
+///   were on their way is the place that is kept (a load that starts by itself, `FeedEarlierLoad`, is often
 ///   followed by more scrolling before its rows are there).
 @MainActor
 public final class FeedScrollMemory {

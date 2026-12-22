@@ -44,15 +44,21 @@ extension AppModel {
         await readOverview(of: endpoint)
     }
 
-    /// The hub first, because its answer decides which machines exist; then every machine, each answer applied the
-    /// moment it arrives, so one slow computer holds back no other. A machine that does not answer is given up after
+    /// The hub's list first, because it decides which machines exist; then every machine (and beside them the hub's
+    /// other chores), each answer applied the moment it arrives, so one slow computer holds back no other. A machine that does not answer is given up after
     /// the short poll timeout (an offline one after a shorter one).
     private func readEverything() async {
-        if isHubMode { await pollHub() }
+        let hub = isHubMode ? await readHubList() : nil
+        async let chores: Void = maintain(hub)
         let endpoints = machines.endpoints
         await withTaskGroup(of: Void.self) { group in
             for endpoint in endpoints { group.addTask { await self.readOverview(of: endpoint) } }
         }
+        await chores
+    }
+
+    private func maintain(_ hub: FardeskAPI?) async {
+        if let hub { await maintainHub(hub) }
     }
 
     private func readOverview(of endpoint: MachineEndpoint) async {
@@ -67,13 +73,15 @@ extension AppModel {
     }
 
     /// `readAt` is the machine's stream count when the read started: an answer the stream has overtaken since is dropped,
-    /// the live state is newer than this picture (see `AppModel+Generations.swift`).
+    /// the live state is newer than this picture (see `AppModel+Generations.swift`). So is what says the computer could not
+    /// be reached then (#456); a refused or moved login still counts.
     private func applyOverview(_ answer: Result<StreamEvent, any Error>, of endpoint: MachineEndpoint, readAt generation: Int) {
         switch answer {
         case .success(let hello):
             guard machineGeneration(endpoint.id) == generation else { return }
             apply(hello, from: endpoint.id)
         case .failure(let error):
+            guard machineGeneration(endpoint.id) == generation || !(error.isTransport || error.machineOfflineMessage != nil) else { return }
             handleFailure(error, machineID: endpoint.id, action: "refresh the chats", origin: .background)
         }
     }

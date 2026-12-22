@@ -8,6 +8,8 @@ struct OwnMessageBody: View {
     @Environment(\.showQuotedMessage) private var showQuoted
     let rowID: String
     let text: String
+    /// The linked words once they are detected, with the words they belong to.
+    @State private var linked: (words: String, text: AttributedString)?
 
     var body: some View {
         let parts = QuotedReply.parse(text)
@@ -15,10 +17,17 @@ struct OwnMessageBody: View {
         VStack(alignment: .leading, spacing: FeedMetrics.quotePartSpacing) {
             if let quote = parts?.quote { strip(quote) }
             if parts == nil || !words.isEmpty {
-                Text(Linkify.plain(words).styledLinks(ChatStyle.ownLink))
+                Text(shown(words).styledLinks(ChatStyle.ownLink))
+                    .task(id: words) { linked = (words, await Linkify.prepare(words)) }
             }
         }
         .ownMessageBox()
+    }
+
+    /// Never scans while drawing: links change no size, so the plain words stand in until they are there.
+    private func shown(_ words: String) -> AttributedString {
+        if let linked, linked.words == words { return linked.text }
+        return Linkify.prepared(words) ?? AttributedString(words)
     }
 
     private func strip(_ quote: String) -> some View {

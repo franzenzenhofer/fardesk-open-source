@@ -50,6 +50,12 @@ public enum FeedPinning {
             FeedPinning.isAtEnd(visibleBottom: visibleBottom, contentHeight: contentHeight, containerHeight: containerHeight)
         }
 
+        /// True when the screen stands below the end of the feed: the content got shorter under it (a tall card was
+        /// answered and left) and the system kept the offset. Nothing is drawn there, the chat looks blank.
+        public var isPastEnd: Bool {
+            offset > FeedPinning.samePlace && visibleBottom > contentHeight + FeedPinning.nearEnd
+        }
+
         /// How far the lower edge of the screen is from the end of the feed.
         public var distanceFromEnd: Double { contentHeight - visibleBottom }
 

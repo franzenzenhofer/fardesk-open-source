@@ -18,6 +18,27 @@ const kindFixtures: FixtureCases<"Activity"> = {
     kind: "assistant",
     text: "I will adjust the blend falloff in PaintEngine.swift.",
   },
+  assistantPlan: {
+    id: "act_0041#plan",
+    ts: "2026-11-14T09:00:22.000Z",
+    kind: "assistant",
+    text: "**Plan**\n\n# Soften the brush smear\n\n1. Lower the falloff.\n2. Add a test.",
+    origin: "plan",
+  },
+  assistantSession: {
+    id: "act_0042",
+    ts: "2026-11-14T09:00:24.000Z",
+    kind: "assistant",
+    text: '**Message from "api-gateway"**\n\nThe tests are green.',
+    origin: "session",
+  },
+  assistantCommand: {
+    id: "act_0043",
+    ts: "2026-11-14T09:00:26.000Z",
+    kind: "assistant",
+    text: "```\ntotal 8\n-rw-r--r--  1 dev  README.md\n```",
+    origin: "command",
+  },
   toolRunning: {
     id: "act_0003",
     ts: "2026-11-14T09:00:30.000Z",

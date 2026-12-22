@@ -53,7 +53,7 @@ enum FeedRowFixtures {
 
     /// A steps teaser made from the contract fixtures.
     static let steps: FeedSteps = {
-        let blocks = (try? SessionFeedCostTests.feed(of: 6).blocks) ?? []
+        let blocks = (try? SessionFeedCostTests.feed(of: 40).blocks) ?? []
         for case .steps(_, let steps) in blocks { return steps }
         preconditionFailure("the fixtures hold tool rows")
     }()

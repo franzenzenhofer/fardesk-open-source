@@ -16,7 +16,21 @@ extension AppModel {
     /// a spinner and without a notice when that fails: it is a background read.
     func catchUpOpenChats(on machineID: UUID? = nil) {
         for ref in feeds.openedChats where machineID == nil || ref.machineID == machineID {
-            Task { await catchUp(ref) }
+            requestCatchUp(ref)
+        }
+    }
+
+    /// One read per chat at a time (#455): two on their way can answer in the wrong order. A trigger that comes while one
+    /// runs may mean rows written after it was sent, so one more read follows it, whatever the number of triggers.
+    private func requestCatchUp(_ ref: SessionRef) {
+        guard catchUpAskedAgain[ref] == nil else { return catchUpAskedAgain[ref] = true }
+        catchUpAskedAgain[ref] = false
+        Task {
+            defer { catchUpAskedAgain[ref] = nil }
+            repeat {
+                catchUpAskedAgain[ref] = false
+                await catchUp(ref)
+            } while catchUpAskedAgain[ref] == true && isListed(ref.machineID)
         }
     }
 

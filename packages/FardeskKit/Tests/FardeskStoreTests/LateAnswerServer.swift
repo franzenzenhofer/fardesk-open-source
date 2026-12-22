@@ -1,4 +1,5 @@
 import FardeskFixtures
+@testable import FardeskStore
 import FardeskTestDaemon
 import Foundation
 
@@ -48,6 +49,20 @@ final class LateAnswerServer: @unchecked Sendable {
             if request.path.hasPrefix("/v1/machine") { return json(machine) }
             if request.path.hasPrefix("/v1/sessions?") || request.path == "/v1/sessions" { return json(sessions) }
             return other(request) ?? json(#"{"error":{"code":"not_found","message":"no such route"}}"#, status: "404 Not Found")
+        }
+    }
+
+    /// Starts this server and a model that has it as its one computer ("Studio"); both are stopped after `body`.
+    @MainActor
+    func asStudio(_ body: (AppModel, MachineEndpoint) async throws -> Void) async throws {
+        defer { stop() }
+        try await start()
+        try await StoreSandbox.with { sandbox in
+            let endpoint = try sandbox.addBox(port: port, name: "Studio")
+            let model = AppModel(configuration: sandbox.configuration())
+            await model.start()
+            defer { model.stop() }
+            try await body(model, endpoint)
         }
     }
 

@@ -100,7 +100,7 @@ describe("a plan that waits at the computer", () => {
 
   it("is not typable when the screen shows the dialog of another plan, and types nothing", async () => {
     const plan = await planAtComputer("# Paint the fence\n\n1. Buy paint.");
-    expect(plan).toMatchObject({ typable: false, planChoices: ["approve_manual", "revise"] });
+    expect(plan).toMatchObject({ typable: false, planChoices: ["approve_auto", "approve_manual", "revise"] });
     const response = await decide(plan.requestId, { decision: "approve_manual" });
     expect(response.status).toBe(409);
     expect(JSON.stringify(response.json)).toContain("Fix it");

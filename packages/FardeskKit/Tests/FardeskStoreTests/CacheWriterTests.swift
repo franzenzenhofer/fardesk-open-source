@@ -35,20 +35,35 @@ struct CacheWriterTests {
         #expect(sandbox.cache.loadFeed(machineID: machineID, sessionID: sessionID) == online, "the newest value is on disk")
     }
 
-    @Test func aFeedRemovedThroughTheWriterIsWrittenAgainAndAPendingWriteDoesNotBringItBack() throws {
+    @Test func aFeedRemovedThroughTheWriterIsWrittenAgainAndAPendingWriteDoesNotBringItBack() async throws {
         let sandbox = try StoreSandbox()
         let (machineID, sessionID) = (UUID(), "s1")
         let writer = CacheWriter(cache: sandbox.cache, machinesFile: sandbox.machinesFile, delay: 30)
         writer.saveFeed(feed("a"), machineID: machineID, sessionID: sessionID)
         writer.flush()
         writer.saveFeed(feed("b"), machineID: machineID, sessionID: sessionID)
-        try writer.removeFeed(machineID: machineID, sessionID: sessionID)
+        try await writer.removeFeed(machineID: machineID, sessionID: sessionID)
         writer.flush()
         #expect(sandbox.cache.loadFeed(machineID: machineID, sessionID: sessionID) == nil, "the pending write was dropped")
 
         writer.saveFeed(feed("a"), machineID: machineID, sessionID: sessionID)
         writer.flush()
         #expect(sandbox.cache.loadFeed(machineID: machineID, sessionID: sessionID) == feed("a"), "the same feed is written again")
+    }
+
+    /// #457: a write queued before Reload chat, on a writer that is busy, does not bring the file back.
+    @Test func aSaveQueuedBehindABusyWriterDoesNotRecreateARemovedFeed() async throws {
+        let sandbox = try StoreSandbox()
+        let (machineID, sessionID) = (UUID(), "s1")
+        let writer = CacheWriter(cache: sandbox.cache, machinesFile: sandbox.machinesFile, delay: 30)
+        let release = holdQueue(writer.queue)
+        writer.saveFeed(feed("a"), machineID: machineID, sessionID: sessionID)
+        writer.flushInBackground()
+        async let removed: Void = writer.removeFeed(machineID: machineID, sessionID: sessionID)
+        release()
+        try await removed
+        writer.flush()
+        #expect(sandbox.cache.loadFeed(machineID: machineID, sessionID: sessionID) == nil)
     }
 
     /// #398: a pairing writes its list at once; a list queued before it is older and must not land on disk after it.
@@ -75,9 +90,7 @@ struct CacheWriterTests {
 struct ReloadChatCacheTests {
     @Test func theSameFeedAfterReloadChatIsCachedAgain() async throws {
         try await StoreSandbox.with { sandbox in
-            let (model, machines) = try await sandbox.startedModelWithDeadMachines(["Studio"])
-            model.stop()
-            let ref = SessionRef(machineID: machines[0].id, sessionID: "s1")
+            let (model, ref) = try await sandbox.stoppedModelWithDeadChat()
             let same = FeedSnapshot(activities: [], nextBefore: "page")
             model.cacheWriter.saveFeed(same, machineID: ref.machineID, sessionID: ref.sessionID)
             model.cacheWriter.flush()

@@ -12,6 +12,7 @@ import { REVISE_PREFIX } from "../agents/claude/hooks/hookReply.js";
 const PLAN = `# Create notes\n\n1. Write notes.txt containing hi.\n2. Check it.\n${"Detail line that must arrive whole.\n".repeat(150)}`;
 const permissionPath = (requestId: string): string => `/v1/sessions/${HOOK_SESSION_ID}/permission/${requestId}`;
 const BYPASS_ON = { owned: { allowBypass: true } };
+const BYPASS_OPTION = "--dangerously-skip-permissions";
 
 let daemon: TestDaemon | null = null;
 
@@ -20,9 +21,9 @@ afterEach(async () => {
   daemon = null;
 });
 
-async function boot(configOverrides: Record<string, unknown>): Promise<TestDaemon> {
+async function boot(configOverrides: Record<string, unknown>, args: readonly string[] = [BYPASS_OPTION]): Promise<TestDaemon> {
   daemon = await startTestDaemon(configOverrides);
-  await seedHookSession(daemon);
+  await seedHookSession(daemon, {}, args);
   return daemon;
 }
 
@@ -61,6 +62,16 @@ describe("plan approval through the real hook command", () => {
     const answered = await answerPlan(await boot(BYPASS_ON), { decision: "approve_bypass" });
     expect(answered.status).toBe(200);
     expect(verdict(await answered.run)).toEqual({ behavior: "allow", updatedInput: { plan: PLAN }, updatedPermissions: [{ type: "setMode", mode: "bypassPermissions", destination: "session" }] });
+  });
+
+  it("approve_auto: offered in a session that was not started with bypass, where the machine allows bypass; switches to auto mode", async () => {
+    const running = await boot(BYPASS_ON, []);
+    const run = fire(running, "ExitPlanMode", { plan: PLAN });
+    const requestId = await pendingRequestId(running, "permission");
+    expect(running.services.activity(HOOK_SESSION_ID, {}).items.find((item) => item.kind === "permission")).toMatchObject({ planChoices: ["approve_auto", "approve_manual", "revise"] });
+    expect((await running.call("POST", permissionPath(requestId), { decision: "approve_bypass" })).status).toBe(400);
+    expect((await running.call("POST", permissionPath(requestId), { decision: "approve_auto" })).status).toBe(200);
+    expect(verdict(await run)).toEqual({ behavior: "allow", updatedInput: { plan: PLAN }, updatedPermissions: [{ type: "setMode", mode: "auto", destination: "session" }] });
   });
 
   it("approve_manual: allow and switch the session to default mode", async () => {
@@ -126,7 +137,7 @@ describe("a plan answer the dialog at the computer does not take", () => {
     expect(verdict(await answered.run)).toMatchObject({ behavior: "allow" });
     running.home.addRegistry({ fixture: "busy", sessionId: HOOK_SESSION_ID, pid, overrides: { status: "waiting" } });
     await waitUntil(() => atComputer(running) !== undefined);
-    expect(atComputer(running)).toMatchObject({ requestId: answered.requestId, title: "Ready to code?", plan: PLAN, planChoices: ["approve_manual", "revise"] });
+    expect(atComputer(running)).toMatchObject({ requestId: answered.requestId, title: "Ready to code?", plan: PLAN, planChoices: ["approve_auto", "approve_manual", "revise"] });
     expect(waitingFor(running)).toBe("terminal");
   });
 

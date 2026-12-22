@@ -58,9 +58,10 @@ export function summarise(lines: readonly TranscriptLine[], maxChars: number, pr
   const rows = reusable ? prebuilt.activities : buildRows(main, cwd ?? "").map((row) => row.activity);
   // Any call still without a result counts, not only the last row: a sibling that finished first is written after it.
   const runningTool = rows.findLast((activity): activity is ToolActivity => activity.kind === "tool" && activity.status === "running");
-  const lastReply = rows.findLast((activity) => activity.kind === "assistant");
+  // Only what Claude itself said: a plan or a message of another session (`origin`) is no answer.
+  const lastReply = rows.findLast((activity) => activity.kind === "assistant" && activity.origin === undefined);
   const running = runningTool !== undefined;
-  const sentence = lastReply === undefined ? "" : lastSentence(lastReply.text);
+  const sentence = lastReply?.kind === "assistant" ? lastSentence(lastReply.text) : "";
   const usage = lastContextUsage(main);
   const backgroundLaunches = openBackgroundLaunches(lines);
   return {

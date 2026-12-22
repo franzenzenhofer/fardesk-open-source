@@ -7,7 +7,17 @@ import { dialogStateSchema, isoTimestamp, permissionStateSchema, planChoiceSchem
 const activityBase = { id: z.string().min(1), ts: isoTimestamp };
 
 export const userActivitySchema = z.object({ ...activityBase, kind: z.literal("user"), text: z.string(), pictures: z.array(pictureFactsSchema).min(1).optional() });
-export const assistantActivitySchema = z.object({ ...activityBase, kind: z.literal("assistant"), text: z.string() });
+export const assistantActivitySchema = z.object({
+  ...activityBase,
+  kind: z.literal("assistant"),
+  text: z.string(),
+  /**
+   * Absent on what Claude itself said. "plan": a plan Claude wrote for the user to read; "session": a message another
+   * session sent into this chat; "command": what a command the user ran with "!" in the terminal printed. The text of
+   * the first two names it in its first line, for an app that does not know the field.
+   */
+  origin: z.enum(["plan", "session", "command"]).optional(),
+});
 export const toolActivitySchema = z.object({
   ...activityBase,
   kind: z.literal("tool"),

@@ -10,14 +10,10 @@ extension AppModel {
         dirtyFeeds.remove(ref)
         feeds.clear(ref)
         stepLogs[ref] = nil
-        do {
-            try cacheWriter.removeFeed(machineID: ref.machineID, sessionID: ref.sessionID)
-        } catch {
-            raise("Fardesk: could not delete the cached chat: \(ErrorText.detail(error))", area: "reload the chat", error: error)
-        }
+        let step = beginStep(ref, "Reloading the chat from \(machineName(ref.machineID))...")
+        await removeCachedFeed(ref)
         let id = ref.sessionID
         let readAt = feedGeneration(ref)
-        let step = beginStep(ref, "Reloading the chat from \(machineName(ref.machineID))...")
         let limit = firstPageRows
         let again: @MainActor () async -> Void = { [weak self] in await self?.reloadChat(ref) }
         guard let page = await perform(
@@ -31,5 +27,13 @@ extension AppModel {
         }
         finishStep(ref, step, as: "Reloaded \(page.items.count) rows")
         refreshFeed(with: page, of: ref, readAt: readAt, as: .open)
+    }
+
+    private func removeCachedFeed(_ ref: SessionRef) async {
+        do {
+            try await cacheWriter.removeFeed(machineID: ref.machineID, sessionID: ref.sessionID)
+        } catch {
+            raise("Fardesk: could not delete the cached chat: \(ErrorText.detail(error))", area: "reload the chat", error: error)
+        }
     }
 }

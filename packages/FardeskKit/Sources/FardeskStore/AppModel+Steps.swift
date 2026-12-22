@@ -97,10 +97,25 @@ extension AppModel {
     /// double tap sends one request).
     func start(_ kind: ChatStart, _ ref: SessionRef) async -> SessionRef? {
         let key = ChatStart.Key(ref: ref, kind: kind)
-        guard chatStarts.begin(key) else { return nil }
-        defer { chatStarts.end(key) }
-        let id = ref.sessionID
-        return try? await runStart(origin: ref, action: kind.action, intro: kind.intro) { try await kind.call(on: $0, sessionID: id) }.get()
+        guard chatStarts[key] == nil else { return nil }
+        return await run(key).value
+    }
+
+    /// The answer of the resume of `ref`: the one that runs, else a new one (#454).
+    func joinResume(_ ref: SessionRef) async -> SessionRef? {
+        let key = ChatStart.Key(ref: ref, kind: .resume)
+        return await (chatStarts[key] ?? run(key)).value
+    }
+
+    private func run(_ key: ChatStart.Key) -> Task<SessionRef?, Never> {
+        let (kind, ref) = (key.kind, key.ref)
+        let task = Task<SessionRef?, Never> {
+            defer { chatStarts[key] = nil }
+            let id = ref.sessionID
+            return try? await runStart(origin: ref, action: kind.action, intro: kind.intro) { try await kind.call(on: $0, sessionID: id) }.get()
+        }
+        chatStarts[key] = task
+        return task
     }
 
     public func newSession(_ request: NewSessionRequest, on machineID: UUID) async -> SessionRef? {

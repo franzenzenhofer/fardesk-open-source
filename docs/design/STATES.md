@@ -13,7 +13,7 @@ Words in the tables are the exact strings. `<...>` is filled from data. "·" is 
 ## Rules that hold for every row
 
 1. **Attention is always actionable.** Every session that counts as "needs you" (orange, counted in the bottom
-   bar "N needs you") shows exactly one card in its chat the moment the chat opens, and that card has at least one
+   bar "3 need you") shows exactly one card in its chat the moment the chat opens, and that card has at least one
    button that does something. No orange row without a card, no card without a button. Test: `AttentionInvariant`.
 2. **One status word per state**, one icon per state, one colour per state, from one table in `FardeskStore`
    (`SessionPresentation` + `SessionRowGlyph`). App, CLI, widget, Live Activity and push use the same words.

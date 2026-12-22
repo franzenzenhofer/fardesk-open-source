@@ -52,7 +52,30 @@ public enum QuotedReply {
         return rows[..<end].last { normalized(parse($0.text)?.answer ?? $0.text) == wanted }?.id
     }
 
+    /// What the chat says when the quoted message is not among its loaded rows.
+    static func notLoadedWords(canLoadMore: Bool) -> String {
+        canLoadMore ? "Original not loaded. Tap Load earlier." : "The original message is not in this chat."
+    }
+
+    public static func isNotLoadedNotice(_ text: String) -> Bool {
+        [true, false].contains { notLoadedWords(canLoadMore: $0) == text }
+    }
+
     private static func normalized(_ text: String) -> String {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+extension AppModel {
+    /// The row a tapped quote answers (#448). When it is not among the loaded rows, the chat says so (#463).
+    public func quotedRow(of quote: String, before rowID: String, in ref: SessionRef, rows: [(id: String, text: String)]) -> String? {
+        let scope = NoticeScope.session(ref)
+        if let original = QuotedReply.originalID(of: quote, before: rowID, in: rows) {
+            if let shown = notices[scope], QuotedReply.isNotLoadedNotice(shown.text) { dismissNotice(in: scope) }
+            return original
+        }
+        recordEvent("ui", "feed: the quoted message is not loaded")
+        tell(QuotedReply.notLoadedWords(canLoadMore: feeds.feed(for: ref).canLoadMore), failed: false, in: scope)
+        return nil
     }
 }

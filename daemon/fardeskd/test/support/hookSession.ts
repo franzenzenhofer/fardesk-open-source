@@ -15,9 +15,9 @@ export function hookFixtureText(name: string): string {
   return readFileSync(fixturePath("hooks", name), "utf8");
 }
 
-export async function seedHookSession(daemon: TestDaemon, registryOverrides: Record<string, unknown> = {}): Promise<{ pid: number; transcript: string }> {
+export async function seedHookSession(daemon: TestDaemon, registryOverrides: Record<string, unknown> = {}, args: readonly string[] = []): Promise<{ pid: number; transcript: string }> {
   const { path } = daemon.home.addTranscript({ fixture: "01b-minimal-session", sessionId: HOOK_SESSION_ID });
-  const { pid } = daemon.home.addRegistry({ fixture: "busy", sessionId: HOOK_SESSION_ID, overrides: registryOverrides });
+  const { pid } = daemon.home.addRegistry({ fixture: "busy", sessionId: HOOK_SESSION_ID, pid: daemon.home.spawnLive(args), overrides: registryOverrides });
   await waitUntil(() => daemon.services.sessions().some((session) => session.id === HOOK_SESSION_ID));
   return { pid, transcript: path };
 }

@@ -14,6 +14,16 @@ public actor FeedRowBuilder {
         FeedItems.make(input, style: style, previous: previous, parse: parsed)
     }
 
+    /// The newest screen of the feed, from block `start` on, for a screen too long to build on the main actor.
+    func buildFirstScreen(_ input: FeedInput, style: FeedStyle, from start: Int) -> FeedRender {
+        FeedItems.make(input, style: style, previous: nil, from: start, parse: parsed)
+    }
+
+    /// True when `text` is not in the cache: showing it costs a parse.
+    nonisolated func needsParse(_ text: String) -> Bool {
+        cache.cached(text) == nil
+    }
+
     /// A parse through the cache, from any thread: the renderer builds a first screen with it on the main actor.
     nonisolated func parsed(_ text: String) -> [ParsedMarkdown] {
         cache.parsed(text, parse: parse)

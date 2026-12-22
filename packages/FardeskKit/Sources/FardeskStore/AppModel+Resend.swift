@@ -6,6 +6,8 @@ import Foundation
 public enum ResendWords {
     public static let title = "Resend"
     public static let symbol = "arrow.uturn.forward"
+    /// Said while the files of the row are loaded back from the computer (#462).
+    public static let preparing = "Preparing to resend..."
 
     /// What is said when files of the row could not be loaded from the computer and the message went without them.
     static func sentWithout(_ missing: [AttachedFile]) -> String { "Sent without \(count(missing))" }
@@ -42,7 +44,18 @@ extension FeedBlock {
     }
 }
 
+/// One Resend: the row of one chat.
+struct ResendKey: Hashable {
+    let ref: SessionRef
+    let rowID: String
+}
+
 extension AppModel {
+    /// True from the tap on Resend until the row's files are here.
+    public func isPreparingResend(_ block: FeedBlock, in ref: SessionRef) -> Bool {
+        preparingResends[ResendKey(ref: ref, rowID: block.id)] != nil
+    }
+
     /// The path a resent message takes: the one the composer of the chat takes.
     enum ResendRoute: Equatable {
         /// `submit`: a reply (also to the Coordinator's own chat, whose delivery asks it again once it ended).
@@ -72,21 +85,24 @@ extension AppModel {
 
     /// Sends an own row again as a new message: its words, and its files loaded back from the computer that stored
     /// them. A file that cannot be loaded is left out and the chat says so ("Sent without 1 picture"); when nothing is
-    /// left, nothing is sent and the chat says that. `.cleared` names the chat to show when a resume moved it.
+    /// left, nothing is sent and the chat says that. A second tap while the files load is the same Resend.
+    /// `.cleared` names the chat to show when a resume moved it.
     @discardableResult
     public func resend(_ block: FeedBlock, in ref: SessionRef) async -> SubmitResult {
         guard isAvailable(.composer), let row = block.resendable, resendRoute(in: ref) != nil else { return .failed }
-        var attachments: [OutgoingAttachment] = []
-        var missing: [AttachedFile] = []
-        for file in row.files {
-            if let data = try? await attachmentData(in: ref, path: file.path) {
-                attachments.append(OutgoingAttachment(source: .data(data), mediaType: Self.mediaType(of: file), filename: file.displayName))
-            } else {
-                missing.append(file)
-            }
-        }
+        let key = ResendKey(ref: ref, rowID: block.id)
+        if let running = preparingResends[key] { return await running.value }
+        let run = Task { await sendAgain(row, as: key) }
+        preparingResends[key] = run
+        return await run.value
+    }
+
+    private func sendAgain(_ row: (text: String, files: [AttachedFile]), as key: ResendKey) async -> SubmitResult {
+        let ref = key.ref
         // The Coordinator's screen without a chat shows the notices of the list.
         let scope: NoticeScope = ref.isPendingCoordinator ? .list : .session(ref)
+        let (attachments, missing) = await loadAttachments(of: row.files, in: ref, saying: scope)
+        preparingResends[key] = nil
         if row.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, attachments.isEmpty {
             // Nothing left to send: the notice carries no message, so Fix it repairs the chat itself.
             tell(ResendWords.notSent(missing), failed: true, in: scope, repair: .chat(ref))
@@ -94,16 +110,8 @@ extension AppModel {
         }
         // Looked up again: the chat may have changed while the files loaded.
         guard let route = resendRoute(in: ref) else { return .failed }
-        let message = OutgoingMessage(text: row.text, attachments: attachments)
         let before = Set(outbox.messages.map(\.id))
-        let result: SubmitResult
-        switch route {
-        case .reply: result = await submit(message, to: ref)
-        case .resume: result = await resumeAndSend(message, in: ref)
-        case .coordinatorStart:
-            askCoordinatorQueued(message, on: ref.machineID)
-            result = .sent
-        }
+        let result = await send(OutgoingMessage(text: row.text, attachments: attachments), on: route, to: ref)
         guard !missing.isEmpty, result != .failed else { return result }
         let shown: NoticeScope = if case .cleared(let moved) = result { .session(moved) } else { scope }
         // The message went out but without the missing file: Fix it is scoped to that message, so recovering it never
@@ -111,6 +119,37 @@ extension AppModel {
         let resent = outbox.messages.first { !before.contains($0.id) }
         tell(ResendWords.sentWithout(missing), failed: true, in: shown, repair: resent.map { .message($0.ref, $0.id) })
         return result
+    }
+
+    /// The row's files from the computer, and those that could not be loaded. The chat says it is preparing meanwhile.
+    private func loadAttachments(
+        of files: [AttachedFile], in ref: SessionRef, saying scope: NoticeScope
+    ) async -> ([OutgoingAttachment], [AttachedFile]) {
+        guard !files.isEmpty else { return ([], []) }
+        let preparing = ActionFeedback(text: ResendWords.preparing, state: .running)
+        showNotice(preparing, in: scope)
+        var attachments: [OutgoingAttachment] = []
+        var missing: [AttachedFile] = []
+        for file in files {
+            if let data = try? await attachmentData(in: ref, path: file.path) {
+                attachments.append(OutgoingAttachment(source: .data(data), mediaType: Self.mediaType(of: file), filename: file.displayName))
+            } else {
+                missing.append(file)
+            }
+        }
+        // Another notice that took its place stays.
+        if notices[scope] == preparing { dismissNotice(in: scope) }
+        return (attachments, missing)
+    }
+
+    private func send(_ message: OutgoingMessage, on route: ResendRoute, to ref: SessionRef) async -> SubmitResult {
+        switch route {
+        case .reply: return await submit(message, to: ref)
+        case .resume: return await resumeAndSend(message, in: ref)
+        case .coordinatorStart:
+            askCoordinatorQueued(message, on: ref.machineID)
+            return .sent
+        }
     }
 
     /// The media type the daemon stored a file under, read from the extension it gave the file.

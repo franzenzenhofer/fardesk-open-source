@@ -26,20 +26,29 @@ extension AppModel {
         outboxTook(ref)
         outbox.set(id, .queued(waitingFor: PendingMessage.resumingChat))
         sendSignal += 1
-        guard let resumed = await resume(ref) else {
-            // The message now lives in the chat as "Not sent" with Retry: the composer must not keep a second copy.
-            outbox.set(id, .failed("The chat could not be resumed"))
-            return .sent
-        }
-        if resumed != ref { outbox.move(id, to: resumed) }
-        outbox.set(id, .queued(waitingFor: nil))
-        enqueueDelivery(id)
+        guard let resumed = await resumeForWaitingMessages(ref) else { return .sent }
         return resumed == ref ? .sent : .cleared(resumed)
+    }
+
+    /// Resumes the chat, or waits for the resume that runs, then sends every message typed meanwhile in the order it was
+    /// typed. A refusal leaves each in the chat as "Not sent" with Retry: the composer must not keep a second copy.
+    private func resumeForWaitingMessages(_ ref: SessionRef) async -> SessionRef? {
+        let resumed = await joinResume(ref)
+        for message in outbox.pending(for: ref) where message.state == .queued(waitingFor: PendingMessage.resumingChat) {
+            guard let resumed else {
+                outbox.set(message.id, .failed("The chat could not be resumed"))
+                continue
+            }
+            if resumed != ref { outbox.move(message.id, to: resumed) }
+            outbox.set(message.id, .queued(waitingFor: nil))
+            enqueueDelivery(message.id)
+        }
+        return resumed
     }
 
     /// A slash command has no bubble to show early: it runs on the resumed chat.
     private func resumeThenSubmit(_ message: OutgoingMessage, in ref: SessionRef) async -> SubmitResult {
-        guard let resumed = await resume(ref) else { return .failed }
+        guard let resumed = await resumeForWaitingMessages(ref) else { return .failed }
         let result = await submit(message, to: resumed)
         guard result == .sent, resumed != ref else { return result }
         return .cleared(resumed)

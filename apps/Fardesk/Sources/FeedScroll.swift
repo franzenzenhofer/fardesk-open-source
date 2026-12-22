@@ -15,8 +15,8 @@ import SwiftUI
 ///   round 12 row 2.7). No timer, no retry.
 /// - The owner's own scroll is a hand on the feed (`FeedHold.scroll`): older rows wait while it moves the feed and land
 ///   when it rests, so the row being read is taken from a still screen and nothing pulls against the finger.
-/// - Older rows load by themselves when the owner's own scroll comes to rest with "Load earlier" in sight
-///   (`FeedEarlierLoad`, row 2.8); their place is kept as after a tap.
+/// - Older rows load by themselves while he reads within a few screens of the oldest loaded row (`FeedEarlierLoad`,
+///   row 2.8); their place is kept as after a tap.
 struct FeedScroll: View {
     @Environment(AppModel.self) private var model
     @Environment(VoiceReader.self) private var voice
@@ -40,11 +40,9 @@ struct FeedScroll: View {
     @State private var hasNewActivity = false
     /// The newest block when the feed stopped following: the pill counts the blocks after it (`FeedNewRows`).
     @State private var lastSeenBlockID: String?
-    @State private var loadingEarlier = false
-    /// "Load earlier" is in sight in a feed that scrolls (`FeedEarlierLoad`), and the last load brought nothing: the
-    /// two facts the load that starts by itself at rest needs besides the ones above.
-    @State private var earlierInSight = false
-    @State private var earlierBroughtNothing = false
+    /// The load of older rows that runs, and when one may start by itself; `nearEdge`: the oldest loaded row is near.
+    @State private var earlierLoad = FeedEarlierLoad()
+    @State private var nearEdge = false
     /// What the last "Load earlier messages" brought, faded in and marked (nil before the first tap).
     @State private var earlier: EarlierRows?
 
@@ -84,6 +82,7 @@ struct FeedScroll: View {
         .onAppear { memory.follows = follows }
         // A scroll view that goes away mid-scroll reports no rest: its hand is taken off here.
         .onDisappear { handOff() }
+        .overlay(alignment: .top) { FeedNotice(ref: ref, place: .floating) }
         .overlay(alignment: .bottom) {
             if hasNewActivity, !follows { newActivityPill }
         }
@@ -98,10 +97,7 @@ struct FeedScroll: View {
             default: nil
             }
         }
-        guard let original = QuotedReply.originalID(of: quote, before: rowID, in: rows) else {
-            model.recordEvent("ui", "feed: the quoted message is not loaded")
-            return
-        }
+        guard let original = model.quotedRow(of: quote, before: rowID, in: ref, rows: rows) else { return }
         setFollows(false, "quote tapped")
         withAnimation(Motion.state) { proxy.scrollTo(original, anchor: .center) }
     }
@@ -118,7 +114,7 @@ struct FeedScroll: View {
         let arriving = render.animatedInserts(following: follows)
         return VStack(alignment: .leading, spacing: FeedMetrics.rowSpacing) {
             if render.canLoadMore {
-                LoadEarlierButton(isLoading: loadingEarlier) { loadEarlier() }
+                LoadEarlierButton(isLoading: earlierLoad.isLoading) { loadEarlier() }
             }
             if model.isEmptyNewChat(ref, showing: render) { NewChatHintRow(ref: ref) }
             if eagerStart > 0 {
@@ -134,7 +130,7 @@ struct FeedScroll: View {
             PendingRequestCards(ref: ref, requests: render.requests)
             AttentionCardView(ref: ref, feedShowsRequest: render.requests.showsRequest)
             ChatRepairRow(ref: ref)
-            NoticeRow(scope: .session(ref))
+            FeedNotice(ref: ref, place: .atEnd)
         }
         .padding(FeedMetrics.feedPadding)
         .coordinateSpace(.named(FeedAnchor.contentSpace))
@@ -179,10 +175,18 @@ struct FeedScroll: View {
     private func geometryChanged(from old: FeedPinning.Viewport, to new: FeedPinning.Viewport) {
         measures.measured(from: old, to: new, model: model)
         memory.measured(new)
-        keepPlace()
-        let inSight = FeedEarlierLoad.buttonInSight(new)
-        if earlierInSight != inSight { earlierInSight = inSight }
+        let near = FeedEarlierLoad.isNearLoadedEdge(new)
+        if nearEdge != near { nearEdge = near }
+        // Not while the place is being written back: the rows are in, the offset is not moved below them yet.
+        if !keepPlace() { loadEarlierAhead(nearEdge: near) }
         if isAtEnd != new.isAtEnd { isAtEnd = new.isAtEnd }
+        // Also while not following: below the end there is nothing to read. Never under a finger, which may pull past it.
+        if new.isPastEnd, !memory.scrolling, !appScrolls {
+            if new.sizeChanged(from: old) {
+                model.recordEvent("ui", "feed: \(Int(-new.distanceFromEnd)) pt past the end after a layout: to the end")
+            }
+            scrollPosition.scrollTo(edge: .bottom)
+        }
         if new.isAtEnd {
             if hasNewActivity { hasNewActivity = false }
         } else if follows, !appScrolls {
@@ -205,10 +209,12 @@ struct FeedScroll: View {
     /// settle in more than one layout (measured 2026-11-26: a second one, taller by the mark, followed the first, and
     /// the write for it was dropped while the first was on its way). So while the place is held, every measurement
     /// that is not at the place is answered with a write.
-    private func keepPlace() {
-        guard let target = memory.target() else { return }
+    @discardableResult
+    private func keepPlace() -> Bool {
+        guard let target = memory.target() else { return false }
         model.recordEvent("ui", "feed: the row being read moved, back to its place at \(Int(target)) pt")
         scrollPosition.scrollTo(y: target)
+        return true
     }
 
     /// A row was laid out: when it is the row being read, its new place is measured now, which can be after the scroll
@@ -223,7 +229,7 @@ struct FeedScroll: View {
     ///
     /// The owner's scroll is also a hand on the feed (`FeedHold.scroll`): older rows wait while it moves the feed. At
     /// rest the order matters: `follows` is decided first, then the hand comes off (the older rows that waited land
-    /// now, and the row being read is taken from this still screen), and only then may a load start by itself.
+    /// now, and the row being read is taken from this still screen), and only then is a next load looked for.
     private func phaseChanged(from old: ScrollPhase, to new: ScrollPhase) {
         measures.phaseChanged(to: new, model: model)
         // An animated scroll of the app's own (the pill) is left to finish; where it rests is checked once it is done.
@@ -237,7 +243,7 @@ struct FeedScroll: View {
         case .idle where old == .interacting || old == .decelerating || old == .tracking:
             setFollows(isAtEnd, "came to rest")
             handOff()
-            loadEarlierAtRest()
+            loadEarlierAhead(nearEdge: nearEdge)
         default:
             handOff()
         }
@@ -269,34 +275,60 @@ struct FeedScroll: View {
     /// moves the feed the render waits and lands at its rest (`FeedHold.scroll`), so the row is taken from where he
     /// stopped, not from where the load started.
     private func loadEarlier() {
-        let first = box.feed.blocks.first?.id
-        loadingEarlier = true
-        Task {
-            await model.loadOlder(ref)
-            // Nothing came above (the start was reached, or the call failed): no rows will end the spinner.
-            guard box.feed.blocks.first?.id == first else { return }
-            loadingEarlier = false
-            earlierBroughtNothing = true
-        }
+        earlierLoad.begin(at: .now)
+        awaitEarlier { await model.loadOlder(ref) }
     }
 
-    /// The owner's scroll came to rest with "Load earlier" in sight: the load starts by itself, exactly as a tap would
-    /// start it. Never during a drag or a fling, never in a loop (`FeedEarlierLoad`).
-    private func loadEarlierAtRest() {
-        guard FeedEarlierLoad.mayStart(
-            canLoadMore: render.canLoadMore, isLoading: loadingEarlier, lastLoadBroughtNothing: earlierBroughtNothing,
-            follows: follows, buttonInSight: earlierInSight
-        ) else { return }
-        model.recordEvent("ui", "feed: came to rest with Load earlier in sight: loading by itself")
-        loadEarlier()
+    /// The owner reads near the oldest loaded row: the next page is asked for before he gets there.
+    private func loadEarlierAhead(nearEdge: Bool) {
+        guard earlierLoad.mayStart(canLoadMore: render.canLoadMore, follows: follows, nearEdge: nearEdge) else { return }
+        let wait = earlierLoad.begin(at: .now)
+        model.recordEvent("ui", "feed: near the oldest loaded row: loading earlier by itself")
+        awaitEarlier { await model.loadOlderAhead(ref, after: wait) }
+    }
+
+    private func awaitEarlier(_ load: @escaping () async -> Bool) {
+        let first = box.feed.blocks.first?.id
+        Task {
+            let arrived = await load()
+            // Rows came above: their landing ends the spinner. Else no rows will.
+            guard box.feed.blocks.first?.id == first else { return }
+            earlierLoad.ended(arrived: arrived)
+        }
     }
 
     /// The mark above the rows that were there and the end of the spinner, in the same update as the rows themselves,
     /// so the feed is laid out once with all of it.
     private func olderRowsArrived(before previousFirst: String?) {
-        guard loadingEarlier else { return }
+        guard earlierLoad.isLoading else { return }
         earlier = EarlierRows(blockIDs: render.blockIDs, previousFirstID: previousFirst)
-        loadingEarlier = false
-        earlierBroughtNothing = false
+        earlierLoad.ended(arrived: true)
+    }
+}
+
+/// The chat's notice, at the end of the feed. The one about a quote whose original is not loaded floats at the top
+/// instead: the owner reads further up where the quote is, and the feed must not move under the tap (#463). Its own view,
+/// so a notice does not draw the rows again.
+private struct FeedNotice: View {
+    enum Place { case atEnd, floating }
+
+    @Environment(AppModel.self) private var model
+    let ref: SessionRef
+    let place: Place
+
+    var body: some View {
+        let floats = model.notices[.session(ref)].map { QuotedReply.isNotLoadedNotice($0.text) } ?? false
+        switch place {
+        case .atEnd:
+            if !floats { NoticeRow(scope: .session(ref)) }
+        case .floating:
+            if floats {
+                NoticeRow(scope: .session(ref), edge: .top)
+                    .padding(12)
+                    .background(.background, in: .rect(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.primary, lineWidth: 1.5))
+                    .padding()
+            }
+        }
     }
 }

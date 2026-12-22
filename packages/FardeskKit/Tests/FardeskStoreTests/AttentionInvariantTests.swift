@@ -116,6 +116,6 @@ struct AttentionInvariantTests {
         let withCard = sessions.filter { !Self.cards($0, feed: feeds[$0.id] ?? SessionFeed()).isEmpty }
         #expect(state.needsYouCount == withCard.count)
         #expect(state.needsYouCount == Self.reasons.count * Self.feeds.count + 1, "every waiting chat plus the stalled working one")
-        #expect(NeedsYouLabel.text(count: state.needsYouCount) == "\(withCard.count) needs you")
+        #expect(NeedsYouLabel.text(count: state.needsYouCount) == "\(withCard.count) need you")
     }
 }

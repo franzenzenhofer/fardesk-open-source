@@ -89,11 +89,17 @@ extension AppModel {
         }
     }
 
+    /// One poll of the hub: who is online, then what waits for an answering hub.
+    public func pollHub() async {
+        guard let api = await readHubList() else { return }
+        await maintainHub(api)
+    }
+
     /// Asks the hub who is online and applies the answer. An unreachable hub shows every machine
     /// offline and says so in words, but only after the hub failed for `hubFailureGrace`; the poll gives up after
-    /// `hubPollTimeout`, not the 15 s default.
-    public func pollHub() async {
-        guard let hub = access.hubEndpoint else { return }
+    /// `hubPollTimeout`, not the 15 s default. The hub that answered; nil when no answer was applied.
+    func readHubList() async -> FardeskAPI? {
+        guard let hub = access.hubEndpoint else { return nil }
         let started = Date()
         let poll = hubPolls.start()
         do {
@@ -101,17 +107,26 @@ extension AppModel {
             let answer = try await api.hub()
             // The periodic poll and a pull to refresh overlap: an older answer that lands last would close the stream
             // the newer one opened and show the machine offline again (#340).
-            guard hubPolls.admit(poll) else { return recordEvent("hub", "dropped an older hub answer that came last") }
+            guard hubPolls.admit(poll) else {
+                recordEvent("hub", "dropped an older hub answer that came last")
+                return nil
+            }
             knownHubName = answer.hub
             hubFailureRun = nil
             setHubStatus(.reachable, since: started)
             applyHub(answer)
-            // A push registration that did not reach the hub goes now that it answers (SAM-27).
-            if pushRegistrationKey == nil, pushRequest != nil { await registerPushOnHub() }
-            if outbox.hasKeptOnHub { await followKeptMessages(api) }
+            return api
         } catch {
             handleHubFailure(error, since: started)
+            return nil
         }
+    }
+
+    /// What goes to a hub that just answered (#464: a pull to refresh reads the computers meanwhile).
+    func maintainHub(_ api: FardeskAPI) async {
+        // A push registration that did not reach the hub goes now that it answers (SAM-27).
+        if pushRegistrationKey == nil, pushRequest != nil { await registerPushOnHub() }
+        if outbox.hasKeptOnHub { await followKeptMessages(api) }
     }
 
     /// Reads what became of the messages the hub keeps for an away computer (#261), only while there are some. A hub that

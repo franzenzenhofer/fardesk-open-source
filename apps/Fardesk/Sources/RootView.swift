@@ -51,14 +51,10 @@ struct RootView: View {
         }
         grant.started { UIApplication.shared.endBackgroundTask(task) }
         model.stop()
-        let writer = model.cacheWriter
-        let drafts = model.drafts.writer
-        let outbox = model.outboxKeeper.writer
+        let write = model.backgroundWrites()
         let model = model
         Task.detached {
-            writer.flush()
-            drafts.flush()
-            outbox.flush()
+            write()
             await model.sendsOnTheirWayEnd()
             await grant.finish()
         }

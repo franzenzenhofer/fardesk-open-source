@@ -43,9 +43,9 @@ public struct SessionRowGlyph: Equatable, Sendable {
     }
 }
 
-/// The orange "N needs you" text in the bottom bar; nothing when no session waits.
+/// The orange "1 needs you" or "3 need you" at the top of the list; nothing when no session waits.
 public enum NeedsYouLabel {
     public static func text(count: Int) -> String? {
-        count > 0 ? "\(count) needs you" : nil
+        count > 0 ? "\(count) \(count == 1 ? "needs" : "need") you" : nil
     }
 }

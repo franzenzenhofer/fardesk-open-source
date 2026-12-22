@@ -39,11 +39,15 @@ function byTime(rows: Activity[], extra: Activity[]): Activity[] {
   return rows;
 }
 
-export function sessionFeed(store: SessionStore, broker: Pick<Broker, "activities">, sessionId: string): Activity[] {
+export function sessionFeed(store: SessionStore, broker: Pick<Broker, "activities">, sessionId: string): readonly Activity[] {
   // The broker only ever holds permission, question and dialog activities, and all carry a `state`.
   const requests = broker.activities(sessionId) as Request[];
   const settled = requests.filter((activity) => !isOpenRequest(activity) && keepsRequest(activity, sessionId));
-  return [...byTime(store.activities(sessionId), settled), ...requests.filter(isOpenRequest)];
+  const open = requests.filter(isOpenRequest);
+  const rows = store.activities(sessionId);
+  // No request row joins the chat: its own rows are the feed, so a page of a long chat copies only itself (#465).
+  if (settled.length === 0 && open.length === 0) return rows;
+  return [...byTime([...rows], settled), ...open];
 }
 
 export function pagedFeed(

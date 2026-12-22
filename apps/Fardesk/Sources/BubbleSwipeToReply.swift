@@ -1,5 +1,8 @@
 import FardeskStore
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 extension View {
     /// Swipe right on a bubble to reply to it (#448, `ReplySwipe`): the row follows the finger, an arrow behind it pops at
@@ -12,14 +15,12 @@ extension View {
 
 #if os(iOS)
 private struct BubbleSwipeToReply: ViewModifier {
-    private enum Phase { case waiting, swiping, ignored }
-
     @Environment(AppModel.self) private var model
     @Environment(\.attachmentSession) private var session
     @Environment(\.feedHand) private var hand
     let rowID: String
     let text: String
-    @State private var phase = Phase.waiting
+    @State private var swiping = false
     @State private var travel = 0.0
     @State private var popped = false
 
@@ -30,7 +31,7 @@ private struct BubbleSwipeToReply: ViewModifier {
             content
                 .offset(x: ReplySwipe.shown(travel))
                 .background(alignment: .leading) { icon }
-                .simultaneousGesture(drag)
+                .gesture(ReplyPan(moved: moved, ended: finish, cancelled: release))
                 .onDisappear { release() }
         }
     }
@@ -45,20 +46,12 @@ private struct BubbleSwipeToReply: ViewModifier {
             .accessibilityHidden(true)
     }
 
-    private var drag: some Gesture {
-        DragGesture(minimumDistance: 12, coordinateSpace: .global)
-            .onChanged { moved(by: $0) }
-            .onEnded { _ in finish() }
-    }
-
-    private func moved(by drag: DragGesture.Value) {
-        if phase == .waiting {
-            let starts = ReplySwipe.starts(dx: drag.translation.width, dy: drag.translation.height, startX: drag.startLocation.x)
-            phase = starts ? .swiping : .ignored
-            if starts { hand?.dragBegan(rowID) }
+    private func moved(by width: Double) {
+        if !swiping {
+            swiping = true
+            hand?.dragBegan(rowID)
         }
-        guard phase == .swiping else { return }
-        travel = max(drag.translation.width, 0)
+        travel = max(width, 0)
         let passed = ReplySwipe.passed(travel)
         guard passed != popped else { return }
         withAnimation(Motion.pop) { popped = passed }
@@ -66,17 +59,57 @@ private struct BubbleSwipeToReply: ViewModifier {
     }
 
     private func finish() {
-        let replies = phase == .swiping && ReplySwipe.passed(travel)
+        let replies = swiping && ReplySwipe.passed(travel)
         release()
         if replies, let session { model.reply(to: rowID, quoting: text, in: session) }
     }
 
     /// The finger is up (or the row is gone): the row goes back and the feed may land its renders again.
     private func release() {
-        if phase == .swiping { hand?.dragEnded(rowID) }
-        phase = .waiting
+        if swiping { hand?.dragEnded(rowID) }
+        swiping = false
         popped = false
         withAnimation(Motion.state) { travel = 0 }
+    }
+}
+
+/// The sideways drag of a bubble. It decides once, when the finger has moved: a drag that is no reply swipe
+/// (`ReplySwipe.starts`) fails there and then, so the feed scrolls. A SwiftUI `DragGesture` cannot fail like that: it kept
+/// every touch that began on a bubble, and the feed scrolled only from the margins (4.46.0, found on the owner's phone).
+private struct ReplyPan: UIGestureRecognizerRepresentable {
+    let moved: (Double) -> Void
+    let ended: () -> Void
+    let cancelled: () -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Judge { Judge() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        switch pan.state {
+        case .began, .changed: moved(pan.translation(in: nil).x)
+        case .ended: ended()
+        case .cancelled, .failed: cancelled()
+        default: break
+        }
+    }
+
+    final class Judge: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
+            let speed = pan.velocity(in: nil)
+            return ReplySwipe.starts(dx: speed.x, dy: speed.y, startX: pan.location(in: nil).x - pan.translation(in: nil).x)
+        }
+
+        /// The system's swipe back from anywhere in the page waits for the reply swipe; the feed's scrolling never does.
+        func gestureRecognizer(_: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other is UIPanGestureRecognizer && !(other.view is UIScrollView)
+        }
     }
 }
 #else

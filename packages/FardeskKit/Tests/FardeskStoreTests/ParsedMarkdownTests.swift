@@ -27,9 +27,22 @@ struct ParsedMarkdownTests {
         ])
     }
 
-    @Test func aFenceStaysProse() throws {
-        let text = "```\n| not | a table |\n|---|---|\n```"
-        #expect(ParsedMarkdown.parse(text) == [.prose(try inline(text))])
+    @Test func aFenceIsNoTable() {
+        let blocks = ParsedMarkdown.parse("```\n| not | a table |\n|---|---|\n```")
+        #expect(blocks == [.prose(ParsedMarkdown.inline("```\n| not | a table |\n|---|---|\n```"))])
+    }
+
+    @Test func aFencedBlockKeepsItsLinesAndIsCode() {
+        let parsed = ParsedMarkdown.inline("Listing **now**:\n\n```swift\nlet a = 1\n\n  let b = \"**\"\n```\nDone")
+        #expect(String(parsed.characters) == "Listing now:\n\nlet a = 1\n\n  let b = \"**\"\nDone")
+        let code = parsed.runs.filter { $0.inlinePresentationIntent == .code }.map { String(parsed[$0.range].characters) }
+        #expect(code == ["let a = 1\n\n  let b = \"**\""])
+    }
+
+    @Test func aFenceStillBeingWrittenIsCodeAndAnEmptyOneIsNothing() {
+        #expect(String(ParsedMarkdown.inline("```\ntotal 0\ndrwx").characters) == "total 0\ndrwx")
+        #expect(String(ParsedMarkdown.inline("```\n```").characters).isEmpty)
+        #expect(String(ParsedMarkdown.inline("").characters).isEmpty)
     }
 
     @Test func theInlineParseOffTheMainThreadGivesTheSameText() async {

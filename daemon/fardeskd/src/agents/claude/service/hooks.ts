@@ -5,6 +5,7 @@ import type { OwnedRunner } from "../owned/types.js";
 import type { Broker } from "../../../permissions/broker.js";
 import { LEGACY_HOOK_WAIT_SECONDS } from "../hooks/command.js";
 import { toHookOutput } from "../hooks/hookReply.js";
+import { EXIT_PLAN_MODE } from "../../../permissions/describe.js";
 import type { Notifier } from "../../../push/notifier.js";
 import type { SessionStore } from "../../../sessions/store.js";
 import type { Logger } from "../../../core/log.js";
@@ -19,6 +20,8 @@ export type HookHandlerDeps = {
   store: Pick<SessionStore, "refresh" | "poll">;
   typable: Pick<TypableTrigger, "refresh">;
   notifier: Pick<Notifier, "done" | "handOff">;
+  /** Whether this session was started with bypass allowed; asked only for a plan. */
+  mayBypass(sessionId: string): Promise<boolean>;
   log: Logger;
 };
 
@@ -30,7 +33,8 @@ async function askBroker(deps: HookHandlerDeps, event: HookEvent, closed: AbortS
   }
   // Never wait longer than the hook itself: when its curl gives up first, the request would end without a hand-off.
   const maxWaitMs = (event.waitSeconds ?? LEGACY_HOOK_WAIT_SECONDS) * MS_PER_SECOND;
-  const handle = deps.broker.ask({ sessionId, toolName, toolInput, cwd, maxWaitMs });
+  const bypass = toolName === EXIT_PLAN_MODE ? { mayBypass: await deps.mayBypass(sessionId) } : {};
+  const handle = deps.broker.ask({ sessionId, toolName, toolInput, cwd, maxWaitMs, ...bypass });
   const cancel = (): void => { deps.broker.cancelRequest(sessionId, handle.requestId); };
   // The hook connection may already be closed (dialog answered in the terminal): then no listener would ever fire.
   if (closed.aborted) cancel();
