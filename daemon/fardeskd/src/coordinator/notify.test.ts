@@ -1,30 +1,25 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createTestApnsClient, startApnsServer } from "../../test/support/apnsServer.js";
-import type { ApnsTestServer } from "../../test/support/apnsServer.js";
 import { runTool } from "../../test/support/coordinator.js";
-import { startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { waitUntil } from "../../test/support/env.js";
+import { startPushRig } from "../../test/support/pushRig.js";
+import type { PushRig } from "../../test/support/pushRig.js";
 import { createCoordinatorBackend } from "./backend.js";
 
 const TOKEN_A = "aa".repeat(32);
 const TOKEN_B = "bb".repeat(32);
 const COORDINATOR_ID = "coordinator-session-id";
 
-let daemon: TestDaemon | null = null;
-let server: ApnsTestServer | null = null;
+let rig: PushRig | null = null;
 
 afterEach(async () => {
-  await daemon?.close();
-  await server?.stop();
-  daemon = null;
-  server = null;
+  await rig?.close();
+  rig = null;
 });
 
-async function start(withPush: boolean): Promise<{ daemon: TestDaemon; server: ApnsTestServer }> {
-  server = await startApnsServer();
-  daemon = await startTestDaemon({ push: { content: "full", mode: "direct" } }, { apns: withPush ? createTestApnsClient(server) : null });
-  return { daemon, server };
+async function start(withKey: boolean): Promise<PushRig> {
+  rig = await startPushRig({ withKey });
+  return rig;
 }
 
 const register = (target: TestDaemon, token: string): void => {

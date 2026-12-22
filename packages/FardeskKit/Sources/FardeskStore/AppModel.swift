@@ -54,6 +54,9 @@ public final class AppModel {
     public var chatToOpen: SessionRef?
     @ObservationIgnored var failureRetries = FailureRetries()
     @ObservationIgnored var sendingKeptReports = false
+    /// Ends with every logout and wipe, and per machine when it is forgotten (`Lifetime.swift`).
+    @ObservationIgnored var loginLifetime = Lifetime()
+    @ObservationIgnored var machineLifetimes: [UUID: Lifetime] = [:]
     public internal(set) var machines = MachineList()
     /// Computers the machine just paired with knows and this app does not have (direct mode; AppModel+Reinstall.swift).
     public internal(set) var unpairedPeers: [Peer] = []
@@ -63,7 +66,9 @@ public final class AppModel {
     public internal(set) var outbox = Outbox() {
         didSet {
             listNewChats()
-            outboxKeeper.keep(outbox.messages)
+            keepOutbox()
+            // Taken by the computer or discarded: the copy the drafts hold of it is not needed any more.
+            if drafts.hasHandoffs { drafts.settle(oldValue.keptIDs.subtracting(outbox.keptIDs)) }
         }
     }
     /// What is happening for a session (starting, opening, resuming...), step by step.
@@ -74,6 +79,9 @@ public final class AppModel {
     /// answered "New conversation", #246): the screen that shows the old chat right then follows. Opening the old chat
     /// later shows the old chat.
     public internal(set) var continuedChats: [SessionRef: SessionRef] = [:]
+    /// The process of each chat whose terminal dialog the owner just answered: a chat that waited at a question Claude
+    /// Code asks before the chat exists (trust this folder?) goes on under a new id (`followAnsweredChats`).
+    @ObservationIgnored var answeredProcesses: [SessionRef: Int] = [:]
     /// The latest action result per place: inside its session's feed, or at the top of the list.
     public internal(set) var notices: [NoticeScope: ActionFeedback] = [:]
     /// Counts failures the user should feel (one error haptic each).
@@ -94,8 +102,13 @@ public final class AppModel {
     /// Chats this app created that may not be listed yet (AppModel+NewChat.swift): waiting for the first message,
     /// creating, created or failed.
     public internal(set) var newChats: [SessionRef: NewChatState] = [:] {
-        didSet { listNewChats() }
+        didSet {
+            listNewChats()
+            keepOutbox()
+        }
     }
+    /// New chats of an earlier run whose start had no answer (`AppModel+NewChatRestore.swift`).
+    @ObservationIgnored var unconfirmedStarts: Set<SessionRef> = []
     /// What each new chat was asked for: Try again and Change something start from it. Changes with `newChats`.
     @ObservationIgnored public internal(set) var newChatOrigins: [SessionRef: NewChatOrigin] = [:]
     /// The creation of each new chat while it runs: a message or the first load of its feed waits for it.
@@ -157,6 +170,10 @@ public final class AppModel {
     @ObservationIgnored var bannerClock = ConnectivityBannerClock()
     /// Looks at the banner again when its clock says it changes next.
     @ObservationIgnored var bannerTick: Task<Void, Never>?
+
+    private func keepOutbox() {
+        outboxKeeper.keep(outbox.messages, starts: newChatStarts)
+    }
 
     /// Shows an alert unless one is already showing or the same text was just shown.
     func raise(_ message: String, failure: FailureContext? = nil) {
@@ -250,7 +267,9 @@ public final class AppModel {
             onFailure: report
         )
         drafts = DraftStore(files: configuration.drafts, onFailure: report)
-        outboxKeeper = OutboxKeeper(files: configuration.outbox, onFailure: report)
+        outboxKeeper = OutboxKeeper(files: configuration.outbox, onFailure: report) { [drafts] stored in
+            Task { @MainActor in drafts.settle(stored) }
+        }
         let saved = try? configuration.machinesFile.load()
         looksPaired = configuration.hub != nil || saved.map { !$0.endpoints.isEmpty || $0.hub != nil } == true
         loadMachineOrder()

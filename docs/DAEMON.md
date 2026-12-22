@@ -140,8 +140,8 @@ type Broker = {
 //     a fresh read after the dialog closed (read again for up to 3 s, nothing typed in between) shows Claude Code's empty prompt ("❯" alone between two rules, no dialog
 //     footer below it); otherwise 409 "its screen does not show the empty prompt, so the message was not typed: send it
 //     again from the chat" (a permission dialog that opened meanwhile would take the words as its answer).
-//   - permission of Bash, Edit, Write, MultiEdit, NotebookEdit, WebFetch or an MCP tool (the plain "Do you want to proceed?"
-//     dialog), in a tmux pane or a Ghostty terminal (#240): Allow = `1` (the first option is "Yes"; sent alone, Enter only
+//   - permission of Bash, Edit, Write, MultiEdit, NotebookEdit, WebFetch, WebSearch, Skill or an MCP tool (the plain "Do you
+//     want to proceed?" dialog), in a tmux pane or a Ghostty terminal (#240): Allow = `1` (the first option is "Yes"; sent alone, Enter only
 //     when the screen read again 700 ms later still shows this dialog; in Ghostty the key "digit1"), Deny = Escape (cancels the dialog). "Always
 //     allow" is refused: its option number depends on the suggestions the dialog shows. Never blind: before any key the
 //     daemon reads the screen (tmux `capture-pane -p`; Ghostty's action `write_screen_file:copy`, whose file path passes
@@ -150,7 +150,13 @@ type Broker = {
 //     Claude Code 2.1.333 draws, or a box top), and the request's own words between the two (M-1; `src/permissions/
 //     dialogScreen.ts`): a line that starts with the first 120 characters of the command's first line; the file's whole
 //     path as Claude Code shows it (relative to the request's `cwd`, or whole) on lines of its own, in a dialog whose
-//     question names the file; the address's host or the MCP tool's name anywhere in the dialog. White space and frame
+//     question names the file; the fetched address whole on lines of its own, alone or after "url: ". WebSearch, Skill and
+//     MCP tools are compared line for line (`src/permissions/toolDialog.ts`, Claude Code 2.1.355): between the two dashed
+//     rules stands `Web Search("words", only allowing domains: ..., blocking domains: ...)` or one `key: value` per MCP
+//     argument (a long text behind "│ " below its key), all of it the request's and all of the request shown; an MCP
+//     dialog also names `<server> — <Tool Name> Tool: (MCP)`, a skill's is titled `Use skill "name"?`. Not answerable,
+//     because the dialog does not show it or was not seen: a skill with arguments, an MCP call without arguments or with
+//     an object or null among them, a search with another `mode` than "standard". White space and frame
 //     signs are ignored, so wrapped lines match. Words above the frame (the tool-call line, prose, an older dialog) never
 //     count; a screen without the frame is not sure and gets nothing. Below the first option nothing may show that the
 //     dialog is gone (a "⏺" or "⎿" line of the chat, a rule of the prompt box), and between the frame and the question
@@ -163,8 +169,13 @@ type Broker = {
 //     from the top of the screen to the dashed rule that ends the command is a command row (" │ "), those rows without
 //     white space are the end of the request's command (at least 300 signs, or the whole command), "Do you want to
 //     proceed?" and "1. Yes" below, "↑ N more lines" right above the footer "Esc to cancel", and no line of the chat
-//     or rule between. Any other tall dialog there (a file, a question): 409 "taller than the terminal ... answer it at
-//     the computer", nothing typed, Deny included. A chat Fardesk opens in a tab runs with the classic renderer
+//     or rule between. A tall single-choice question there is proven the same way (#254, `tallQuestionShown`): every row from the top of the
+//     screen to the first option is a question row ("│ "), those rows are the end of the request's question (at least
+//     300 signs, or all of it), and the numbered options are exactly the request's, then only the ones Claude Code adds.
+//     Claude Code 2.1.355 leaves out options that do not fit and says "↓ N more" (its own included): the ones on the
+//     screen must then be the request's first ones and N the rest; a number key chooses a left out one too.
+//     Any other tall dialog there (a file, an MCP tool): 409 "taller than the terminal ... answer it at the computer",
+//     nothing typed, Deny included. A chat Fardesk opens in a tab runs with the classic renderer
 //     (`CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1`, set after the shell's profile; `foreign/openTerminal.ts`), so its
 //     dialogs keep their top in the tab's history whatever the user's `tui` setting says.
 //     Ghostty's screen file holds its scrollback as well (Ghostty 1.4 source), none on the alternate screen. Otherwise 409 `conflict` ("not on the screen" /
@@ -180,12 +191,23 @@ type Broker = {
 //     screen: a footer ("Esc to cancel", "Enter to confirm/select/save") below a top rule ("────", "▔▔▔▔"), no line of
 //     the chat between. `text`: its lines from below the rule to the footer, common indent and trailing space removed;
 //     `id`: SHA-256 (hex) of `text`. `choices`: the lines "N. words", numbered 1 ... n in order, exactly one marked "❯";
-//     else none (options without numbers, or `cut`: longer than 3,000 characters, shown cut). The text goes to the
+//     else the lines of a dialog with "enter to confirm" whose options carry no numbers, counted from the top ("1" the
+//     first); else none (no options, or `cut`: longer than 3,000 characters, shown cut). The text goes to the
 //     asking phone only: not into the list, the stream, a push or a log.
 //   POST /v1/sessions/:id/screen-dialog { id, digit } -> { ok: true }: reads the screen again (no cache) and types
 //     `digit` alone only when the dialog there has exactly that `id` and offers that digit; Enter follows only when a
 //     read 700 ms later still shows that same dialog. Else 409 "does not show the dialog the phone showed" (nothing
-//     typed); 409 too while the chat does not wait or a request of it is open.
+//     typed); 409 too while the chat does not wait or a request of it is open. A choice without a number is pointed at
+//     (`service/pointerKeys.ts`): one arrow key at a time, each followed by a read; Enter only when two reads in a row
+//     show the same dialog with the pointer on that choice, else 409 "nothing was confirmed".
+// A chat that waits before it exists (`service/startingChats.ts`, `sessions/startingChat.ts`): Claude Code asks whether to
+// trust a folder, or to accept Bypass Permissions mode, before it writes a state file or a transcript. With each read of
+// the process table (`intervals.typablePollMs`) the daemon looks for a `claude` in a terminal that no other `claude`
+// started and that has no state file in a configured home, and reads its screen, at most 3 times per process. One that
+// shows such a question is listed as `waiting`, `waitingFor: "terminal"`, "trust this folder", under an id of its own
+// (from the process and its start time), `home: null`, `capabilities` only `list`, `read`, `live`; its question is read
+// and answered like any screen dialog. Once Claude Code registers the chat, that entry leaves the list (a `hello` tells
+// open streams, as for every chat that leaves without having ended) and the real chat, with the same `pid`, stands there.
 // Dismissing a wait at the computer (feature `dismiss-attention`, #260; `src/service/attentionDismissals.ts`): a chat
 // that waits at a dialog only the computer can answer (`waitingFor: "terminal"`) carries `attentionId`, the id of that
 // one wait: the first 32 hex chars of a SHA-256 over the registry file's session id, pid, status, `waitingFor` and
@@ -206,8 +228,11 @@ type Broker = {
 // like the other state files): session id, tool name and input, and the activity as the card showed it. On start,
 // once the session store has read the registry, a kept request whose session still says `waiting` comes back with
 // `state: "terminal"` and its old requestId (its `typable` is looked up again); the others are dropped. It then ends
-// like any handed-off request: the session leaves its wait, the transcript holds the call, or the chat ends. An
-// unreadable file is logged and starts empty. A request's `ts` is the time it was asked and stays that through the
+// like any handed-off request: the session leaves its wait, the transcript holds the call, or the chat ends. Plans
+// answered from the phone and not yet confirmed are kept under a separate key, `confirming` (#525; an older daemon
+// ignores it); they come back as waiting at the computer unless their chat has another kept request, and no key is
+// typed for them. A file that cannot be read or parsed is renamed to `requests.json.damaged-<uuid>`, logged once and
+// never written over; its valid entries still load (#472). A request's `ts` is the time it was asked and stays that through the
 // hand-off and a restart, so a card can say how old a request is (N-6; the app does not show it yet).
 // Relied-on behaviour of Claude Code's terminal dialogs (read on live 2.1.333 sessions; the tests draw the captured
 // screens in a pane that records the keys): numbered options select with their digit, the first permission option is
@@ -433,6 +458,7 @@ GET  /v1/telemetry?since=&limit=&kind=error|event      -> TelemetryList  (kind a
 POST /v1/devices               DeviceRequest           -> OkResult   (also attaches the APNs token to the calling device)
 POST /v1/push/relay            PushRelayRequest        -> OkResult   (feature `push-relay`; 409 unless `push.mode` is relay; the phone's relay registration and the key for this machine; the same relay id replaces)
 DELETE /v1/push/relay/:relayId                         -> OkResult   (forgets that registration and unregisters it at the relay)
+POST /v1/notify                {sessionId, title, body} -> {devices, textShown}  (master token only, for `fardeskd notify`: a note of a chat to the paired phones, opened on that chat; `textShown` false when the push settings hide its words; title at most 80 and body at most 240 characters; one a minute per chat and 12 an hour per machine, refused attempts of the push service included, else 429 `rate_limited`; only to phones that want notifications for finished chats; 409 `conflict` while the chat is muted, notifications are paused, or finished chats are switched off on this machine or on every phone; 401 for a phone's request that a hub forwards)
 POST /v1/push/forget           {deviceIds, apnsTokens}  -> OkResult   (master token only: the hub's fan-out of a revoke; this machine forgets the push registrations of those devices; at most 500 of each)
 
 POST /v1/auth/pair             PairRequest             -> LoginResult   (NO bearer; the one-time code of a pairing link; the body must be sent as `application/json`, else 400 before the code is looked at, so a web page cannot spend a code; 401 wrong, used or expired; 429 rate limited)
@@ -551,6 +577,7 @@ GET  /v1/hub                          -> HubState (the hub first with hub:true, 
 POST /v1/hub/member-pair-code         -> PairCodeResult (a member asks the hub for a pairing window, so the phone that scans the code gets the hub and every machine; the caller must be a peer of `peers`, seen by its tailnet address, that sends the token this hub holds for it in `coordinator.peerTokens`, else 403 `forbidden`)
 GET  /v1/hub/member-pair-window?window=<id>        -> PairWindowStatus (the same member; 404 `not_found` for a window the hub did not open for a member)
 POST /v1/hub/member-pair-window/close?window=<id>  -> OkResult (the same member)
+GET  /v1/hub/member-network           -> HubNetwork (the same member asks which computers there are, for `fardeskd network`: per computer the name, whether it is the hub, online or why not, its tailnet address and the number of chats; no token, link or chat title)
 ANY  /m/<urlencoded machine>/<path>   -> same as <path> on that machine
 WS   /m/<machine>/v1/stream           -> that machine's StreamEvent stream
 ```
@@ -1011,8 +1038,11 @@ as above) can be answered from the phone by keys typed into Claude Code's own di
     Enter follows only when a fresh read 700 ms later still shows this plan's dialog with that option selected.
   - `revise` with `message`: the message is put on one line (white space and control characters become one space); the screen is
     read; the option's number puts the cursor into "Tell Claude what to change"; a fresh read must show that option selected, then
-    the words are typed; in a tmux pane a fresh read must show them in the option (its first 20 characters) before Enter. In Ghostty
-    the words and Enter go in one step, after the option was seen selected.
+    the words are typed; in a tmux pane a fresh read must show them in the option (its first 20 characters) before Enter. In Ghostty the words
+    go in as a paste without Enter, and the same check runs before Enter. Claude Code 2.1.355 shows a pasted change whole,
+    up to 12,000 characters tried. A very long one pushes the plan off the screen in the fullscreen renderer; then the
+    same dialog counts: the field was selected and empty, the other options are unchanged, and it holds the start of the
+    words.
   - `allow` of an older app counts as `approve_manual` (Claude still asks before every edit). `deny` answers 409 ("Deny cannot be
     typed into the plan dialog": Escape's effect on this dialog was not checked), `allow_always` 409.
   - Refusals: 409 `conflict` "the plan dialog of this request is not on the screen, so nothing was typed", "the plan dialog at the
@@ -1222,6 +1252,8 @@ downgrade after a pairing; the file is in the state folder). Three rules follow:
 
 Codex sessions (#79, feature `codex-sessions`): chats of Codex CLI are listed next to the Claude sessions with `agent: "codex"`. The daemon reads each Codex home (config `codexHomes`, a list of paths or `{ path, name }`; absent: `$CODEX_HOME`, else `~/.codex` when that folder exists; `codex.enabled: false` turns it off): the thread index `state_<n>.sqlite` (opened read only, newest `sessions.maxEnded` chats plus every loaded one) lists them, and the rollout file of a running chat is followed by its appended bytes (the feed shows user and assistant messages, commands, file changes and MCP calls; unknown records are skipped). Status: working while a turn is open and the thread is loaded (lock file in `thread-writer-locks/`) or was written within the last 3 minutes; idle while loaded with the turn closed; otherwise ended. A pending approval cannot be seen in the files, so `waitingFor` is null, except for a chat Fardesk runs through the app-server (below). Chats Fardesk runs itself (4.14.0): on a machine where `codex --version` answers (asked once at start) and `codex.start` is on (default), the Codex agent has the capability `start`, and `POST /v1/sessions/new` with `agent: "codex"` starts a chat: one `codex exec --json -s <sandbox> -C <folder>` process per turn, the first message on stdin (a first message is required; `terminal: true` is refused; `permissionMode` and the app's `sessionId` are ignored; `home` names a Codex home). The next message runs `codex exec resume <id>`; a message that arrives while a turn runs is kept in order and answered `queued`. Stop ends the running turn (SIGINT, then SIGTERM), End also drops queued messages, Resume makes an ended Codex chat writable again. Config: `codex.start` (default true), `codex.binary` (default `codex`, found as described in "How an agent's program is found"), `codex.sandbox` (`read-only`, `workspace-write` or `danger-full-access`; default `workspace-write`); no flag that skips approvals or the sandbox is ever passed. A Codex chat held by a Codex process Fardesk did not start (a terminal session: its lock file is live) stays read only and says so. Without the CLI, or with `codex.start: false`, every action that writes to a Codex chat (message, stop, kill, resume) answers `unsupported` with "Codex sessions are read only in Fardesk". Clear, compact, takeover, fork, terminal, dialog and attachment upload are never offered for Codex, approve and answer only as below; label, mute, hide, picture writes and the Generate name work. An app that does not know the agent shows `unknown` and treats the chat as read only.
 
+When Codex's own list of chats cannot be read (#506, #507, #508): a chat whose row cannot be read stays listed as it was last read, read only, with a summary that says it is uncertain; message and resume answer 409 `conflict` until the row reads again, while Stop and End of a turn that Fardesk itself runs keep working. A session id that two agents list is shown once, and every action on it answers 409 `conflict` until one copy is gone.
+
 Codex approvals and questions from the phone (#152, `codex.appServer`, default false): with the switch on and a Codex version whose exchanges were recorded (`src/agents/codex/appServerVersions.ts`: 0.170.0, 0.171.0 and 0.172.0; any other version logs `codex_app_server_unknown_version` and keeps `codex exec`), every turn of a chat Fardesk runs is one `codex app-server` process (stdio JSON-RPC, [CODEX-APP-SERVER.md](CODEX-APP-SERVER.md)): `thread/start` (new chat) or `thread/resume`, then `turn/start`, with `approvalPolicy: "on-request"` and the configured sandbox; Stop sends `turn/interrupt`, then the signals as before. A chat in a worktree still runs through `codex exec`. What Codex asks goes through the core request gate and shows like a Claude Code request: a command approval is a permission with tool `Bash`, title "Allow command?", the whole command line and Codex's reason as summary (destructive commands flagged as for Claude); a file change is a permission with tool `Edit`, title "Allow edit?", every file with Add / Update / Delete and its line counts and the diff (at most 80 lines, the rest counted); a question (`requestUserInput`, which the recorded versions only send in their plan mode) is a question with its header and options. Allow answers `accept`, Always allow `acceptForSession` (for a command only where Codex offers it), Deny, no answer before `permissionTimeoutSeconds` and a request withdrawn by Codex (`serverRequest/resolved`) answer `decline` or nothing; an answer goes back under the question's id. The request never hands off to the terminal (there is none). Such a chat's row has `approve` and `answer` in its `capabilities` and, while Codex waits, `status: "waiting"` and `waitingFor: "permission"` or `"question"`. A protocol error (a line that is not the protocol, a request whose shape is not the recorded one, the process ending mid-turn, no answer within 60 s) ends that turn, withdraws its open request, logs `codex_app_server_broken` and `codex_app_server_off`, and turns the app-server path off for the Codex runtime of this daemon until it restarts (never more: the daemon, Claude and the other agents go on). Every Codex chat that used it gets one line in its feed ("Approvals from the phone are off for Codex chats on this computer until Fardesk restarts (<why>). This chat goes on through codex exec, which cannot ask; ..."), its next turns and every new Codex chat run through `codex exec`, and a start that breaks before a chat exists starts through `codex exec` at once. While the path is on, `Machine.features` has `codex-approvals`; it goes when the path is off (an app needs no feature check: the requests are ordinary permission and question rows). A server request Fardesk does not answer (MCP elicitation, permission profiles, dynamic tools, account requests) is refused with a JSON-RPC error and breaks nothing. Chats a terminal holds stay read only.
 
 Agent capabilities (feature `agent-capabilities`, PLAN-AGENT-ADAPTERS): every coding agent declares what it can do (`src/agents/`, one descriptor per agent). `Machine.agents` lists the agents of the machine with their capabilities, version, homes, resume command and symbol; every session carries `capabilities`, what can be done with it now. A service action whose capability the session's agent lacks (`src/agents/capabilities.ts`, `gate()`) answers `unsupported` with the agent's own read only message before anything runs. `POST /v1/sessions/new` takes an optional `agent` (default: the first agent that can start, Claude); an agent that cannot start answers `unsupported`, an unknown one `invalid_request`. A Claude chat whose `cwd` is in the system's temporary folder (`/tmp`, `/var/folders`, `os.tmpdir()`) is refused with 400 `invalid_request` ("Chats in the system's temporary folder are not listed. Pick another folder.") before any process starts, because the session store never lists such chats. The working folder of every agent's new chat (`cwd`; `~` and `~/...` are written out to the home folder first, as the chat then starts there) must be a folder on this machine: otherwise the start is refused before any process starts with 400 `invalid_request` and words that name the folder with the home folder shortened ("The folder ~/code/app does not exist on this computer. Pick a folder on this computer.", or "... is not a folder.", or "... is not a full path."), and the failed start is logged (`session_start_failed`, with agent and folder). An agent process that still cannot start (Codex, pi) names what is missing instead of the system's "spawn codex ENOENT", which the system also says for a missing folder: the folder (400 `invalid_request`, the words above) or the program (501 `unsupported`: the lookup below refuses a program it does not find before anything starts; a program that went away after the lookup says "The program "codex" was not found on this computer. Install it, or put it on the PATH of the Fardesk service."). Both are existing codes; an app of any 4.x version shows the message. An agent that starts and ends again before its first answer is never `internal` (#217): pi answers 409 `conflict` with "Pi ended while starting: <the first line it wrote to its error output>", or "Pi ended while starting (exit code 3) and said nothing", and the daemon logs `pi_rpc_exited` with the exit and the last 2,000 characters of that output; a refused or unanswered pi command is `conflict` too; Codex answers `conflict` with "Codex did not start a chat (it exited with code 1): <its last message>"; a Claude chat that never registers ("Claude did not start ...") is `conflict` (4.x before this: 500 `internal` with the same words).
@@ -1259,3 +1291,22 @@ authenticated trail away. `fardeskd audit [--since 2h]` prints both, merged in t
 
 Hooks: `install-hooks --dry-run` prints the diff of each `settings.json` and writes nothing; `install-hooks` refuses a state
 directory that group or others can read.
+
+### Commands for people and coding agents
+
+All of them work on the computer they run on, need no password and print one line per fact; `--json` gives the same as data.
+
+- `fardeskd network [--json]`: every computer of the Fardesk network (which one is the hub, this one, online or why not, address,
+  number of chats), then the other devices of the tailnet. The hub answers from its own state; a member asks its hub
+  (`GET /v1/hub/member-network`). When the hub is off, refuses, or runs an older version, the command says so, shows this
+  computer and the Tailscale list, and exits 1.
+- `fardeskd status [--json]`: config, update signing, Tailscale, daemon with its version, role in the network, hooks, skill, and a
+  "To fix" list with the command for each problem. Exit 1 when the daemon does not answer. A daemon that is only slow is named as such.
+- `fardeskd chats [--folder <path>] [--all] [--json]`: the chats of this computer (on the hub: of every computer) with state, title,
+  agent, folder and id. `--folder` keeps the chats that work in that folder, below it or in the repository around it, also
+  those the phone's list leaves out (quiet for days, test and automation runs); `--all` adds ended ones. The chat that runs the command
+  is marked. The last lines count the open chats that are not listed and say how many chats a restart of the daemon ends.
+- `fardeskd notify "<title>" "<text>" [--chat <id>]`: a note to the phone that opens the chat it comes from (`POST /v1/notify`).
+- `fardeskd install-skill [--dry-run]`, `fardeskd uninstall-skill`: the skill `fardesk` (source `daemon/fardeskd/skills/fardesk/SKILL.md`)
+  in the skills folder of every Claude home and, where Codex or pi is used, in `~/.agents/skills`. Every install and update runs it, and
+  `fardeskd homes add` for the new home. A skill of that name that Fardesk did not write, and a symbolic link, are left alone.

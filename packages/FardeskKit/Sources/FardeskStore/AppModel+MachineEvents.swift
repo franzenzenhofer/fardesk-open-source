@@ -26,6 +26,7 @@ extension AppModel {
             try state.apply(event, from: machineID)
             stateChanged()
             releaseAnswerHolds()
+            followAnsweredChats(on: machineID)
             reportFinishedFixes(on: machineID)
             if case .hello = event {
                 persist(machineID)

@@ -10,8 +10,10 @@ extension AppModel {
     /// Wipe, logout, remote wipe, reset: every per-login dictionary of the model, then one announcement of the empty
     /// state (the badge list, the widget snapshot and the Live Activity follow it). `state` is already rebuilt.
     func forgetThisLogin() {
+        loginLifetime.end()
         drafts.removeAll()
         outboxKeeper.removeAll()
+        sendingWork.values.forEach { $0.cancel() }
         deliveryChains.values.forEach { $0.cancel() }
         resendTimers.values.forEach { $0.cancel() }
         chatCreations.values.forEach { $0.cancel() }
@@ -25,8 +27,11 @@ extension AppModel {
         chatCreations = [:]
         newChats = [:]
         newChatOrigins = [:]
+        unconfirmedStarts = []
         newChatFailureContexts = [:]
         failureReports = FailureReports()
+        // A run of the old login stops by itself (`sendKeptReports`); it must not block the next one (#481).
+        sendingKeptReports = false
         failureRetries = FailureRetries()
         lastErrorFailure = nil
         chatToOpen = nil
@@ -36,6 +41,7 @@ extension AppModel {
         stepLogs = [:]
         startedSessions = [:]
         continuedChats = [:]
+        answeredProcesses = [:]
         repairs.forgetAll()
         pendingImageRequests = PendingImageRequests()
         browsed = [:]
@@ -63,9 +69,13 @@ extension AppModel {
 
     /// Forget-machine: the same for what belongs to one machine; the other machines keep everything.
     func forgetMachineInMemory(_ machineID: UUID) {
+        machineLifetimes[machineID, default: Lifetime()].end()
         closeStream(of: machineID)
         drafts.removeAll(on: machineID)
         if hubMachineID == machineID { drafts.clear(.coordinator) }
+        // The running work first: it is found by the outbox rows that go next, and dropping a handle stops nothing (#480).
+        for message in outbox.messages where message.ref.machineID == machineID { sendingWork[message.id]?.cancel() }
+        for (ref, chain) in deliveryChains where ref.machineID == machineID { chain.cancel() }
         outbox.removeAll(on: machineID)
         for ref in resendTimers.keys where ref.machineID == machineID { resendTimers[ref]?.cancel() }
         for ref in chatCreations.keys where ref.machineID == machineID { chatCreations[ref]?.cancel() }
@@ -75,12 +85,14 @@ extension AppModel {
         chatCreations = chatCreations.filter { $0.key.machineID != machineID }
         newChats = newChats.filter { $0.key.machineID != machineID }
         newChatOrigins = newChatOrigins.filter { $0.key.machineID != machineID }
+        unconfirmedStarts = unconfirmedStarts.filter { $0.machineID != machineID }
         newChatFailureContexts = newChatFailureContexts.filter { $0.key.machineID != machineID }
         if failureReports.forget(machineID) { saveFailureReports() }
         browsed = browsed.filter { $0.key.machineID != machineID }
         stepLogs = stepLogs.filter { $0.key.machineID != machineID }
         startedSessions = startedSessions.filter { $0.key.machineID != machineID && $0.value.machineID != machineID }
         continuedChats = continuedChats.filter { $0.key.machineID != machineID }
+        answeredProcesses = answeredProcesses.filter { $0.key.machineID != machineID }
         repairs.forget(machine: machineID)
         notices = notices.filter { !$0.key.belongs(to: machineID) }
         for scope in noticeClears.keys where scope.belongs(to: machineID) { noticeClears[scope]?.cancel() }

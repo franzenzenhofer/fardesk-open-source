@@ -2,6 +2,9 @@
 // session files of the pi homes. Chats Fardesk starts itself (`agents.pi.rpc`) can also be written to; chats started in a
 // terminal never can, and neither can any chat where the pi command does not answer `--version`. Off unless `agents.pi.enabled`
 // is set (a hub older than 4.11.0 rejects an unknown agent id); `enabled` alone also turns on `rpc`.
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { SHARED_SKILLS } from "../../skill/skillCopy.js";
 import { finderOf, missingProgram, programVersion } from "../adapterKit.js";
 import { READ_ONLY_CAPABILITIES } from "../chatFacts.js";
 import { NO_OWNED_CHATS } from "../ownedView.js";
@@ -45,6 +48,8 @@ function runtimeOf(host: AgentHost, config: PiConfig, version: string | null): A
 
 export const piAdapter: AgentAdapter = {
   descriptor: piDescriptor,
+  sessionVariable: "PI_SESSION_ID",
+  skillFolders: (_config, home) => (existsSync(join(home, ".pi")) ? [join(home, SHARED_SKILLS)] : []),
   configSchema: piConfigSchema,
   // pi has no legacy config keys and nothing to list without its own section: a bare store never lists pi chats.
   createSource: () => null,

@@ -1,5 +1,7 @@
 // The Codex adapter as a machine runs it: whether Fardesk can run Codex here is decided once, before the runtime exists,
 // and the machine, the gate and the facts of every chat say the same thing.
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { startWithMain } from "../../../test/support/startedAgents.js";
 import { programsAsNamed, stubHost } from "../../../test/support/agentHost.js";
@@ -124,6 +126,35 @@ describe("the app-server switch", () => {
     const runtime = await runtimeFor({ binary: "my-codex" }, { run: versionIs("codex-cli 0.170.0"), programs: programsAsNamed });
     expect(runtime.capabilities).not.toContain("answer");
     expect(runtime.machine?.().features).toBeUndefined();
+  });
+});
+
+describe("a chat whose index row cannot be read (#508)", () => {
+  it("is listed as uncertain, takes no message, works again once the row is repaired, and can be ended all the time", async () => {
+    const fake = createFakeCodex();
+    const { codex, host } = setup({ binary: fake.binary });
+    const runtime = await codexAdapter.create(host);
+    if (runtime === null) throw new Error("codex must be on");
+    closers.push(() => runtime.close());
+    const { source, actions } = runtime;
+    source.refresh(true);
+    await actions.resume?.(ID);
+    const setCreated = (value: string | number): void => {
+      const database = new DatabaseSync(join(codex.dir, "state_5.sqlite"));
+      database.prepare("UPDATE threads SET created_at_ms = ? WHERE id = ?").run(value, ID);
+      database.close();
+      source.refresh(true);
+    };
+    setCreated("soon");
+    expect(source.find(ID)).toMatchObject({ capabilities: ["list", "read", "live", "name", "end"], canStop: false, summary: "Uncertain: Codex's entry for this chat cannot be read. Read only for now." });
+    for (const action of [actions.message?.(ID, "hi", []), actions.resume?.(ID)]) await expect(action).rejects.toMatchObject({ code: "conflict" });
+    expect(fake.runs()).toEqual([]);
+    setCreated(Date.now() - 4_000_000);
+    expect(source.find(ID)?.capabilities).toContain("message");
+    setCreated("soon");
+    await actions.end?.(ID, false);
+    source.refresh(true);
+    expect(source.find(ID)?.capabilities).toEqual(["list", "read", "live", "name"]);
   });
 });
 

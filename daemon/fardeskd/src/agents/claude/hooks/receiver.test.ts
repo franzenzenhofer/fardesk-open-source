@@ -9,7 +9,7 @@ import { runHook } from "../../../../test/support/hookRun.js";
 import { createLogger } from "../../../core/log.js";
 import { buildHookCommand } from "./command.js";
 import type { HookEvent } from "./payload.js";
-import { createHookReceiver, MAX_BODY_BYTES } from "./receiver.js";
+import { createHookReceiver, MAX_BODY_BYTES, MAX_SOCKET_PATH_BYTES } from "./receiver.js";
 import type { HookReceiver, HookReply } from "./receiver.js";
 
 const FAIL_OPEN_BUDGET_MS = 300;
@@ -176,6 +176,25 @@ describe("hook command against the receiver", () => {
     const run = await runHook(buildHookCommand(second.socketPath, 5), fixtureText("Stop.json"));
     expect(run).toMatchObject({ code: 0, stdout: "" });
     expect(second.events).toHaveLength(1);
+  });
+});
+
+describe("the length of the socket path", () => {
+  const socketOf = (bytes: number): string => {
+    const folder = makeTempDir();
+    return join(folder, "x".repeat(bytes - folder.length - "//hook.sock".length), "hook.sock");
+  };
+
+  it("reaches a receiver on the longest path the hook's curl takes", async () => {
+    const { socketPath, events } = await startReceiver(nullReply, socketOf(MAX_SOCKET_PATH_BYTES));
+    expect(Buffer.byteLength(socketPath)).toBe(MAX_SOCKET_PATH_BYTES);
+    expect(await runHook(buildHookCommand(socketPath, 5), fixtureText("Stop.json"))).toMatchObject({ code: 0, stdout: "" });
+    expect(events).toHaveLength(1);
+  });
+
+  // Node 26.15 listens on a longer path, but curl does not connect to it: the daemon would never hear a hook.
+  it("refuses one byte more, and says what to change", async () => {
+    await expect(startReceiver(nullReply, socketOf(MAX_SOCKET_PATH_BYTES + 1))).rejects.toThrow(/too long.*"stateDir"/);
   });
 });
 

@@ -15,6 +15,9 @@
 // frame above the question still decides.
 
 import { CANCEL_FOOTER, CHAT_LINE, FIRST_OPTION, QUESTION, TOP_FRAME } from "./dialogScreen.js";
+import { isOptionRow, offersExactly } from "./questionOptions.js";
+import { QUESTION_TITLE } from "./questionScreen.js";
+import { DASHED_RULE } from "./toolDialog.js";
 
 const MORE_LINES = /^\s{0,2}↑ (\d+) more lines?\s*$/u;
 /** A dialog that reaches further up is not read (a terminal's history rarely holds that much): it is answered at the computer. */
@@ -41,8 +44,6 @@ export const TAIL_LENGTH = 300;
 const BASH_QUESTION = "Do you want to proceed?";
 /** A row of a command in Claude Code's Bash dialog: " │ " before each line, also before a line the terminal wrapped. */
 const COMMAND_ROW = /^\s?│ ?/u;
-/** The dashed rule that ends the command in the dialog. */
-const DASHED = /^\s*╌{8,}\s*$/u;
 
 const compact = (text: string): string => text.replace(/\s+/gu, "");
 const outsideDialog = (line: string): boolean => CHAT_LINE.test(line) || TOP_FRAME.test(line);
@@ -72,13 +73,47 @@ export function tallCommandShown(screen: string, command: string): boolean {
   const firstOption = lines.findIndex((line, index) => index > question && FIRST_OPTION.test(line));
   if (question < 0 || lines[question]?.trim() !== BASH_QUESTION || firstOption < 0) return false;
   if (lines.slice(firstOption + 1).some(outsideDialog)) return false;
-  const rule = lines.slice(0, question).findLastIndex((line) => DASHED.test(line));
+  const rule = lines.slice(0, question).findLastIndex((line) => DASHED_RULE.test(line));
   if (rule < 1 || lines.slice(rule + 1, question).some(outsideDialog)) return false;
   const rows = lines.slice(0, rule);
   if (!rows.every((row) => COMMAND_ROW.test(row))) return false;
   const tail = compact(rows.map((row) => row.replace(COMMAND_ROW, "")).join(""));
   const whole = compact(command);
   return tail !== "" && whole.endsWith(tail) && (tail.length >= TAIL_LENGTH || tail === whole);
+}
+
+const SELECT_FOOTER = /enter to select/iu;
+/** A row of a question of several lines: "│ " before each, since 2.1.354 two columns further in. A question of one line has no frame. */
+const QUESTION_ROW = /^\s{0,2}│ ?/u;
+const PLAIN_ROW = /^ {2}\S/u;
+
+/** The question on `rows`, white space taken out: the end of it that the cut left (`whole`: it must be all of it, it has no frame). */
+function shownQuestion(rows: readonly string[]): { text: string; whole: boolean } | null {
+  const framed = rows.every((row) => QUESTION_ROW.test(row));
+  if (rows.length === 0 || (!framed && !rows.every((row) => PLAIN_ROW.test(row)))) return null;
+  return { text: compact(rows.map((row) => row.replace(QUESTION_ROW, "")).join("")), whole: !framed };
+}
+
+/**
+ * True when the screen shows the open question dialog of exactly `question` with the options `labels`, cut at the top
+ * (#254): the counterpart of `tallCommandShown` for the fullscreen renderer, resting on the same grounds. The footer
+ * with "↑ N more lines" above it is the last thing on the screen, so the first line of the screen is the dialog's own;
+ * from there down to the first option stand only what the cut left of its title and rows of the question; those rows are
+ * the end of this question, TAIL_LENGTH signs of it or all of it; and the options below are exactly this request's.
+ */
+export function tallQuestionShown(screen: string, question: string, labels: readonly string[]): boolean {
+  const lines = linesOf(screen);
+  const footer = lines.findLastIndex((line) => line.trim() !== "");
+  const last = lines[footer] ?? "";
+  if (linesAboveScreen(screen) === 0 || !SELECT_FOOTER.test(last) || !CANCEL_FOOTER.test(last)) return false;
+  const top = lines.findIndex((line, index) => line.trim() !== "" && !(index === 0 && QUESTION_TITLE.test(line)));
+  const firstOption = lines.findIndex(isOptionRow);
+  const below = lines.slice(firstOption, footer);
+  if (firstOption < top || below.some((line) => CHAT_LINE.test(line)) || !offersExactly(below, labels)) return false;
+  const shown = shownQuestion(lines.slice(top, firstOption).filter((line) => line.trim() !== ""));
+  const whole = compact(question);
+  if (shown === null || shown.text === "") return false;
+  return shown.text === whole || (!shown.whole && shown.text.length >= TAIL_LENGTH && whole.endsWith(shown.text));
 }
 
 /**

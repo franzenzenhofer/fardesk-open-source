@@ -1,4 +1,5 @@
 // Our own small state files (devices, mutes): strict zod schema on read, private atomic write.
+import { randomUUID } from "node:crypto";
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { z } from "zod";
@@ -21,6 +22,16 @@ export function readJsonState<S extends z.ZodType>(path: string, schema: S, labe
   } catch (error) {
     throw new FardeskError("internal", `${label} ${path} is corrupt: ${(error as Error).message}`);
   }
+}
+
+/**
+ * Moves a state file that cannot be used to a new name next to it, one that no write and no later damage takes again,
+ * and returns that name. The bytes stay as they were.
+ */
+export function setJsonStateAside(path: string): string {
+  const aside = `${path}.damaged-${randomUUID()}`;
+  renameSync(path, aside);
+  return aside;
 }
 
 /** Writes ("w") and flushes the file to the disk before it is closed, so a rename after it never points at a short file; "r" only flushes (a folder after a rename). */

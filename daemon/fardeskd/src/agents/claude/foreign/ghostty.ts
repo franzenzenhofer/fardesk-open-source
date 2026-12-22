@@ -50,6 +50,8 @@ export type Ghostty = {
   /** The terminal holding `pid`, or null. Rejects with the osascript error; a denied Automation consent sets the status to denied. */
   find(table: ProcessTable, pid: number): Promise<GhosttyTerminal | null>;
   type(terminalId: string, text: string): Promise<void>;
+  /** Puts the text in without pressing Enter. */
+  paste(terminalId: string, text: string): Promise<void>;
   /** Presses Escape in the terminal (closes a dialog there without an answer). */
   escape(terminalId: string): Promise<void>;
   /** Presses one key by Ghostty's name for it ("digit1", "enter"), and nothing else. */
@@ -197,6 +199,17 @@ function createListing(options: GhosttyOptions, channel: Channel, listScript: st
   };
 }
 
+/** What goes into a terminal: text, with or without Enter, and single keys. */
+function inputsOf(channel: Channel, scripts: ReturnType<typeof installScripts>): Pick<Ghostty, "type" | "paste" | "escape" | "press"> {
+  const send = async (script: string, args: string[]): Promise<void> => { await channel.run(script, args); };
+  return {
+    type: async (terminalId, text) => send(scripts.type, [text, terminalId]),
+    paste: async (terminalId, text) => send(scripts.paste, [text, terminalId]),
+    escape: async (terminalId) => send(scripts.escape, [terminalId]),
+    press: async (terminalId, key) => send(scripts.press, [key, terminalId]),
+  };
+}
+
 export function createGhostty(options: GhosttyOptions): Ghostty {
   const scripts = installScripts(options.stateDir);
   const channel = createChannel(options);
@@ -209,9 +222,7 @@ export function createGhostty(options: GhosttyOptions): Ghostty {
     status: channel.status,
     hosts: hostedByGhostty,
     find: async (table, pid) => matchTerminal(table, pid, await listing.terminals()),
-    type: async (terminalId, text): Promise<void> => { await channel.run(scripts.type, [text, terminalId]); },
-    escape: async (terminalId): Promise<void> => { await channel.run(scripts.escape, [terminalId]); },
-    press: async (terminalId, key): Promise<void> => { await channel.run(scripts.press, [key, terminalId]); },
+    ...inputsOf(channel, scripts),
     screen: async (terminalId) => readScreenFile(await channel.run(scripts.screen, [terminalId])),
     async close(terminalId): Promise<void> {
       await changing(scripts.close, [terminalId]);

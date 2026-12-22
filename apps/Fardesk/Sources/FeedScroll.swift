@@ -159,15 +159,10 @@ struct FeedScroll: View {
     private var newActivityPill: some View {
         let count = FeedNewRows.count(blockIDs: render.blockIDs, lastSeenID: lastSeenBlockID)
         return Button(FeedNewRows.words(count: count), systemImage: "arrow.down") { withAnimation(Motion.state) { showEnd() } }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
-            .background(.background, in: .capsule)
-            .overlay(Capsule().strokeBorder(.primary, lineWidth: 1.5))
-            .buttonStyle(.plain)
+            .buttonStyle(.fardeskFloatingMinor)
             .accessibilityIdentifier("new-activity")
-            .padding()
+            // The style's own reach is part of the margin: the capsule keeps its 16 pt from the end of the feed.
+            .padding(16 - FloatingButtonStyle.reach)
     }
 
     /// The scroll view finished a layout or moved. This is the only place that decides a position from a change of

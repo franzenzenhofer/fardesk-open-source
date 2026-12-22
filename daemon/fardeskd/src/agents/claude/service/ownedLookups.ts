@@ -6,7 +6,7 @@ import type { SessionStore } from "../../../sessions/store.js";
 import { knownPermissionMode } from "../sessions/permissionMode.js";
 
 export function requireHome(sessionId: string, home: string | null): string {
-  if (home === null) throw new FardeskError("not_found", `session ${sessionId} is in no configured Claude home`);
+  if (home === null) throw new FardeskError("not_found", `session ${sessionId} is in no configured Claude home, or has not started yet: answer the question it asks at its start first`);
   return home;
 }
 

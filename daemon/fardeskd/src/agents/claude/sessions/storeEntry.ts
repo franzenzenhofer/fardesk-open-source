@@ -4,6 +4,7 @@ import type { Activity, SessionSummary } from "../../../contract/schema.js";
 import type { Tailer, TranscriptSummary } from "../transcript/index.js";
 import type { LiveProcess } from "./claudeRegistry.js";
 import type { EndedCache } from "./endedCache.js";
+import type { StartingChat } from "./startingChat.js";
 import type { StoreDeps } from "../../../sessions/storeDeps.js";
 import type { TranscriptRef } from "./transcriptFiles.js";
 import type { TranscriptScan } from "./transcriptScan.js";
@@ -51,6 +52,8 @@ export type StoreContext = {
   unconfirmed: string[];
   /** Whether the pid of a registry file runs the session that wrote it (see processFit.ts); absent: a live pid is enough. */
   isGenuineProcess?: ProcessCheck | undefined;
+  /** The chats that wait at a question before Claude Code registered them (startingChat.ts), read on every refresh. */
+  startingChats?: (() => readonly StartingChat[]) | undefined;
 };
 
 /** True when the process a registry file names is the one that wrote it. */

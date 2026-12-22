@@ -25,7 +25,8 @@ export type HubPairing = {
 /** True on a member: it names a hub and has none of its own. */
 export const memberUsesHub = (config: Pick<Config, "hub" | "hubAddress">): boolean => config.hubAddress !== null && !config.hub.enabled;
 
-function hubUrlOf(config: Pick<Config, "hubAddress" | "hubUrl" | "bind">): string {
+/** Where this member reaches its hub, without a slash at the end. */
+export function hubUrlOf(config: Pick<Config, "hubAddress" | "hubUrl" | "bind">): string {
   if (config.hubUrl !== null) return config.hubUrl.replace(/\/$/, "");
   return `http://${config.hubAddress ?? ""}:${config.bind.port}`;
 }

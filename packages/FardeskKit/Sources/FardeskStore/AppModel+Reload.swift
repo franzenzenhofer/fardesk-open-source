@@ -11,15 +11,19 @@ extension AppModel {
         feeds.clear(ref)
         stepLogs[ref] = nil
         let step = beginStep(ref, "Reloading the chat from \(machineName(ref.machineID))...")
+        let askedFor = lifetime(of: ref.machineID)
         await removeCachedFeed(ref)
+        guard lifetime(of: ref.machineID) == askedFor else { return }
         let id = ref.sessionID
         let readAt = feedGeneration(ref)
         let limit = firstPageRows
         let again: @MainActor () async -> Void = { [weak self] in await self?.reloadChat(ref) }
-        guard let page = await perform(
+        let answer = await perform(
             on: ref.machineID, action: "reload the chat", notice: .failure(ref), again: again,
             { try await $0.activity(sessionID: id, before: nil, limit: limit) }
-        ) else {
+        )
+        guard lifetime(of: ref.machineID) == askedFor else { return }
+        guard let page = answer else {
             let reason = "the machine did not answer"
             let failure = failureContext(failureId: nil, machineID: ref.machineID, action: "reload the chat", surface: .step, chat: ref, reason: reason, retry: again)
             failStep(ref, step, reason: reason, failure: failure)

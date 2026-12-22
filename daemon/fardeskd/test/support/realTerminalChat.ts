@@ -31,6 +31,8 @@ export type ChatStart = {
   started: (screen: string) => boolean;
   /** More environment entries (KEY=VALUE) for claude, as a tab Fardesk opens sets them. */
   env?: readonly string[];
+  /** Answers the folder trust question when it shows; without it the pointer is moved to Yes by hand. */
+  onTrust?: () => Promise<void>;
 };
 
 export type RealTerminalChat = {
@@ -107,7 +109,7 @@ export async function openRealTerminalChat(folderPrefix: string): Promise<RealTe
       await waitUntil(() => at.screen().includes(TRUST_OPTION) || options.started(at.screen()), 60_000).catch(() => {
         throw new Error(`neither the trust question nor the chat showed; the pane shows:\n${at.screen()}`);
       });
-      if (at.screen().includes(TRUST_OPTION)) await trustFolder(at);
+      if (at.screen().includes(TRUST_OPTION)) await (options.onTrust ?? (async (): Promise<void> => trustFolder(at)))();
     },
     async close(): Promise<void> {
       // Claude Code ends itself on two Ctrl-C (and removes its registry file); the tmux server goes after it.

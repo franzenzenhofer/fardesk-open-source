@@ -2,6 +2,7 @@
 // the plan comes back as waiting at the computer, with its text and choices.
 import { describe, expect, it } from "vitest";
 import { setupBroker } from "../../test/support/brokerSetup.js";
+import { HISTORY_LIMIT } from "./broker.js";
 import { EXIT_PLAN_MODE } from "./describe.js";
 
 const PLAN = "# Make tea\n\n1. Boil water.\n2. Pour it.";
@@ -34,6 +35,17 @@ describe("a plan answered from the phone", () => {
     const { broker, requestId } = planAsked();
     broker.decide("s1", requestId, "revise", "use green tea");
     expect(broker.reopenUnconfirmed("s1")).toMatchObject([{ requestId, state: "terminal" }]);
+  });
+
+  it("stays while more requests of its chat settle than the history holds (#524)", () => {
+    const { broker, requestId } = planAsked();
+    broker.decide("s1", requestId, "approve_manual");
+    for (let index = 0; index <= HISTORY_LIMIT; index += 1) {
+      const other = broker.ask({ sessionId: "s1", toolName: "Bash", toolInput: { command: `echo ${String(index)}` }, cwd: "/work" });
+      broker.decide("s1", other.requestId, "allow");
+    }
+    expect(broker.activities("s1")).toHaveLength(HISTORY_LIMIT);
+    expect(broker.reopenUnconfirmed("s1")).toMatchObject([{ requestId, state: "terminal", planChoices: ["approve_auto", "approve_manual", "revise"] }]);
   });
 
   it("is confirmed by its tool result in the transcript", () => {

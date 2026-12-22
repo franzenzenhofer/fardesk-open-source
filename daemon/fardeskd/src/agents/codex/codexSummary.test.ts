@@ -11,7 +11,7 @@ const THREAD: CodexThread = { id: "t1", rolloutPath: "/x.jsonl", cwd: "/work/pro
 const FACTS = { id: "t1", cwd: "/work/project", model: "gpt-x", startedAt: null, updatedAt: null, turnOpen: false, lastAssistantText: null };
 
 const input = (view: Partial<CodexView> = {}, thread: Partial<CodexThread> = {}): CodexSummaryInput => ({
-  view: { id: "t1", home: ".codex", thread: { ...THREAD, ...thread }, status: "ended", facts: null, startedAtMs: 1_000_000, updatedAtMs: 2_000_000, ...view },
+  view: { id: "t1", home: ".codex", thread: { ...THREAD, ...thread }, status: "ended", facts: null, startedAtMs: 1_000_000, updatedAtMs: 2_000_000, stale: false, ...view },
   maxChars: 20,
 });
 
@@ -63,6 +63,12 @@ describe("codex summary", () => {
     const between = buildCodexFacts({ ...input(), writable: true, owned: { state: "idle", pid: null } });
     expect(between).toMatchObject({ status: "idle", owned: true, replyMode: "composer", canStop: false, pid: null });
     expect(between?.capabilities).toEqual(["list", "read", "live", "name", "message", "end"]);
+  });
+
+  it("keeps Stop and End on a turn Fardesk runs while the index row cannot be read (#508)", () => {
+    const working = buildCodexFacts({ ...input({ stale: true, facts: FACTS }), writable: true, asks: true, owned: { state: "working", pid: 42 } });
+    expect(working).toMatchObject({ canStop: true, capabilities: ["list", "read", "live", "name", "interrupt", "end"] });
+    expect(buildCodexFacts({ ...input({ stale: true }), writable: true })?.capabilities).toEqual(["list", "read", "live", "name"]);
   });
 
   it("is no session without a working folder", () => {

@@ -38,6 +38,11 @@ export type SessionStore = {
   refresh(): void;
   /** What the timer tick does, run now: no full transcript scan. Errors are logged, never thrown. */
   poll(): void;
+  /**
+   * `listener` runs when a chat that had not ended left the list (its process went before it had a transcript, or it goes
+   * on under another id): no session event can say that, so an open stream would show it for ever.
+   */
+  onVanished(listener: () => void): void;
   close(): void;
 };
 
@@ -50,6 +55,9 @@ type Context = {
   shown: Map<string, Shown>;
   /** What clients were last told about each session, as JSON. */
   published: Map<string, string>;
+  /** The session ids two sources list right now: each clash is logged once. */
+  clashes: Set<string>;
+  vanished: (() => void)[];
 };
 
 const byNewest = (a: SessionSummary, b: SessionSummary): number => Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
@@ -74,16 +82,21 @@ function recentFoldersOf(ctx: Context): RecentFolders {
 
 type Listed = { agent: string; source: SessionSource; facts: SessionFacts };
 
-/** Every listed session once: when two sources list one id the first source wins, and the clash is logged. */
+/** Every listed session once: when two sources list one id the first is shown (no action runs on it), and the clash is logged. */
 function mergedFacts(ctx: Context): Map<string, Listed> {
   const merged = new Map<string, Listed>();
+  const clashes = new Set<string>();
   for (const { agent, source } of ctx.sources) {
     for (const facts of source.list()) {
       const known = merged.get(facts.id);
       if (known === undefined) merged.set(facts.id, { agent, source, facts });
-      else ctx.deps.log.warn("session_id_collision", { sessionId: facts.id, kept: known.agent, ignored: agent });
+      else {
+        clashes.add(facts.id);
+        if (!ctx.clashes.has(facts.id)) ctx.deps.log.warn("session_id_collision", { sessionId: facts.id, kept: known.agent, ignored: agent });
+      }
     }
   }
+  ctx.clashes = clashes;
   return merged;
 }
 
@@ -122,6 +135,7 @@ function summaryOf(ctx: Context, agent: string, facts: SessionFacts): SessionSum
 // The new list is built aside and replaces the old one whole (#288): a throw half way (a state file that cannot be
 // written, a summary that fails) leaves the list of before, never a half-filled one.
 function publishAll(ctx: Context): void {
+  const before = ctx.shown;
   const merged = mergedFacts(ctx);
   assignAutoColours(ctx, merged);
   const shown = new Map<string, Shown>();
@@ -133,6 +147,7 @@ function publishAll(ctx: Context): void {
   // could not be read this time keeps its dismissal (DSC-16).
   ctx.deps.dismissals?.keepCurrent(new Map([...merged.values()].map(({ facts }) => [facts.id, facts.attentionId])), present);
   for (const id of ctx.published.keys()) if (!present.has(id)) ctx.published.delete(id);
+  if ([...before.values()].some(({ summary }) => summary.status !== "ended" && !present.has(summary.id))) for (const tell of ctx.vanished) tell();
 }
 
 /** Runs `work`; a throw is logged under `at.msg` and added to `failures`, never thrown on. */
@@ -223,6 +238,7 @@ function storeOf(ctx: Context, stopPolling: () => void): SessionStore {
     changed: (sessionId): void => { republish(ctx, sessionId, false); },
     refresh: (): void => { refreshNow(ctx, true); },
     poll: (): void => { pollOnce(ctx); },
+    onVanished: (listener): void => { ctx.vanished.push(listener); },
     close(): void {
       stopPolling();
       for (const { source } of ctx.sources) source.close();
@@ -232,7 +248,7 @@ function storeOf(ctx: Context, stopPolling: () => void): SessionStore {
 
 /** `sources`: what the agents of this machine list; absent, the store lists what every known agent adapter finds in `deps`. */
 export function createSessionStore(deps: StoreDeps, sources?: readonly AgentSource[]): SessionStore {
-  const ctx: Context = { deps, sources: [], shown: new Map(), published: new Map() };
+  const ctx: Context = { deps, sources: [], shown: new Map(), published: new Map(), clashes: new Set(), vanished: [] };
   ctx.sources = sources ?? defaultSources(deps, { changed: (sessionId) => { republish(ctx, sessionId, false); } });
   refreshNow(ctx, false);
   return storeOf(ctx, startPolling(ctx));

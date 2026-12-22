@@ -9,6 +9,7 @@ import type { Hub } from "../hub/hub.js";
 import { hubRouteHooks } from "../hub/devices.js";
 import { forgetOnPeers } from "../hub/forget.js";
 import { registerHubRoutes } from "../hub/routes.js";
+import { registerMemberNetworkRoute } from "../hub/memberNetwork.js";
 import { registerMemberPairRoutes } from "../hub/memberPair.js";
 import { registerUpdateAllRoute } from "../hub/updateRoute.js";
 import type { Logger } from "../core/log.js";
@@ -16,7 +17,7 @@ import type { Services } from "../service/types.js";
 import { requireCaller } from "./auth.js";
 import { auditMiddleware } from "./auditMiddleware.js";
 import { MASTER_DEVICE_ID } from "../auth/deviceRegistry.js";
-import { ACTING_DEVICE_HEADER, clientIp, isMemberPairPath, isPublicAuthPath } from "./context.js";
+import { ACTING_DEVICE_HEADER, clientIp, isMemberPath, isPublicAuthPath } from "./context.js";
 import type { App, AppEnv } from "./context.js";
 import { UploadBrokeOff } from "./boundedBody.js";
 import { errorBody, errorBodyOf } from "./errorBody.js";
@@ -30,6 +31,7 @@ function wireHub(app: App, services: Services, { hub, config }: HubWiring, logge
   services.auth.onRetired((retired) => { void forgetOnPeers(hub, retired, logger); });
   registerHubRoutes(app, hub, config, logger);
   registerMemberPairRoutes(app, services, config, logger);
+  registerMemberNetworkRoute(app, hub, config, logger);
   registerUpdateAllRoute(app, services, config);
 }
 
@@ -38,7 +40,7 @@ export function createApp(services: Services, log?: Logger, hub?: HubWiring | nu
   const app = new Hono<AppEnv>();
   app.use("*", auditMiddleware(services.audit));
   app.use("*", async (c, next) => {
-    if ((c.req.method === "POST" && isPublicAuthPath(c.req.path)) || isMemberPairPath(c.req.path)) return next();
+    if ((c.req.method === "POST" && isPublicAuthPath(c.req.path)) || isMemberPath(c.req.path)) return next();
     const deviceId = await requireCaller(services.auth, c.req.header("authorization"), clientIp(c), asksTailscaleAfresh(c.req.method, c.req.path));
     c.set("deviceId", deviceId);
     const acting = c.req.header(ACTING_DEVICE_HEADER);

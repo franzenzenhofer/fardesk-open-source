@@ -31,10 +31,12 @@ extension AppModel {
         sendingWork[id]?.cancel()
     }
 
-    /// True while the chat is in the first minutes after its start (`SendFailure.startWindow`), as its computer lists it.
-    func startedRecently(_ ref: SessionRef, now: Date = Date()) -> Bool {
+    /// True while a chat that refuses typed text is expected to take it later: it waits at a dialog of its terminal
+    /// (however old it is), or it is in the first minutes after its start (`SendFailure.startWindow`), when its computer
+    /// may not list the dialog yet. Both as its computer lists it.
+    func isNotReadyYet(_ ref: SessionRef, now: Date = Date()) -> Bool {
         guard let session = (try? state.machine(id: ref.machineID))?.sessions.first(where: { $0.id == ref.sessionID }) else { return false }
-        return now.timeIntervalSince(session.startedAt) < SendFailure.startWindow
+        return session.waitsAtComputer || now.timeIntervalSince(session.startedAt) < SendFailure.startWindow
     }
 
     /// One attempt ended with an error: the rule of `SendFailure` decides between another try and "Not sent", and the
@@ -47,7 +49,7 @@ extension AppModel {
             return recordEvent("action", "\(failed), already settled by the computer, kept as it is", machineID: pending.ref.machineID, since: end.started)
         }
         // A session the coordinator just started may not be listed on its machine yet: its files wait and go again.
-        let startedMoments = (outbox.message(id)?.coordinatorAsked == true && error.isNotFound) || (error.isConflict && startedRecently(pending.ref))
+        let startedMoments = (outbox.message(id)?.coordinatorAsked == true && error.isNotFound) || (error.isConflict && isNotReadyYet(pending.ref))
         let failure = SendFailure(error, sessionStarting: startedMoments)
         outbox.noteFailure(id, failure)
         let toCoordinator = pending.ref == coordinatorRef

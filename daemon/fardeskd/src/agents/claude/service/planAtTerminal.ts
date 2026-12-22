@@ -3,7 +3,7 @@
 // this plan with the option the answer names. See "Plan approval" in public/docs/DAEMON.md and dialogScreen.ts.
 import type { PermissionDecision, PlanChoice } from "../../../contract/schema.js";
 import { FardeskError } from "../../../core/errors.js";
-import { planChoicesShown, planDialogOptions, planOption } from "../../../permissions/dialogScreen.js";
+import { changeInField, planChoicesShown, planDialogOptions, planOption } from "../../../permissions/dialogScreen.js";
 import type { PlanOption } from "../../../permissions/dialogScreen.js";
 import { checkPlanDecision } from "../../../permissions/plan.js";
 import type { PlanAnswer } from "../../../permissions/plan.js";
@@ -11,13 +11,12 @@ import { sleep } from "../foreign/sleep.js";
 import { FIX_IT } from "./fixIt.js";
 import { lookAgain } from "./lookAgain.js";
 
-/** The screen and the keys of one terminal. `text`: words without Enter; null where words only go in with Enter (Ghostty). */
+/** The screen and the keys of one terminal. `text`: words without Enter. */
 export type KeyPad = {
   read(): Promise<string>;
   digit(digit: string): Promise<void>;
   enter(): Promise<void>;
-  text: ((text: string) => Promise<void>) | null;
-  textAndEnter(text: string): Promise<void>;
+  text(text: string): Promise<void>;
 };
 
 /** How many letters of the change must stand in the dialog's option before Enter sends it. */
@@ -61,19 +60,28 @@ async function choose(pad: KeyPad, mark: string, digit: string, settleMs: number
 
 type Change = { mark: string; digit: string; text: string };
 
+/**
+ * True once the words show in the change field that `open` had selected: in the dialog of this plan, or, for a change so
+ * long that the plan left the screen, in the same dialog's options.
+ */
+async function wordsShown(pad: KeyPad, change: Change, open: readonly PlanOption[], settleMs: number): Promise<boolean> {
+  await sleep(settleMs);
+  const screen = await pad.read().catch(() => "");
+  const typed = planDialogOptions(screen, change.mark)?.find((option) => option.selected);
+  const starts = typed?.digit === change.digit && compact(typed.label).startsWith(compact(change.text).slice(0, CHANGE_CHECK_LENGTH));
+  return starts || changeInField(screen, open, change.text, CHANGE_CHECK_LENGTH);
+}
+
 /** "Tell Claude what to change": its key puts the cursor into the option, the words go in, Enter sends them. */
 async function typeChange(pad: KeyPad, change: Change, settleMs: number): Promise<void> {
   await pad.digit(change.digit);
-  if ((await selectedAfter(pad, change.mark, settleMs))?.digit !== change.digit) {
+  await sleep(settleMs);
+  const open = (await optionsOn(pad, change.mark).catch(() => null)) ?? [];
+  if (open.find((option) => option.selected)?.digit !== change.digit) {
     throw new FardeskError("conflict", `the plan dialog did not open "Tell Claude what to change", so the words were not typed: ${FIX_IT}`);
   }
-  if (pad.text === null) {
-    await pad.textAndEnter(change.text);
-    return;
-  }
   await pad.text(change.text);
-  const typed = await selectedAfter(pad, change.mark, settleMs);
-  if (typed?.digit !== change.digit || !compact(typed.label).startsWith(compact(change.text).slice(0, CHANGE_CHECK_LENGTH))) {
+  if (!(await wordsShown(pad, change, open, settleMs))) {
     throw new FardeskError("conflict", `the words did not show in the plan dialog, so Enter was not pressed: ${FIX_IT}`);
   }
   await pad.enter();

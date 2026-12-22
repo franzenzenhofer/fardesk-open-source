@@ -65,11 +65,12 @@ public struct UpdatePlan: Equatable, Sendable {
         return targets.map { "\($0.name): \($0.versionText) to \(source.versionText)" }
     }
 
-    /// What the update does, in plain words (docs/VERSIONING.md, section 5); nil when nothing can be updated.
+    /// What the update does, in plain words under `machineLines` (docs/VERSIONING.md, section 5); nil when nothing can be
+    /// updated. It names no source: with a hub, the hub picks one of the computers that run the newest version.
     public var explanation: String? {
-        guard let source, !targets.isEmpty else { return nil }
-        let service = targets.count == 1 ? "Its Fardesk service restarts once." : "Each Fardesk service restarts once."
-        return "Installs the Fardesk that \(source.name) runs. \(service) Nothing else changes."
+        guard !targets.isEmpty else { return nil }
+        let start = targets.count == 1 ? "It copies" : "Each copies"
+        return "\(start) the newer Fardesk from another of your computers, then its Fardesk service restarts once. Chats started in Fardesk stop what they are doing and come back; chats in a terminal go on."
     }
 
     /// What the app hands to the coordinator for "Talk with the coordinator about this": the facts, and the rule

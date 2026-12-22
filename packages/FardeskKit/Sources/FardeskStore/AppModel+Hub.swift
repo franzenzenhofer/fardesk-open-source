@@ -40,6 +40,7 @@ extension Error {
 struct HubPollOrder {
     private var started = 0
     private var applied = 0
+    private var dropped = 0
 
     /// A poll starts: its number.
     mutating func start() -> Int {
@@ -57,7 +58,14 @@ struct HubPollOrder {
     /// Every poll started so far counts as answered: their answers are dropped.
     mutating func dropInFlight() {
         applied = started
+        dropped = started
     }
+
+    /// The poll was on its way when its access was replaced.
+    func isDropped(_ poll: Int) -> Bool { poll <= dropped }
+
+    /// An answer newer than `poll` has been applied.
+    func isOvertaken(_ poll: Int) -> Bool { poll < applied }
 }
 
 /// Hub mode: one login to the hub, the machine list and every machine's online state from
@@ -117,9 +125,20 @@ extension AppModel {
             applyHub(answer)
             return api
         } catch {
+            guard countsAsFailure(error, of: poll) else {
+                recordEvent("hub", "dropped an older hub failure that came last")
+                return nil
+            }
             handleHubFailure(error, since: started)
             return nil
         }
+    }
+
+    /// A failure that lands late says nothing about now: nothing of a replaced access counts, and no trouble of a poll
+    /// a newer answer overtook. A refused login of the current access always does.
+    private func countsAsFailure(_ error: any Error, of poll: Int) -> Bool {
+        if hubPolls.isDropped(poll) { return false }
+        return !hubPolls.isOvertaken(poll) || error.meansLoggedOut || error.isDeviceMoved
     }
 
     /// What goes to a hub that just answered (#464: a pull to refresh reads the computers meanwhile).

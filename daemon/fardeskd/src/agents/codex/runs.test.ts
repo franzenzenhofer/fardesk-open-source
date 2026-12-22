@@ -17,6 +17,7 @@ import { createLogger } from "../../core/log.js";
 import type { ProgramSpec } from "../program.js";
 import { createMessageDedupe } from "../../server/messageDedupe.js";
 import type { AgentHost, SessionSource } from "../types.js";
+import type { CodexSessionSource } from "./source.js";
 import { CODEX_HELD_MESSAGE } from "./descriptor.js";
 import { createCodexRuns } from "./runs.js";
 import type { CodexRuns, RunsDeps } from "./runs.js";
@@ -34,14 +35,14 @@ function rig(env: Record<string, string> = {}, deps: Partial<RunsDeps> = {}, bin
   const codex = createCodexHome();
   const fake = createFakeCodex();
   const homes = [{ path: codex.dir, name: "codex-test" }];
-  const holder: { source: SessionSource | null } = { source: null };
+  const holder: { source: CodexSessionSource | null } = { source: null };
   const sessions = { refresh: (): void => { holder.source?.refresh(true); }, find: (id: string) => holder.source?.find(id) } as unknown as AgentHost["sessions"];
   const lines: string[] = [];
   const changed: string[] = [];
   const host = { spawn: spawnOwned, log: createLogger((line) => lines.push(line), () => new Date()), emit: { activity: (): void => undefined, changed: (id: string): void => { changed.push(id); } }, sessions };
   const lookup: RunsDeps["lookup"] = (id) => {
     const facts = holder.source?.find(id);
-    return facts === undefined ? undefined : { cwd: facts.cwd, home: facts.home ?? "" };
+    return facts === undefined ? undefined : { cwd: facts.cwd, home: facts.home ?? "", stale: holder.source?.stale(id) === true };
   };
   const runs = createCodexRuns({
     host, settings: codexSchema.parse({ binary: binary ?? fake.binary }), homes, lookup,

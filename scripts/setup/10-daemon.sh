@@ -81,4 +81,5 @@ fi
 sync_config
 setup_hooks_step
 setup_homes_step
+setup_skill_step
 setup_finish

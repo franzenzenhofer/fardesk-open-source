@@ -12,6 +12,9 @@ extension AppModel {
         let online = state.machines.filter(\.isOnline).map(OnlineMachine.init(state:))
         if online != onlineMachines { onlineMachines = online }
         updateConnectivityBanner()
+        // Restored messages at one check wait for their computer to say what it is.
+        outbox.chatsAwaitingLook.forEach(checkSentMessages)
+        confirmStarts()
         onStateChange?(state)
     }
 

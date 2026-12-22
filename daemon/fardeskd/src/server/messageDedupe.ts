@@ -4,7 +4,9 @@
 // An answer "queued" is not final (#446): Claude Code holds a mid-turn message in its process, and an interrupt or a
 // restart drops it. The id is remembered as long as the message may still arrive; once the daemon knows it was lost, a
 // repeat of the id types it again.
+// An id whose delivery is still on its way is never pruned, by count or by age (#474): its repeat would type it twice.
 import type { MessageFate } from "../agents/types.js";
+import { FardeskError } from "../core/errors.js";
 import type { MessageOutcome } from "../feed/messageOutcome.js";
 
 export const DEDUPE_IDS_PER_SESSION = 200;
@@ -13,10 +15,10 @@ export const DEDUPE_MAX_AGE_MS = 60 * 60 * 1000;
 /** What the app can read about a message it sent with an id: queued = answered "queued" and not seen yet, delivered = the chat has it, lost = it never arrived. */
 export type MessageState = { state: "queued" | "delivered" | "lost"; reason?: string; failureId?: string };
 
-type Entry<T> = { at: number; outcome: Promise<T>; answer: T | null; lost: { reason: string; failureId: string | null } | null; delivered: boolean };
+type Entry<T> = { at: number; inFlight: boolean; outcome: Promise<T>; answer: T | null; lost: { reason: string; failureId: string | null } | null; delivered: boolean };
 
 export type MessageDedupe<T = MessageOutcome> = {
-  /** Runs `deliver` once per (session, id); a repeat gets the first answer and `onDuplicate` runs instead. A failed delivery is forgotten so a retry really delivers; so is a message known to be lost. */
+  /** Runs `deliver` once per (session, id); a repeat gets the first answer and `onDuplicate` runs instead. A failed delivery is forgotten so a retry really delivers; so is a message known to be lost. Rejects with `rate_limited` when every slot of the session is still on its way. */
   once(sessionId: string, clientMessageId: string, deliver: () => Promise<T>, onDuplicate: () => void): Promise<T>;
   /** What became of a message answered "queued" (a watch calls it, once): delivered stays remembered, lost is kept for `stateOf` until a repeat, anything else is forgotten. */
   settle(sessionId: string, clientMessageId: string, fate: MessageFate, detail: { reason: string; failureId: string | null }): void;
@@ -28,8 +30,15 @@ export type MessageDedupe<T = MessageOutcome> = {
 
 function prune<T>(ids: Map<string, Entry<T>>, now: number): void {
   for (const [id, entry] of ids) {
-    if (now - entry.at > DEDUPE_MAX_AGE_MS || ids.size >= DEDUPE_IDS_PER_SESSION) ids.delete(id);
+    if (!entry.inFlight && now - entry.at > DEDUPE_MAX_AGE_MS) ids.delete(id);
   }
+}
+
+/** Room for one more id: the oldest finished one goes. False when every slot is still on its way. */
+function makeRoom<T>(ids: Map<string, Entry<T>>): boolean {
+  if (ids.size < DEDUPE_IDS_PER_SESSION) return true;
+  const oldest = [...ids].find(([, entry]) => !entry.inFlight);
+  return oldest !== undefined && ids.delete(oldest[0]);
 }
 
 /** Prunes every session, not only the one asked about, and drops a session left without ids: ended chats leave nothing. */
@@ -48,9 +57,12 @@ function stateOfEntry<T>(entry: Entry<T>): MessageState {
 
 /** Delivers and remembers one id; a failed delivery is forgotten again. */
 function remember<T>(ids: Map<string, Entry<T>>, clientMessageId: string, outcome: Promise<T>, at: number): Promise<T> {
-  const entry: Entry<T> = { at, outcome, answer: null, lost: null, delivered: false };
+  const entry: Entry<T> = { at, inFlight: true, outcome, answer: null, lost: null, delivered: false };
   ids.set(clientMessageId, entry);
-  outcome.then((answer) => { entry.answer = answer; }, () => { if (ids.get(clientMessageId) === entry) ids.delete(clientMessageId); });
+  outcome.then(
+    (answer) => { [entry.inFlight, entry.answer] = [false, answer]; },
+    () => { if (ids.get(clientMessageId) === entry) ids.delete(clientMessageId); },
+  );
   return outcome;
 }
 
@@ -67,6 +79,8 @@ export function createMessageDedupe<T = MessageOutcome>(now: () => number = Date
         onDuplicate();
         return known.outcome;
       }
+      // A lost message typed again keeps its slot; only a new id needs one.
+      if (known === undefined && !makeRoom(ids)) return Promise.reject(new FardeskError("rate_limited", "too many messages of this chat are still on their way, try again in a moment"));
       return remember(ids, clientMessageId, deliver(), now());
     },
     settle(sessionId, clientMessageId, fate, detail): void {

@@ -144,7 +144,7 @@ type Entry = {
 
 type Ledger = {
   /** From now on (true) every change of the open requests is written to the store, or no longer (false). */
-  keep(on: boolean): void;
+  keep: (on: boolean) => void;
   entriesOf(sessionId: string): Entry[];
   add(entry: Entry): void;
   finish(entry: Entry, answer: BrokerAnswer): void;
@@ -155,6 +155,8 @@ type Ledger = {
   /** Lets go of settled entries nothing reads any more; a chat left with none is forgotten (#305). An open one stays. */
   drop(sessionId: string, done: Entry[]): void;
   all(): Entry[][];
+  /** Writes what is kept again: a change that sends nothing to the clients. */
+  changed: () => void;
 };
 
 const DECISION_ANSWERS: Record<"allow" | "allow_always" | "deny", BrokerAnswer> = {
@@ -215,6 +217,8 @@ const isPending = (entry: Entry): boolean => entry.activity.state === PENDING;
 const isHandedOff = (entry: Entry): boolean => entry.activity.state === TERMINAL;
 /** Still unresolved: waiting for the phone, or for the computer after the hand-off. */
 const isOpen = (entry: Entry): boolean => isPending(entry) || isHandedOff(entry);
+/** The one rule for what is never dropped as history: open, or a plan answered but not confirmed (#204, #524). */
+const stillMatters = (entry: Entry): boolean => isOpen(entry) || entry.confirming;
 
 function findPendingEntry(entries: Entry[], sessionId: string, requestId: string): Entry {
   const entry = entries.find((e) => e.requestId === requestId && isPending(e));
@@ -224,22 +228,26 @@ function findPendingEntry(entries: Entry[], sessionId: string, requestId: string
 
 function trimHistory(entries: Entry[]): void {
   while (entries.length > HISTORY_LIMIT) {
-    const oldestResolved = entries.findIndex((entry) => !isOpen(entry));
+    const oldestResolved = entries.findIndex((entry) => !stillMatters(entry));
     if (oldestResolved === -1) return;
     entries.splice(oldestResolved, 1);
   }
 }
 
-/** Kept across a restart: an open permission or question whose dialog waits at the computer once the phone is not asked. */
-const isKept = (entry: Entry): boolean => isOpen(entry) && entry.handsOff && entry.activity.kind !== "dialog";
+/** Kept across a restart: what still matters of a permission or question whose dialog waits at the computer once the phone is not asked. */
+const isKept = (entry: Entry): boolean => stillMatters(entry) && entry.handsOff && entry.activity.kind !== "dialog";
 
 const storedOf = (entry: Entry): StoredRequest =>
   ({ sessionId: entry.sessionId, toolName: entry.toolName, toolInput: entry.toolInput, activity: entry.activity as StoredRequest["activity"] });
 
 /** Writes the open requests to the store after each change while `keep` is on. */
-function createKeeper(store: RequestStore | undefined, sessions: Map<string, Entry[]>): Pick<Ledger, "keep"> & { changed(): void } {
+function createKeeper(store: RequestStore | undefined, sessions: Map<string, Entry[]>): Pick<Ledger, "keep" | "changed"> {
   let on = false;
-  const save = (): void => { if (on) store?.save([...sessions.values()].flat().filter(isKept).map(storedOf)); };
+  const save = (): void => {
+    if (!on) return;
+    const kept = [...sessions.values()].flat().filter(isKept);
+    store?.save({ requests: kept.filter(isOpen).map(storedOf), confirming: kept.filter((entry) => entry.confirming).map(storedOf) });
+  };
   return {
     keep(value): void {
       on = value;
@@ -250,7 +258,7 @@ function createKeeper(store: RequestStore | undefined, sessions: Map<string, Ent
 }
 
 function dropDone(sessions: Map<string, Entry[]>, sessionId: string, done: Entry[]): void {
-  const left = (sessions.get(sessionId) ?? []).filter((entry) => !done.includes(entry) || isOpen(entry) || entry.confirming);
+  const left = (sessions.get(sessionId) ?? []).filter((entry) => !done.includes(entry) || stillMatters(entry));
   if (left.length === 0) sessions.delete(sessionId);
   else sessions.set(sessionId, left);
 }
@@ -271,7 +279,7 @@ function createLedger(bus: Bus, store: RequestStore | undefined): Ledger {
     entry.settle(answer);
   };
   return {
-    keep: keeper.keep,
+    keep: keeper.keep, changed: keeper.changed,
     entriesOf,
     add(entry): void {
       sessions.set(entry.sessionId, [...entriesOf(entry.sessionId), entry]);
@@ -431,7 +439,10 @@ function nameToolCall(entry: Entry, toolUseId: string): boolean {
 
 /** A plan answered here is confirmed (its dialog closed) by its tool result or by the session leaving its wait. */
 function confirm(ledger: Ledger, sessionId: string, matches: (entry: Entry) => boolean): void {
-  for (const entry of ledger.entriesOf(sessionId)) if (entry.confirming && matches(entry)) entry.confirming = false;
+  const confirmed = ledger.entriesOf(sessionId).filter((entry) => entry.confirming && matches(entry));
+  if (confirmed.length === 0) return;
+  for (const entry of confirmed) entry.confirming = false;
+  ledger.changed();
 }
 
 function reopenUnconfirmed(ledger: Ledger, sessionId: string): BrokerActivity[] {
@@ -533,8 +544,19 @@ function atComputer(activity: StoredRequest["activity"]): BrokerActivity {
 
 const noAnswerExpected = (): void => undefined;
 
+/**
+ * A plan answered but not confirmed comes back like any kept request, waiting at the computer (#525): no key is typed
+ * for it, and its buttons come only after its dialog was read on the screen. Not while its chat waits with another
+ * request: then the dialog on the screen is that one, and the plan's is gone.
+ */
+function keptFrom(store: RequestStore | undefined): StoredRequest[] {
+  const { requests, confirming } = store?.load() ?? { requests: [], confirming: [] };
+  const waiting = new Set(requests.map((request) => request.sessionId));
+  return [...requests, ...confirming.filter((plan) => !waiting.has(plan.sessionId))];
+}
+
 function restoreKept(ledger: Ledger, store: RequestStore | undefined, stillWaits: (sessionId: string) => boolean): void {
-  for (const { sessionId, toolName, toolInput, activity } of store?.load() ?? []) {
+  for (const { sessionId, toolName, toolInput, activity } of keptFrom(store)) {
     const known = ledger.entriesOf(sessionId).some((entry) => entry.requestId === activity.requestId);
     if (known || !stillWaits(sessionId)) continue;
     // No hook waits for it any more: an answer from the phone is typed into the dialog at the computer.

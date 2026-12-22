@@ -62,7 +62,7 @@ struct ResetFardeskTests {
             let model = AppModel(configuration: sandbox.configuration())
             await model.start()
             model.clearCachedChats()
-            #expect(!sandbox.cache.exists)
+            #expect(sandbox.cache.loadFeed(machineID: dead.id, sessionID: "s1") == nil)
             #expect(model.machines.endpoints.count == 1)
             let anyToken = try sandbox.keychainTokens.hasAnyToken()
             #expect(anyToken)

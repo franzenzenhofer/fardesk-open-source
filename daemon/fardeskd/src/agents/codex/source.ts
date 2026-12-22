@@ -75,8 +75,11 @@ function refresh(parts: Parts, full: boolean): void {
   for (const entry of parts.entries.values()) rebuild(parts, entry);
 }
 
+/** The source, plus whether a chat's row of the index cannot be read (no action may rest on it then). */
+export type CodexSessionSource = SessionSource & { stale(sessionId: string): boolean };
+
 /** Null when there are no Codex homes to look at (the dependency is absent: tests, or Codex turned off). */
-export function createCodexSessionSource(deps: StoreDeps, writes: CodexWrites = READ_ONLY_WRITES): SessionSource | null {
+export function createCodexSessionSource(deps: StoreDeps, writes: CodexWrites = READ_ONLY_WRITES): CodexSessionSource | null {
   const homes = deps.codexHomes;
   if (homes === undefined) return null;
   const reader = createCodexSource({ homes: () => homes, limit: deps.limits.maxEnded, recentMs: CODEX_RECENT_MS, scanMs: deps.transcriptScanMs ?? 0, now: deps.now ?? Date.now, log: deps.log });
@@ -87,6 +90,7 @@ export function createCodexSessionSource(deps: StoreDeps, writes: CodexWrites = 
     find: (sessionId) => parts.entries.get(sessionId)?.current ?? undefined,
     activities: (sessionId): readonly Activity[] => (parts.entries.get(sessionId)?.current == null ? [] : rowsOf(parts, sessionId)),
     unreadable: () => 0,
+    stale: (sessionId) => parts.entries.get(sessionId)?.view.stale === true,
     close: (): void => undefined,
     present: () => [...parts.entries.keys()],
     recompute(sessionId): void {

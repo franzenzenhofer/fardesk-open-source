@@ -68,6 +68,104 @@ struct LateAnswerTests {
         }
     }
 
+    // MARK: A read that is older than the machine (#483)
+
+    /// An open chat whose newest page is on its way; the machine is forgotten, and with `addedAgain` paired again under
+    /// the same id, before it answers. The old read brings back nothing; a fresh open works.
+    @Test(arguments: [false, true])
+    func anOpenReadThatAnswersAfterForgetBringsBackNothing(addedAgain: Bool) async throws {
+        let page = try Fixtures.data("ActivityPage", "everyActivityKind")
+        let path = "/v1/sessions/\(Self.sessionID)/activity"
+        let server = try LateAnswerServer.machine(sessions: Data("[]".utf8)) { $0.path.hasPrefix(path) ? LateAnswerServer.json(page) : nil }
+        defer { server.stop() }
+        try await StoreSandbox.with { sandbox in
+            let (model, endpoint) = try await model(server, sandbox)
+            let ref = SessionRef(machineID: endpoint.id, sessionID: Self.sessionID)
+            server.hold({ $0.path.hasPrefix(path) }, answering: LateAnswerServer.json(page))
+
+            let open = Task { await model.openSession(ref) }
+            #expect(try await server.waitUntilHeld(), "the open read reached the machine")
+            model.removeMachine(id: endpoint.id)
+            if addedAgain { try add(endpoint, to: model, sandbox) }
+            server.release()
+            await open.value
+            model.flushFeeds()
+            model.cacheWriter.flush()
+
+            #expect(model.feeds.boxCount == 0, "no rows of the old read in memory")
+            #expect(sandbox.cache.loadFeed(machineID: ref.machineID, sessionID: ref.sessionID) == nil, "nor on disk")
+            #expect(model.stepLogs[ref] == nil, "and no step line about it")
+            if addedAgain {
+                await model.openSession(ref)
+                #expect(!model.feeds.feed(for: ref).activities.isEmpty, "a fresh open succeeds")
+            }
+            model.stop()
+        }
+    }
+
+    private func add(_ endpoint: MachineEndpoint, to model: AppModel, _ sandbox: StoreSandbox) throws {
+        model.suspendConnections()
+        try sandbox.keychainTokens.save("token", endpoint.id)
+        model.machines.add(endpoint)
+        model.access.tokenCache.invalidate()
+        model.state.sync(endpoints: model.machines.endpoints)
+        model.connectAll()
+    }
+
+    // MARK: A send that runs while its machine is forgotten (#480)
+
+    /// A computer that takes files and messages for the chat.
+    private static func takingMachine() throws -> LateAnswerServer {
+        try LateAnswerServer.machine(sessions: Data("[]".utf8)) { request in
+            if request.path.hasSuffix("/attachments") { return stored }
+            return request.path.hasSuffix("/message") ? LateAnswerServer.json(#"{"ok":true}"#) : nil
+        }
+    }
+
+    nonisolated private static var stored: LocalHTTPResponse {
+        LateAnswerServer.json(#"{"attachmentId":"a1","path":"/work/a1.png","mediaType":"image/png","bytes":3}"#)
+    }
+
+    nonisolated private static func messagePosts(_ server: LateAnswerServer) -> Int {
+        server.requests.filter { $0.method == "POST" && $0.path.hasSuffix("/message") }.count
+    }
+
+    @Test func forgettingAMachineWhileAPictureUploadsSendsNoTextAndLeavesTheOthersAlone() async throws {
+        let studio = try Self.takingMachine()
+        let laptop = try Self.takingMachine()
+        defer {
+            studio.stop()
+            laptop.stop()
+        }
+        try await studio.start()
+        try await laptop.start()
+        try await StoreSandbox.with { sandbox in
+            let first = try sandbox.addBox(port: studio.port, name: "Studio")
+            let second = try sandbox.addBox(port: laptop.port, name: "Laptop")
+            let model = AppModel(configuration: sandbox.configuration())
+            await model.start()
+            studio.hold({ $0.path.hasSuffix("/attachments") }, answering: Self.stored)
+            let picture = OutgoingAttachment(source: .data(Data([1, 2, 3])), mediaType: "image/png", filename: "picture-1.png")
+            let ref = SessionRef(machineID: first.id, sessionID: Self.sessionID)
+            _ = await model.submit(OutgoingMessage(text: "with a picture", attachments: [picture]), to: ref)
+            _ = await model.submit(OutgoingMessage(text: "behind it"), to: ref)
+            let id = try #require(model.outbox.pending(for: ref).first?.id)
+            #expect(try await studio.waitUntilHeld(), "the upload reached the machine")
+
+            model.removeMachine(id: first.id)
+            studio.release()
+
+            let other = SessionRef(machineID: second.id, sessionID: Self.sessionID)
+            _ = await model.submit(OutgoingMessage(text: "for the laptop", attachments: [picture]), to: other)
+            let arrived = try await waitUntil { Self.messagePosts(laptop) == 1 }
+            #expect(arrived, "the other machine still takes messages")
+            let posted = try await waitUntil(timeout: .seconds(1)) { Self.messagePosts(studio) > 0 }
+            #expect(!posted, "no text of the forgotten machine goes out")
+            #expect(model.uploads.transfer(id) == nil, "and its progress ring is gone")
+            model.stop()
+        }
+    }
+
     // MARK: Hub
 
     nonisolated private static let hubMachine = "Studio"
@@ -79,28 +177,20 @@ struct LateAnswerTests {
 
     @Test func anOlderHubAnswerThatLandsLastKeepsTheNewerOnlineStateAndStream() async throws {
         let hub = try LateAnswerServer { _ in Self.hubAnswer(online: true) }
-        defer { hub.stop() }
-        try await hub.start()
-        try await StoreSandbox.with { sandbox in
-            let link = HubLink(url: hub.url)
-            try sandbox.keychainTokens.save("token", HubIdentity.tokenID(hub: link.url))
-            let model = AppModel(configuration: sandbox.configuration(hub: link))
-            await model.start()
-            model.stop()
-            await model.pollHub()
+        try await hub.asHub { model in
             let machineID = HubIdentity.machineID(name: Self.hubMachine)
             #expect(model.streams[machineID] != nil, "the online member streams")
 
             hub.hold({ $0.path == "/v1/hub" }, answering: Self.hubAnswer(online: false))
             let older = Task { await model.pollHub() }
-            #expect(try await hub.waitUntilHeld(), "the older poll reached the hub")
+            let arrived = try await hub.waitUntilHeld()
+            #expect(arrived, "the older poll reached the hub")
             await model.pollHub()
             hub.release()
             await older.value
 
             #expect(try model.state.machine(id: machineID).hubInfo?.online == true, "the newer answer stands")
             #expect(model.streams[machineID] != nil, "and the stream it keeps stays open")
-            model.stop()
         }
     }
 }

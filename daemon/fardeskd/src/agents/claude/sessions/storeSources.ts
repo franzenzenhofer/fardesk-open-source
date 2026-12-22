@@ -3,24 +3,34 @@
 import { readClaudeRegistry } from "./claudeRegistry.js";
 import type { LiveProcess } from "./claudeRegistry.js";
 import { isAutomationProcess, isAutomationProjectDir } from "./automation.js";
+import { startingProcess } from "./startingChat.js";
+import type { StartingChat } from "./startingChat.js";
 import type { TranscriptRef } from "./transcriptFiles.js";
 
-export type HomedProcess = { process: LiveProcess; home: string };
+/** `home`: null while Claude Code has not registered the chat yet (startingChat.ts). */
+export type HomedProcess = { process: LiveProcess; home: string | null };
 
 /** unreadable: registry files that are not valid JSON or lack a needed field, so their sessions are not listed. */
 export type LiveProcesses = { byId: Map<string, HomedProcess>; unreadable: number };
 
-export function collectProcesses(claudeHomes: readonly string[], isGenuine?: (process: LiveProcess) => boolean): LiveProcesses {
+/** `starting`: the chats that wait before they registered; one whose process has registered since is left out. */
+export function collectProcesses(claudeHomes: readonly string[], isGenuine?: (process: LiveProcess) => boolean, starting: readonly StartingChat[] = []): LiveProcesses {
   const byId = new Map<string, HomedProcess>();
+  const registered = new Set<number>();
   let unreadable = 0;
   for (const home of claudeHomes) {
     const { processes, skipped } = readClaudeRegistry(home, undefined, isGenuine);
     unreadable += skipped.invalidJson + skipped.invalidShape;
     for (const process of processes) {
+      registered.add(process.pid);
       if (isAutomationProcess(process)) continue;
       const known = byId.get(process.sessionId);
       if (known === undefined || known.process.updatedAt < process.updatedAt) byId.set(process.sessionId, { process, home });
     }
+  }
+  for (const chat of starting) {
+    const found = startingProcess(chat);
+    if (!registered.has(chat.pid) && !isAutomationProcess(found.process)) byId.set(found.process.sessionId, found);
   }
   return { byId, unreadable };
 }

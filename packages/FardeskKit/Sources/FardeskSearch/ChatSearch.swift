@@ -4,6 +4,23 @@ import Foundation
 import Observation
 import os
 
+/// How the shown result of a search stands.
+public enum SearchStanding: Equatable, Sendable {
+    /// No search has answered yet.
+    case waiting
+    /// The result answers the words in the field.
+    case current
+    /// The result answers older words while a newer search runs.
+    case previous
+    /// The last search failed.
+    case failed
+    /// The index could not be refreshed: the result may miss the newest chats.
+    case stale
+
+    /// The list says so and offers to try again.
+    public var needsRetry: Bool { self == .failed || self == .stale }
+}
+
 /// What a search field reads: the words typed, and the result of the last finished search. Keys follow
 /// `SearchSchedule`; each search is a task on the index actor (off the main thread), and a newer one cancels it.
 @MainActor
@@ -20,9 +37,20 @@ public final class ChatSearch {
     /// Why the last search failed, nil once one worked (#348): the field keeps the older result, and a view can say
     /// that it is not an answer to the words typed.
     public private(set) var failure: String?
+    /// The last refresh of the index failed (`SearchFeed`): the chats it holds can be older than the list's.
+    public private(set) var indexIsStale = false
 
-    /// Whether `result` answers the words in the field now: only then may a view say "no results".
-    public var isCurrent: Bool { result?.query == query }
+    /// What both lists show: how the result stands to the words in the field and to the chats on the phone.
+    public var standing: SearchStanding {
+        if failure != nil { return .failed }
+        if indexIsStale { return .stale }
+        guard let result else { return .waiting }
+        return result.query == query ? .current : .previous
+    }
+
+    /// Whether `result` answers the words in the field now, on an index that is up to date: only then may a view say
+    /// "no results" or state a count.
+    public var isCurrent: Bool { standing == .current }
 
     private static let log = Logger(subsystem: "fardesk.search", category: "search")
     private let search: Search
@@ -53,6 +81,7 @@ public final class ChatSearch {
         if !runner.typed(text, search: { [weak self] in self?.run() }) {
             result = nil
             searching = false
+            failure = nil
         }
     }
 
@@ -60,6 +89,11 @@ public final class ChatSearch {
     /// So is a running search (SKM-25): it may have read the index before the change and would show the old state.
     public func indexChanged() {
         if result != nil || searching, !query.isEmpty { run() }
+    }
+
+    /// Whether the last refresh of the index failed; the next one that works says false.
+    public func indexRefreshed(failed: Bool) {
+        indexIsStale = failed
     }
 
     /// The index is open again after it was not (#534): the words typed while search was unavailable search at once,
@@ -71,10 +105,10 @@ public final class ChatSearch {
     }
 
     /// What the phone's own search can tell the Coordinator about the words in the field (#544): the count only while
-    /// the shown result answers exactly these words in this scope, and never after a search failed or an index was
-    /// missing. `count` reads the number this list showed, from the result that answered the words.
+    /// the shown result answers exactly these words in this scope, and never after a search or an index refresh failed,
+    /// or while an index was missing. `count` reads the number this list showed, from the result that answered the words.
     public func outcome(_ count: (SearchResult) -> Int) -> SearchFound {
-        guard failure == nil, let result, result.query == query else { return .unknown }
+        guard isCurrent, let result else { return .unknown }
         return .answered(count(result))
     }
 

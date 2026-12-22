@@ -57,20 +57,18 @@ describe("permissionDialogShown", () => {
   });
 });
 
-describe("permissionDialogShown for a host or an MCP tool (words, DPA-5)", () => {
-  const words = (mark: string): PermissionMark => ({ mark, match: "words" });
-  const tool = dialog(" Tool use", "", '   fs - read_secret(path: "notes.txt") (MCP)', "   Reads a file");
+describe("permissionDialogShown for an address (WebFetch, DPA-5)", () => {
+  const address = (mark: string): PermissionMark => ({ mark, match: "url" });
   const fetch = dialog(" Fetch", "", "   https://example.com/docs/page", "   Claude wants to fetch content from example.com");
 
   it.each([
-    ["the tool's whole name", tool, "read_secret", true],
-    ["a part of a longer tool name", tool, "read", false],
-    ["the host of the address", fetch, "example.com", true],
-    ["a host that only ends the shown one", dialog(" Fetch", "", "   https://evila.com/x"), "a.com", false],
-    ["a host that only starts the shown one", dialog(" Fetch", "", "   https://a.com.example.net/x"), "a.com", false],
-    ["a word of the dialog's own question", fetch, "want", false],
-  ])("%s", (_name, screen, mark, shown) => {
-    expect(permissionDialogShown(screen, words(mark))).toBe(shown);
+    ["the whole address on its line", fetch, "https://example.com/docs/page", true],
+    ["only the start of the shown address", fetch, "https://example.com/docs", false],
+    ["another address of the same host", fetch, "https://example.com/other", false],
+    ["an address that only ends the shown one", dialog(" Fetch", "", "   https://a.com/?to=https://b.com/x"), "https://b.com/x", false],
+    ["a word of the dialog's own words", fetch, "example.com", false],
+  ])("%s", (_name, screen, url, shown) => {
+    expect(permissionDialogShown(screen, address(url))).toBe(shown);
   });
 });
 
@@ -114,9 +112,9 @@ describe("permissionMark", () => {
     ["Edit", { file_path: "/Users/dev/code/app/main.ts" }, { mark: "/Users/dev/code/app/main.ts", match: "path" }],
     ["Write", { file_path: "/Users/dev/code/app/tea.txt" }, { mark: "/Users/dev/code/app/tea.txt", match: "path" }],
     ["NotebookEdit", { notebook_path: "/Users/dev/notes/plot.ipynb" }, { mark: "/Users/dev/notes/plot.ipynb", match: "path" }],
-    ["WebFetch", { url: "https://example.com/docs/page" }, { mark: "example.com", match: "words" }],
-    ["WebFetch", { url: "not a url" }, { mark: "", match: "words" }],
-    ["mcp__docs__search_pages", { query: "tea" }, { mark: "search_pages", match: "words" }],
+    ["WebFetch", { url: "https://example.com/docs/page" }, { mark: "https://example.com/docs/page", match: "url" }],
+    ["WebFetch", {}, { mark: "", match: "url" }],
+    ["mcp__docs__search_pages", { query: "tea" }, { mark: "search_pages", match: "mcp", server: "docs", values: [{ key: "query", inline: '"tea"', block: "tea" }] }],
     ["Bash", {}, { mark: "", match: "line" }],
   ])("%s %j -> %j", (tool, input, mark) => {
     expect(permissionMark(tool, input)).toEqual(mark);

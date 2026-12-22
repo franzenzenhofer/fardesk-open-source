@@ -1,0 +1,23 @@
+──────────────────────────────────────────────────
+ Trust this folder?
+
+ │ /Users/dev/projects/kettle-with-a-long-name-n
+ │ arrow-and-longer-so-that-it-wraps-over-the-lin
+ │ e
+
+ Files here can run code without asking.
+ Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel
+
+
+
+
+
+
+
+
+

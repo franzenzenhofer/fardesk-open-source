@@ -1,0 +1,24 @@
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ 1. Create tea.txt in the working directory containing the word green.
+ 2. Verify by reading tea.txt and confirming it holds green.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+────────────────────────────────────────────────────────────────────────────────
+ Would you like to proceed?
+
+   1. Yes, and use auto mode
+   2. Yes, manually approve edits
+ ❯ 3. step 01: warm the cups before the green tea is poured
+      step 02: warm the cups before the green tea is poured
+      step 03: warm the cups before the green tea is poured
+      step 04: warm the cups before the green tea is poured
+      step 05: warm the cups before the green tea is poured
+      step 06: warm the cups before the green tea is poured
+      shift+tab to approve with this feedback
+ ↑ 3 more lines
+ ctrl+g to edit in Vim · ~/.claud…/brew-green-tea-plan.md · esc to cancel
+
+
+
+

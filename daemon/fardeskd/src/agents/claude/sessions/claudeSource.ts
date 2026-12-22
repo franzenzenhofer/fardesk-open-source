@@ -57,7 +57,7 @@ function tellAfterPublish(ctx: StoreContext): void {
   for (const id of unconfirmed) ctx.deps.onAnswerUnconfirmed?.(id);
 }
 
-export type ClaudeSourceOptions = { isGenuineProcess?: ProcessCheck | undefined };
+export type ClaudeSourceOptions = { isGenuineProcess?: ProcessCheck | undefined } & Pick<StoreContext, "startingChats">;
 
 /** The Claude sessions of the homes in `deps.claudeHomes`; `events.changed` fires when a live transcript grew. */
 export function createClaudeSessionSource(deps: StoreDeps, events: SourceEvents, options: ClaudeSourceOptions = {}): SessionSource {

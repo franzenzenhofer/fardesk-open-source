@@ -6,7 +6,7 @@ import { createAppendReader, statsOf } from "../../feed/appendReader.js";
 import { createRolloutFold } from "./rolloutFold.js";
 import type { RolloutFacts, RolloutFold } from "./rolloutFold.js";
 import { lockedThreadIds, readThreads } from "./threadIndex.js";
-import type { CodexThread } from "./threadIndex.js";
+import type { CodexThread, RejectedRow } from "./threadIndex.js";
 
 export type CodexHome = { path: string; name: string };
 export type CodexStatus = "working" | "idle" | "ended";
@@ -21,6 +21,8 @@ export type CodexView = {
   facts: RolloutFacts | null;
   startedAtMs: number;
   updatedAtMs: number;
+  /** The chat's row of the index cannot be read: it is shown as it was last read, and nothing is done with it. */
+  stale: boolean;
 };
 
 export type CodexSource = {
@@ -44,7 +46,7 @@ export type CodexSourceDeps = {
 };
 
 type Follow = { reader: ReturnType<typeof createAppendReader>; fold: RolloutFold; mtimeMs: number | null };
-type Entry = { thread: CodexThread; home: CodexHome; locked: boolean; follow: Follow | null };
+type Entry = { thread: CodexThread; home: CodexHome; locked: boolean; follow: Follow | null; stale: boolean };
 
 type HomeLocks = { home: CodexHome; ids: ReadonlySet<string> };
 type WholeRead = { key: string; fold: RolloutFold };
@@ -80,6 +82,7 @@ function viewOf(entry: Entry): CodexView {
     facts: entry.follow?.fold.facts() ?? null,
     startedAtMs: entry.thread.createdAtMs,
     updatedAtMs: lastWriteMs(entry),
+    stale: entry.stale,
   };
 }
 
@@ -96,6 +99,20 @@ function homeFailed(deps: CodexSourceDeps, failures: Failures, where: { home: Co
   deps.log.error("codex_refresh_failed", { home: where.home.name, part: where.part, error: problem });
 }
 
+/** Logs rows of a home's index that do not fit, once per home and problem: how many and which columns, no content. */
+function rowsRejected(deps: CodexSourceDeps, failures: Failures, home: CodexHome, rejected: readonly RejectedRow[]): void {
+  const key = `rows:${home.path}`;
+  if (rejected.length === 0) {
+    failures.delete(key);
+    return;
+  }
+  const fields = [...new Set(rejected.flatMap((row) => row.fields))].sort().join(", ");
+  const problem = `${rejected.length}: ${fields}`;
+  if (failures.get(key) === problem) return;
+  failures.set(key, problem);
+  deps.log.error("codex_rows_unreadable", { home: home.name, rows: rejected.length, fields });
+}
+
 /** The thread ids a home has loaded; locks that cannot be read count as none (logged), so the other homes still list. */
 function locksOf(deps: CodexSourceDeps, failures: Failures, home: CodexHome): HomeLocks {
   try {
@@ -108,19 +125,39 @@ function locksOf(deps: CodexSourceDeps, failures: Failures, home: CodexHome): Ho
   }
 }
 
+/** The reader of a chat is bound to one file: a thread that moved (another rollout path or home) is read anew. */
+function followOf(known: Entry | undefined, thread: CodexThread, home: CodexHome): Follow | null {
+  return known?.home.path === home.path && known.thread.rolloutPath === thread.rolloutPath ? known.follow : null;
+}
+
+type Scanned = { entries: Map<string, Entry>; failures: Failures };
+
+/** Takes over one home's index: the chats it lists, and as stale those whose row does not fit. Returns their ids. */
+function scanHome(deps: CodexSourceDeps, { entries, failures }: Scanned, { home, ids }: HomeLocks): string[] {
+  const known = new Set([...entries].filter(([, entry]) => entry.home.path === home.path).map(([id]) => id));
+  const { threads, rejected, uncertain } = readThreads(home.path, deps.limit, ids, known);
+  for (const thread of threads) {
+    entries.set(thread.id, { thread, home, locked: false, follow: followOf(entries.get(thread.id), thread, home), stale: false });
+  }
+  for (const id of uncertain) {
+    const entry = entries.get(id);
+    if (entry !== undefined) entry.stale = true;
+  }
+  rowsRejected(deps, failures, home, rejected);
+  return [...threads.map((thread) => thread.id), ...uncertain];
+}
+
 /**
  * Reads the index of every home again; chats that are no longer in it (or whose home is gone) are dropped. A home that
  * cannot be read keeps its chats of the last good read: the homes after it are still listed.
  */
-function scan(deps: CodexSourceDeps, state: { entries: Map<string, Entry>; failures: Failures }, homes: readonly HomeLocks[]): void {
+function scan(deps: CodexSourceDeps, state: Scanned, homes: readonly HomeLocks[]): void {
   const { entries, failures } = state;
   const seen = new Set<string>();
-  for (const { home, ids } of homes) {
+  for (const locks of homes) {
+    const { home } = locks;
     try {
-      for (const thread of readThreads(home.path, deps.limit, ids)) {
-        seen.add(thread.id);
-        entries.set(thread.id, { thread, home, locked: false, follow: entries.get(thread.id)?.follow ?? null });
-      }
+      for (const id of scanHome(deps, state, locks)) seen.add(id);
       failures.delete(`index:${home.path}`);
     } catch (error) {
       homeFailed(deps, failures, { home, part: "index" }, error);
@@ -169,8 +206,8 @@ export function createCodexSource(deps: CodexSourceDeps): CodexSource {
 
 /** The fold of a file nobody follows: read whole, kept while the file stays as it was. */
 function wholeFold(cache: Map<string, WholeRead>, thread: CodexThread): RolloutFold {
-  const { size, mtimeMs } = statsOf(thread.rolloutPath);
-  const key = `${mtimeMs}:${size}`;
+  const { size, mtimeMs, identity } = statsOf(thread.rolloutPath);
+  const key = `${thread.rolloutPath}:${identity}:${mtimeMs}:${size}`;
   const hit = cache.get(thread.id);
   if (hit?.key === key) return hit.fold;
   const fold = createRolloutFold();

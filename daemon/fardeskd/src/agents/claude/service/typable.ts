@@ -8,6 +8,7 @@ import type { PaneRef } from "../foreign/tmux.js";
 import type { AgentSessions } from "../../types.js";
 import { coalesced } from "./coalesce.js";
 import type { PlacementCache, TypablePlacement } from "./placements.js";
+import type { StartingChats } from "./startingChats.js";
 import { ghosttyPlacement } from "./terminal.js";
 import type { TerminalDeps } from "./terminal.js";
 
@@ -39,6 +40,8 @@ export type TypableOptions = {
   placements: PlacementCache;
   /** Filled with the number of shell children (background Bash, Monitor) of every live Claude process, from the same process table read. */
   shellChildren: Map<number, number>;
+  /** The chats that wait before they registered: looked for with the same process table. */
+  starting: Pick<StartingChats, "look">;
   intervalMs: number;
   now: () => number;
 };
@@ -101,11 +104,12 @@ export function createTypableWatch(options: TypableOptions): TypableWatch {
   const refreshNow = async (): Promise<void> => {
     const alive = store.list().filter((session) => session.status !== "ended" && session.pid !== null);
     await retryDenied();
-    const table = alive.length === 0 ? new Map<number, never>() : await readProcessTable(deps.run);
+    const table = await readProcessTable(deps.run);
     const unowned = alive.filter((session) => !session.owned);
     const found = await typablePlacements(deps, table, unowned.map((session) => session.pid ?? 0));
     const counts = new Map(alive.map((session) => [session.pid ?? 0, countShellChildren(table, session.pid ?? 0)]));
     publish(options, alive, found, counts);
+    await options.starting.look(table);
   };
 
   // The timer, the hook handler and the actions all ask for a refresh: overlapping ones would each read the process table.

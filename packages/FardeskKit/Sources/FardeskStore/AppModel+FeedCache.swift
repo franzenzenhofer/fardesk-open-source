@@ -52,8 +52,11 @@ extension AppModel {
         let cache = configuration.cache
         // A file Reload chat is throwing away is not read back (#457).
         let stamp = cacheWriter.feedStamp(machineID: ref.machineID, sessionID: ref.sessionID)
+        let askedFor = lifetime(of: ref.machineID)
         let snapshot = await Task.detached { cache.loadFeed(machineID: ref.machineID, sessionID: ref.sessionID) }.value
-        guard let snapshot, let stamp, stamp == cacheWriter.feedStamp(machineID: ref.machineID, sessionID: ref.sessionID) else { return }
+        // Nor are the rows of a machine forgotten while they were read (#483).
+        guard let snapshot, let stamp, stamp == cacheWriter.feedStamp(machineID: ref.machineID, sessionID: ref.sessionID),
+              lifetime(of: ref.machineID) == askedFor else { return }
         feeds.restore(snapshot, for: ref)
     }
 

@@ -16,9 +16,9 @@ public final class DraftStore {
     public static let writeDelay: TimeInterval = 1
 
     @ObservationIgnored public let writer: DraftWriter
-    @ObservationIgnored private var index = DraftIndex()
+    @ObservationIgnored var index = DraftIndex()
     /// The bytes of the files the index names that were handed over or read in this run.
-    @ObservationIgnored private var fileBytes: [UUID: Data] = [:]
+    @ObservationIgnored var fileBytes: [UUID: Data] = [:]
     @ObservationIgnored private let limit: Int
     @ObservationIgnored private let delay: TimeInterval
     @ObservationIgnored private var scheduled: Task<Void, Never>?
@@ -37,7 +37,7 @@ public final class DraftStore {
     private(set) var omitted: [DraftKey: [DraftFileRecord]] = [:]
     /// Counts the texts put into each composer from elsewhere (`setText`): a composer on screen follows it. Never reset,
     /// so a count a composer saw is never seen again.
-    public private(set) var fills: [DraftKey: Int] = [:]
+    public internal(set) var fills: [DraftKey: Int] = [:]
     @ObservationIgnored private var focusRequests: Set<DraftKey> = []
 
     public init(
@@ -131,13 +131,18 @@ public final class DraftStore {
 
     /// The draft and its banner go and the disk follows at once: the message was sent, or the chat is gone.
     public func clear(_ key: DraftKey) {
+        dismiss(key)
+        guard index.contains(key) else { return }
+        index.remove(key)
+        changed(writeNow: true)
+    }
+
+    /// Everything about the composer of `key` except the kept draft itself.
+    func dismiss(_ key: DraftKey) {
         touched.insert(key)
         banners[key] = nil
         omitted[key] = nil
         focusRequests.remove(key)
-        guard index.contains(key) else { return }
-        index.remove(key)
-        changed(writeNow: true)
     }
 
     /// A card answer Send went through: only the draft contents it submitted leave, never a newer draft saved under the
@@ -157,14 +162,6 @@ public final class DraftStore {
             index.put(entry)
         }
         changed(writeNow: true)
-    }
-
-    /// The outbox took this draft's message: the draft leaves memory now and the disk only once `commit` says the message
-    /// is on disk. Written in any other order, an app killed in between has lost the words from both (CXA-7).
-    func clear(_ key: DraftKey, after commit: (@escaping @Sendable () -> Void) -> Void) {
-        let hold = writer.hold()
-        clear(key)
-        commit { [writer] in writer.release(hold) }
     }
 
     /// A text put into a composer from elsewhere (the Coordinator asked to find something): it replaces the draft's text,
@@ -228,9 +225,7 @@ public final class DraftStore {
         touched.formUnion([from, to])
         banners[to] = banners.removeValue(forKey: from) ?? banners[to]
         omitted[to] = omitted.removeValue(forKey: from) ?? omitted[to]
-        guard index.contains(from) else { return }
-        index.move(from, to: to)
-        changed(writeNow: true)
+        if index.move(from, to: to) { changed(writeNow: true) }
     }
 
     /// A forgotten machine: every draft of its chats goes, memory and disk.
@@ -274,12 +269,16 @@ public final class DraftStore {
         }
         guard let stored, wipes == generation else { return }
         for entry in stored.entries.values where !touched.contains(entry.key) && !index.contains(entry.key) {
-            if case .chat(let machineID, _) = entry.key, forgottenMachines.contains(machineID) { continue }
-            index.put(entry)
+            if !isForgotten(entry.key) { index.put(entry) }
         }
+        for (message, entry) in stored.handoffs where !isForgotten(entry.key) { index.handOff(message, entry) }
     }
 
-    private func changed(writeNow now: Bool = false) {
+    private func isForgotten(_ key: DraftKey) -> Bool {
+        forgottenMachines.contains { key.belongs(to: $0) }
+    }
+
+    func changed(writeNow now: Bool = false) {
         let held = index.fileIDs
         fileBytes = fileBytes.filter { held.contains($0.key) }
         if now { return writeNow() }

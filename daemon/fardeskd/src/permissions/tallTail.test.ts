@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { fixturePath } from "../../test/support/env.js";
-import { TAIL_LENGTH, tallCommandShown } from "./screenReach.js";
+import { TAIL_LENGTH, tallCommandShown, tallQuestionShown } from "./screenReach.js";
 
 const screen = (name: string): string => readFileSync(fixturePath("screens", `${name}.txt`), "utf8");
 const lines = (name: string): string[] => screen(name).replace(/\n$/u, "").split("\n");
@@ -69,5 +69,63 @@ describe("tallCommandShown: the open Bash dialog, cut at the top, ends with exac
   it("refuses an empty command and an empty screen", () => {
     expect(tallCommandShown(screen("permission-tall-bash-fullscreen"), "")).toBe(false);
     expect(tallCommandShown("", TEA)).toBe(false);
+  });
+});
+
+/** The question of question-tall-*.txt, as the tool input held it. */
+const KETTLE = `Which tea should the kettle brew for the morning meeting, given that ${Array.from({ length: 60 }, (_, index) => `cup ${String(index + 1)} wants a calm warm drink`).join(", ")}?`;
+const TEAS = ["Green tea", "Black tea"];
+
+describe("tallQuestionShown: the open question dialog, cut at the top, ends with exactly this question and offers its options (#254)", () => {
+  const tall = screen("question-tall-fullscreen");
+
+  it("recognises the dialog from the end of its question and its options", () => {
+    expect(tallQuestionShown(tall, KETTLE, TEAS)).toBe(true);
+  });
+
+  it("refuses another question, other options, and fewer or more options", () => {
+    expect(tallQuestionShown(tall, KETTLE.replace("cup 60 wants", "cup 60 needs"), TEAS)).toBe(false);
+    expect(tallQuestionShown(tall, KETTLE, ["Green tea", "White tea"])).toBe(false);
+    expect(tallQuestionShown(tall, KETTLE, ["Black tea", "Green tea"])).toBe(false);
+    expect(tallQuestionShown(tall, KETTLE, ["Green tea"])).toBe(false);
+    expect(tallQuestionShown(tall, KETTLE, [...TEAS, "White tea"])).toBe(false);
+  });
+
+  it("needs a long end of the question, and every line above the options to be part of it", () => {
+    const rows = lines("question-tall-fullscreen");
+    const options = rows.findIndex((row) => row.startsWith("❯ 1."));
+    expect(tallQuestionShown(text(rows.slice(options - 3)), KETTLE, TEAS)).toBe(false);
+    expect(tallQuestionShown(text(["⏺ AskUserQuestion", ...rows.slice(1)]), KETTLE, TEAS)).toBe(false);
+  });
+
+  it("refuses a dialog that fits, and one with the prompt box below it", () => {
+    const rows = lines("question-tall-fullscreen");
+    expect(tallQuestionShown(text(rows.filter((row) => !row.includes("more lines"))), KETTLE, TEAS)).toBe(false);
+    expect(tallQuestionShown(text([...rows, "─".repeat(100), "❯ "]), KETTLE, TEAS)).toBe(false);
+  });
+});
+
+/** The question of question-tall-cut-*-2.1.355.txt and question-options-hidden-*: one line of text, drawn behind "│ ". */
+const CLIMATE = "Which direction do you pick? Each option describes the typical climate in that direction.";
+const DIRECTIONS = ["North", "East", "South", "West"];
+
+describe("tallQuestionShown on Claude Code 2.1.355: indented by two, its first lines cut one by one", () => {
+  it.each(["question-tall-cut-1-2.1.355", "question-tall-cut-2-2.1.355", "question-tall-cut-3-2.1.355"])("%s: recognises the question and its options", (name) => {
+    expect(tallQuestionShown(screen(name), CLIMATE, DIRECTIONS)).toBe(true);
+    expect(tallQuestionShown(screen(name), CLIMATE.replace("pick", "take"), DIRECTIONS)).toBe(false);
+    expect(tallQuestionShown(screen(name), CLIMATE, ["North", "East", "West", "South"])).toBe(false);
+    expect(tallQuestionShown(screen(name), CLIMATE, DIRECTIONS.slice(0, 3))).toBe(false);
+  });
+
+  it("recognises a question of one line, which has no frame, only when it is there whole", () => {
+    const name = "question-tall-one-line-2.1.355";
+    const asked = "Which compass direction do you want the climate described for?";
+    expect(tallQuestionShown(screen(name), asked, DIRECTIONS)).toBe(true);
+    expect(tallQuestionShown(screen(name), `Tell me: ${asked}`, DIRECTIONS)).toBe(false);
+    expect(tallQuestionShown(text(["⏺ I will ask you now.", ...lines(name).slice(1)]), asked, DIRECTIONS)).toBe(false);
+  });
+
+  it("refuses the dialog while its cursor stands in the free text: a number would be text there", () => {
+    expect(tallQuestionShown(screen("question-tall-free-text-2.1.355"), "Which compass direction do you want the climate described for?", DIRECTIONS)).toBe(false);
   });
 });

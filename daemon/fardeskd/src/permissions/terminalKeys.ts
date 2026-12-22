@@ -10,7 +10,7 @@ import { isPlanChoice } from "./plan.js";
 
 const MAX_NUMBERED_OPTIONS = 9;
 /** Tools whose permission dialog is the plain "Do you want to proceed? 1. Yes ... No" dialog. Plan approval and others differ, so they are not typed. */
-const PLAIN_DIALOG_TOOLS: readonly string[] = [BASH, ...EDIT_TOOLS, WEB_FETCH];
+const PLAIN_DIALOG_TOOLS: readonly string[] = [BASH, ...EDIT_TOOLS, WEB_FETCH, "WebSearch", "Skill"];
 const ALLOW_KEY = "1";
 
 /**

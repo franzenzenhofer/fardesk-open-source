@@ -128,10 +128,19 @@ describe("several sources", () => {
     expect(store.recentFolders().folders.map((folder) => folder.path)).toEqual(["/work/a1", "/work/b1"]);
   });
 
-  it("keep the first source when two list one id, and log the clash", () => {
-    const { store, logs } = build([{ agent: "one", source: fakeSource(factsOf("same", { title: "first" })) }, { agent: "two", source: fakeSource(factsOf("same", { title: "second" })) }]);
+  it("keep the first source when two list one id, and log the clash once, and again when it comes back", () => {
+    const second = fakeSource(factsOf("same", { title: "second" }));
+    const { store, logs } = build([{ agent: "one", source: fakeSource(factsOf("same", { title: "first" })) }, { agent: "two", source: second }]);
+    const clashes = (): number => logs.filter((line) => line.includes("session_id_collision")).length;
+    store.poll();
+    store.poll();
     expect(store.list()).toMatchObject([{ id: "same", agent: "one", title: "first" }]);
-    expect(logs.some((line) => line.includes("session_id_collision"))).toBe(true);
+    expect(clashes()).toBe(1);
+    second.facts = [];
+    store.poll();
+    second.facts = [factsOf("same")];
+    store.poll();
+    expect(clashes()).toBe(2);
   });
 
   it("do not stop each other: a source that fails is logged, the others are still read, and an asked-for refresh reports it", () => {

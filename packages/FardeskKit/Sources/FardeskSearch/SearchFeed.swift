@@ -76,6 +76,7 @@ public final class SearchFeed {
             guard let index = await self?.index else { throw SearchUnavailable() }
             return try await index.search(query, now: now, scope: scope)
         })
+        search.indexRefreshed(failed: failure != nil)
         searches = searches.filter { $0.search != nil } + [WeakSearch(search: search)]
         return search
     }
@@ -98,7 +99,9 @@ public final class SearchFeed {
             pending = nil
             // No index: nothing to write into, and the chats wait in `last` for the retry.
             guard index != nil else { continue }
-            if await syncChanged(next.machines, next.browsed) {
+            let changed = await syncChanged(next.machines, next.browsed)
+            for weak in searches { weak.search?.indexRefreshed(failed: failure != nil) }
+            if changed {
                 changes += 1
                 for weak in searches { weak.search?.indexChanged() }
             }

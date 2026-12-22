@@ -26,11 +26,21 @@ extension FlowTourUITests {
         searchField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20))
     }
 
-    /// How many buttons with an X the field shows, and whether a Cancel or Close sits beside it (the owner saw two X).
-    private func noteTheXs(_ step: String) {
-        let inside = searchField.buttons.count
-        let beside = ["Cancel", "Close"].filter { app.buttons[$0].firstMatch.exists }
-        note("\(step): buttons inside the field \(inside), beside it \(beside)")
+    private var olderField: XCUIElement { app.textFields["older-search-field"] }
+
+    private func clearOlderField() {
+        let clear = element("older-search-clear")
+        check(clear.exists && clear.isHittable, "N13: the X that clears the words")
+        if clear.exists { clear.tap() }
+    }
+
+    /// The owner saw two X (#208): one clears the words, no other X, Cancel or Close is in sight, and Search is a button.
+    private func checkOneX() {
+        let beside = ["Cancel", "Close", "close", "Clear text"].filter { app.buttons[$0].firstMatch.exists }
+        check(beside.isEmpty, "N13: no second X beside the field, saw \(beside)")
+        check(app.buttons.matching(identifier: "older-search-clear").count == 1, "N13: exactly one X")
+        check(element("older-search-button").isHittable, "N13: a Search button beside the field")
+        check(app.searchFields.count == 0, "N13: no system search field")
     }
 
     func testN13OlderChatsSearch() {
@@ -41,13 +51,13 @@ extension FlowTourUITests {
         guard entry.exists, entry.isHittable else { return check(false, "N13: the Older chats row of Studio") }
         entry.tap()
         check(waitFor { self.olderRows.count == 5 }, "N13: five older chats in the demo, saw \(olderRows.count)")
-        check(searchField.waitForExistence(timeout: 5), "N13: the search field of Older chats")
+        check(olderField.waitForExistence(timeout: 5), "N13: the search field of Older chats")
         shot("N13-01 older chats, field empty, 320 pt")
-        searchField.tap()
-        searchField.typeText("widget")
+        olderField.tap()
+        olderField.typeText("widget")
         check(waitFor { self.olderRows.count == 1 }, "N13: exactly one older chat has 'widget', saw \(olderRows.count)")
         check(olderRows.firstMatch.label.localizedCaseInsensitiveContains("widget"), "N13: the hit is the widget chat")
-        noteTheXs("N13 field with words")
+        checkOneX()
         shot("N13-02 'widget' typed, one row, 320 pt")
         let searchKey = app.keyboards.buttons.matching(NSPredicate(format: "label ==[c] 'search'")).firstMatch
         check(searchKey.exists, "N13: the keyboard's return key says Search")
@@ -55,12 +65,16 @@ extension FlowTourUITests {
         check(waitFor { !self.app.keyboards.firstMatch.exists }, "N13: Search closes the keyboard")
         check(olderRows.count == 1, "N13: the result stays after Search")
         shot("N13-03 after Search: keyboard closed, result kept")
-        clearSearchField()
-        searchField.typeText("zebra")
+        clearOlderField()
+        olderField.tap()
+        olderField.typeText("zebra")
         check(waitFor { self.element("search-no-match").exists }, "N13: a word in no chat says so")
         check(olderRows.count == 0, "N13: no row for 'zebra'")
+        element("older-search-button").tap()
+        check(waitFor { !self.app.keyboards.firstMatch.exists }, "N13: the Search button closes the keyboard")
+        check(element("search-no-match").exists, "N13: the words stay after the Search button")
         shot("N13-04 'zebra': no match, what was searched")
-        clearSearchField()
+        clearOlderField()
         check(waitFor { self.olderRows.count == 5 }, "N13: cleared, all five rows again, saw \(olderRows.count)")
         shot("N13-05 cleared")
     }

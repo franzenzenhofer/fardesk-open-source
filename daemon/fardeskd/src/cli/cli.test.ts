@@ -152,7 +152,7 @@ describe("status", () => {
     const settings = join(home.dir, "settings.json");
     const lines = async (): Promise<string> => (await run(["status", "--config", configPath])).out.join("\n");
     const missing = await lines();
-    expect(missing).toContain("daemon: does not answer");
+    expect(missing).toContain("daemon: not running (connection refused)");
     expect((await run(["status", "--config", configPath])).code, "a script can tell a dead daemon from a live one").toBe(1);
     expect(missing).toContain(`hooks ${settings}: no settings file`);
     writeFileSync(settings, "{}");

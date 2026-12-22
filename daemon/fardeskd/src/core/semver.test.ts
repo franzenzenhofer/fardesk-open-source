@@ -1,6 +1,12 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { FardeskError } from "./errors.js";
 import { compareVersions, isOlder } from "./semver.js";
+
+type Cases = { ascending: string[][]; rejected: string[]; fleets: { versions: string[]; newest: number }[] };
+
+/** The list the app's tests read too (UpdateAllTests.swift), so both sides accept and order the same texts. */
+const cases = JSON.parse(readFileSync(new URL("../../test/fixtures/version-cases.json", import.meta.url), "utf8")) as Cases;
 
 describe("compareVersions", () => {
   it("orders numbers, not text", () => {
@@ -33,5 +39,27 @@ describe("compareVersions", () => {
     expect(isOlder("4.2.0", "4.3.0")).toBe(true);
     expect(isOlder("4.3.0", "4.3.0")).toBe(false);
     expect(isOlder("4.4.0", "4.3.0")).toBe(false);
+  });
+});
+
+describe("the shared version cases", () => {
+  const ranked = cases.ascending.flatMap((group, rank) => group.map((text) => ({ text, rank })));
+
+  it("orders every pair of the list, in both argument orders", () => {
+    const wrong = ranked.flatMap((a) => ranked
+      .filter((b) => compareVersions(a.text, b.text) !== Math.sign(a.rank - b.rank))
+      .map((b) => `${a.text} against ${b.text}`));
+    expect(wrong).toEqual([]);
+  });
+
+  it("refuses every rejected text", () => {
+    for (const text of cases.rejected) expect(() => compareVersions(text, "4.0.0"), JSON.stringify(text)).toThrow(FardeskError);
+  });
+
+  it("picks the same machine of a mixed fleet as the app: the first of the newest", () => {
+    for (const fleet of cases.fleets) {
+      const newest = [...fleet.versions].sort((a, b) => compareVersions(b, a))[0];
+      expect(newest).toBe(fleet.versions[fleet.newest]);
+    }
   });
 });

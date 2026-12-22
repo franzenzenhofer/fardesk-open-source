@@ -1,4 +1,5 @@
 import FardeskFixtures
+import FardeskModels
 @testable import FardeskStore
 import FardeskTestDaemon
 import Foundation
@@ -52,17 +53,41 @@ final class LateAnswerServer: @unchecked Sendable {
         }
     }
 
-    /// Starts this server and a model that has it as its one computer ("Studio"); both are stopped after `body`.
+    /// Starts this server and puts it into a sandbox as its one computer ("Studio"); it is stopped after `body`.
     @MainActor
-    func asStudio(_ body: (AppModel, MachineEndpoint) async throws -> Void) async throws {
+    func inSandbox(_ body: (StoreSandbox, MachineEndpoint) async throws -> Void) async throws {
         defer { stop() }
         try await start()
         try await StoreSandbox.with { sandbox in
-            let endpoint = try sandbox.addBox(port: port, name: "Studio")
+            try await body(sandbox, try sandbox.addBox(port: port, name: "Studio"))
+        }
+    }
+
+    /// The same with a started model that is stopped after `body`.
+    @MainActor
+    func asStudio(_ body: (AppModel, MachineEndpoint) async throws -> Void) async throws {
+        try await inSandbox { sandbox, endpoint in
             let model = AppModel(configuration: sandbox.configuration())
             await model.start()
             defer { model.stop() }
             try await body(model, endpoint)
+        }
+    }
+
+    /// Starts this server as the hub of a signed-in app that read it once and polls no more by itself.
+    @MainActor
+    func asHub(_ body: (AppModel) async throws -> Void) async throws {
+        defer { stop() }
+        try await start()
+        try await StoreSandbox.with { sandbox in
+            let link = HubLink(url: url)
+            try sandbox.keychainTokens.save("token", HubIdentity.tokenID(hub: link.url))
+            let model = AppModel(configuration: sandbox.configuration(hub: link))
+            await model.start()
+            model.stop()
+            await model.pollHub()
+            try await body(model)
+            model.stop()
         }
     }
 

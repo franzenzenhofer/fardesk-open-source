@@ -59,7 +59,7 @@ extension AppModel {
     public func clearCachedChats() {
         flushFeeds()
         do {
-            try cacheWriter.wipe { try configuration.cache.removeAll() }
+            try cacheWriter.wipe { try configuration.cache.removeChatData() }
         } catch {
             raise("Fardesk: could not clear the cached chats: \(ErrorText.detail(error))", area: "clear the cache", error: error)
         }

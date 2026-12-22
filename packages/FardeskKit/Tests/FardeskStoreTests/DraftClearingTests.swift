@@ -119,7 +119,7 @@ struct DraftClearingTests {
 
     @Test func theMessageTheOutboxTookIsNoDraftOnDisk() async throws {
         try await withStudioDraft { model, ref, sandbox in
-            _ = await model.submit(OutgoingMessage(text: "unsent words"), to: ref)
+            _ = await model.submit(OutgoingMessage(text: "unsent words"), to: ref, from: .composer)
             #expect(model.outbox.pending(for: ref).count == 1, "the outbox has the message")
             #expect(!model.drafts.hasDraft(DraftKey(ref)))
             // The draft leaves the disk right after the kept outbox has the message (CXA-7).
@@ -130,9 +130,22 @@ struct DraftClearingTests {
         }
     }
 
+    /// A reply typed into a notification, a message sent again and Fix it's question are not what stands in the composer.
+    @Test func aMessageFromElsewhereLeavesTheComposersDraftAlone() async throws {
+        try await withStudioDraft { model, ref, sandbox in
+            _ = await model.handle(.reply("from the lock screen", PushTarget(machine: "Studio", sessionID: "s1", requestID: nil)))
+            #expect(model.outbox.pending(for: ref).map(\.text) == ["from the lock screen"])
+            #expect(model.drafts.text(DraftKey(ref)) == "unsent words", "the half-typed message is still in the composer")
+            #expect(model.drafts.fileIDs(DraftKey(ref)) == [Self.picture.id], "with its picture")
+            model.outboxKeeper.writer.flush()
+            model.drafts.writer.flush()
+            #expect(await nextStart(sandbox).text(DraftKey(ref)) == "unsent words", "and on disk")
+        }
+    }
+
     @Test func aMessageIntoAnEndedChatClearsItsDraftWhenQueued() async throws {
         try await withStudioDraft { model, ref, _ in
-            _ = await model.resumeAndSend(OutgoingMessage(text: "unsent words"), in: ref)
+            _ = await model.resumeAndSend(OutgoingMessage(text: "unsent words"), in: ref, from: .composer)
             #expect(!model.drafts.hasDraft(DraftKey(ref)), "the message waits in the chat as Not sent, not in the composer")
         }
     }
@@ -141,7 +154,7 @@ struct DraftClearingTests {
         try await withCoordinatorDraft { model, hub, _ in
             #expect(model.draftKey(for: .pendingCoordinator(on: hub)) == .coordinator)
             #expect(model.draftKey(for: SessionRef(machineID: hub, sessionID: "s1")) == .chat(machineID: hub, sessionID: "s1"))
-            model.askCoordinatorQueued(OutgoingMessage(text: "unsent words"), on: hub)
+            model.askCoordinatorQueued(OutgoingMessage(text: "unsent words"), on: hub, from: .composer)
             #expect(!model.drafts.hasDraft(.coordinator))
         }
     }

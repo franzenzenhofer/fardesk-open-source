@@ -45,9 +45,8 @@ type State = {
   touched: Map<string, number>;
   /** Rows that arrived for a feed whose first page is still being fetched. */
   held: Map<string, PeerActivity[]>;
+  /** The first page on its way per session. Only the load listed here may install: a hello or a removal takes it off. */
   loads: Map<string, Promise<boolean>>;
-  /** Counts hellos: a first page that was requested before one is older than what the hello cleared. */
-  epoch: number;
 };
 
 const isNewerThanRead = (state: State, id: string, readStartedAt: number): boolean => (state.touched.get(id) ?? 0) >= readStartedAt;
@@ -56,16 +55,22 @@ function differs(current: SessionSummary | undefined, next: SessionSummary): boo
   return current === undefined || JSON.stringify(current) !== JSON.stringify(next);
 }
 
+function forgetLoad(state: State, sessionId: string): void {
+  state.loads.delete(sessionId);
+  state.held.delete(sessionId);
+}
+
 function reconcile(state: State, next: SessionSummary[], readStartedAt: number): SessionDiff {
   const listed = new Set(next.map((session) => session.id));
   const removed = [...state.sessions.keys()].filter((id) => !listed.has(id) && !isNewerThanRead(state, id, readStartedAt));
   const changed = next.filter((session) => !isNewerThanRead(state, session.id, readStartedAt) && differs(state.sessions.get(session.id), session));
   // The feed goes with its session (#301): kept, it would take every later row of that id until the next hello. A first
-  // page still on its way keeps its held rows: dropping them would install that page without them.
+  // page still on its way goes too, with its held rows (#519): it may not bring the feed back.
   for (const id of removed) {
     state.sessions.delete(id);
     state.touched.delete(id);
     state.feeds.delete(id);
+    forgetLoad(state, id);
   }
   for (const session of changed) state.sessions.set(session.id, session);
   if (removed.length > 0) return { kind: "removed", sessions: [...state.sessions.values()] };
@@ -110,11 +115,12 @@ function applyActivity(feed: Feed, sessionId: string, activity: PeerActivity): v
 
 function applyEvent(state: State, event: PeerStreamEvent): void {
   if (event.type === "hello") {
-    state.epoch += 1;
     state.machine = event.machine;
     state.sessions.clear();
     state.touched.clear();
     state.feeds.clear();
+    state.loads.clear();
+    state.held.clear();
     for (const session of event.sessions) {
       state.sessions.set(session.id, session);
       state.touched.set(session.id, Date.now());
@@ -138,17 +144,16 @@ function install(state: State, sessionId: string, page: PeerActivityPage): void 
 function loadFeed(state: State, sessionId: string, fetchFirst: () => Promise<PeerActivityPage | null>): Promise<boolean> {
   const running = state.loads.get(sessionId);
   if (running !== undefined) return running;
-  const epoch = state.epoch;
   state.held.set(sessionId, []);
-  const load = fetchFirst().then(
+  const isCurrent = (): boolean => state.loads.get(sessionId) === load;
+  const load: Promise<boolean> = fetchFirst().then(
     (page) => {
-      if (page === null || epoch !== state.epoch) return false;
+      if (page === null || !isCurrent()) return false;
       install(state, sessionId, page);
       return true;
     },
   ).finally(() => {
-    state.held.delete(sessionId);
-    state.loads.delete(sessionId);
+    if (isCurrent()) forgetLoad(state, sessionId);
   });
   state.loads.set(sessionId, load);
   return load;
@@ -162,7 +167,7 @@ function pageOf(feed: Feed, limit: number): PeerActivityPage {
 }
 
 export function createPeerCache(): PeerCache {
-  const state: State = { machine: null, sessions: new Map(), feeds: new Map(), touched: new Map(), held: new Map(), loads: new Map(), epoch: 0 };
+  const state: State = { machine: null, sessions: new Map(), feeds: new Map(), touched: new Map(), held: new Map(), loads: new Map() };
   return {
     machine: () => state.machine,
     setMachine(next): void {

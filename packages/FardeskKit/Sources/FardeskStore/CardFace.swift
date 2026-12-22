@@ -226,7 +226,9 @@ extension CardFace {
         if case .atComputer = card, session.offersDismiss(machineDismisses: dismissable) { waysOn.insert(.dismiss) }
         let header: CardHeader = session.waitDismissed ? .dismissedWait : .attention(card)
         if case .atComputer = card, let screen, screen.shown, let dialog = screen.dialog {
-            return screenDialog(dialog, header: header, outcome: outcome, waysOn: waysOn)
+            // A chat that waits before it exists (trust this folder?) cannot be taken over: its choices are the way on.
+            let takesOver = session.isWritable || dialog.choices.isEmpty
+            return screenDialog(dialog, header: header, notes: [outcome, dialog.cut ? CardWords.shownCut : nil, takesOver ? CardWords.fixItAsksHere : nil], waysOn: waysOn)
         }
         if card.hasAnswerControl { waysOn.insert(.loadAgain) }
         let tapFixIt = fixIt ? " \(CardWords.tapFixIt)" : ""
@@ -242,11 +244,10 @@ extension CardFace {
 
     /// A dialog read from the screen: its numbered choices are the card's answers, "<digit>. <label>", all flat (the app
     /// does not know which one is the yes); its words are the card's content (the view shows `dialog.text` whole).
-    private static func screenDialog(_ dialog: ScreenDialog, header: CardHeader, outcome: String?, waysOn: Set<WayOn>) -> CardFace {
+    private static func screenDialog(_ dialog: ScreenDialog, header: CardHeader, notes: [String?], waysOn: Set<WayOn>) -> CardFace {
         let answers = dialog.choices.map {
             CardButton(kind: .screenChoice(dialogID: dialog.id, digit: $0.digit), title: "\($0.digit). \($0.label)", role: .secondary, identifier: "screen-dialog-\($0.digit)")
         }
-        let notes = [outcome, dialog.cut ? CardWords.shownCut : nil, answers.isEmpty ? CardWords.fixItAsksHere : CardWords.fixItAsksHere]
         return CardFace(header: header, identifier: "screen-dialog-card", notes: notes.compactMap { $0 }, answers: answers, waysOn: waysOn)
     }
 

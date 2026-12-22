@@ -12,6 +12,8 @@ import Testing
 final class UpdateServer: @unchecked Sendable {
     enum Outcome: Sendable {
         case becomesNewer(String)
+        /// Reports the new version while its update still runs: the installer has not finished yet.
+        case arrivesStillRunning(String)
         case fails(String)
         case refuses
         /// Refuses the first install and takes the next one (a failed update that Fix it runs again).
@@ -30,6 +32,7 @@ final class UpdateServer: @unchecked Sendable {
     private let lock = NSLock()
     private var version: String
     private var failure: String?
+    private var running = false
     private let package: Data
     private let signature: Data?
     private let outcome: Outcome
@@ -71,6 +74,7 @@ final class UpdateServer: @unchecked Sendable {
         let refused = LocalHTTPResponse(status: "400 Bad Request", body: Data(#"{"error":{"code":"invalid_request","message":"update refused"}}"#.utf8))
         switch outcome {
         case .becomesNewer(let next): lock.withLock { version = next }
+        case .arrivesStillRunning(let next): lock.withLock { (version, running) = (next, true) }
         case .fails(let message): lock.withLock { failure = message }
         case .refuses: return refused
         case .refusesOnceThenBecomesNewer(let next):
@@ -81,8 +85,8 @@ final class UpdateServer: @unchecked Sendable {
     }
 
     private func machineJSON() -> Data {
-        let (current, failed) = lock.withLock { (version, failure) }
-        let update = failed.map { #","update":{"state":"failed","message":"\#($0)"}"# } ?? #","update":{"state":"idle"}"#
+        let (current, failed, stillRunning) = lock.withLock { (version, failure, running) }
+        let update = failed.map { #","update":{"state":"failed","message":"\#($0)"}"# } ?? #","update":{"state":"\#(stillRunning ? "running" : "idle")"}"#
         return Data(#"""
         {"contractVersion":4,"name":"Box","hostname":"box.example.com","os":"linux","version":"\#(current)",
          "claudeVersion":null,"sessionsCount":0,"models":[],"ghosttyAutomation":"unknown","allowBypass":true,

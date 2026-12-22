@@ -43,6 +43,19 @@ export type CodexThread = {
   updatedAtMs: number;
 };
 
+/** What a row of a known chat must also say: an empty value here would take it out of the list's own filter unseen. */
+const knownSchema = rowSchema.extend({ archived: z.number(), source: z.string() });
+
+/** A row that does not fit: its chat id where it still says one, and the columns at fault (never their content). */
+export type RejectedRow = { id: string | null; fields: string[] };
+
+export type ThreadRead = {
+  threads: CodexThread[];
+  rejected: RejectedRow[];
+  /** The `known` ids whose row may be one of the rejected ones: still there, so not to be taken as removed. */
+  uncertain: Set<string>;
+};
+
 /** The newest state database of the home (Codex moves to `state_6` ... with its schema), or null when there is none. */
 export function stateDatabase(home: string): string | null {
   const versions = existsSync(home) ? readdirSync(home).flatMap((name) => STATE_FILE.exec(name)?.[1] ?? []).map(Number) : [];
@@ -73,23 +86,58 @@ function toThread(home: string, row: z.infer<typeof rowSchema>): CodexThread {
 
 const placeholders = (count: number): string => Array.from({ length: count }, () => "?").join(", ");
 
+type Row = Record<string, unknown>;
+
+const idOf = (row: Row): string | null => (typeof row["id"] === "string" && row["id"] !== "" ? row["id"] : null);
+
+/** Archived or a sub-agent thread: a known chat that is one now has left the list for good. */
+const leftTheList = (row: Row): boolean => row["archived"] === 1 || (typeof row["source"] === "string" && row["source"].startsWith('{"subagent"'));
+
+const rejectedRow = (row: Row, error: z.ZodError): RejectedRow => ({ id: idOf(row), fields: error.issues.map((issue) => issue.path.join(".")) });
+
+type Queried = { listed: Row[]; known: Row[] };
+
+/** The listed rows (newest and loaded) and, unfiltered, the rows of the chats listed before. */
+function queryRows(database: DatabaseSync, limit: number, alsoIds: ReadonlySet<string>, knownIds: ReadonlySet<string>): Queried {
+  const base = `SELECT ${columns} FROM threads WHERE archived = 0 AND source NOT LIKE ?`;
+  const newest = database.prepare(`${base} ORDER BY updated_at_ms DESC LIMIT ?`).all(SUB_AGENT_SOURCE, limit);
+  const ids = [...alsoIds];
+  const loaded = database.prepare(`${base} AND id IN (${placeholders(ids.length)})`).all(SUB_AGENT_SOURCE, ...ids);
+  const known = database.prepare(`SELECT ${columns}, archived, source FROM threads WHERE id IN (${placeholders(knownIds.size)})`).all(...knownIds);
+  return { listed: [...newest, ...loaded], known };
+}
+
+/** A row that does not fit (a column a newer Codex leaves NULL) is set apart: one odd chat must not hide its whole home. */
+function judge(home: string, { listed, known }: Queried, knownIds: ReadonlySet<string>): ThreadRead {
+  const threads = new Map<string, CodexThread>();
+  const rejected = new Map<string | Row, RejectedRow>();
+  for (const row of listed) {
+    const parsed = rowSchema.safeParse(row);
+    if (parsed.success) threads.set(parsed.data.id, toThread(home, parsed.data));
+    else rejected.set(idOf(row) ?? row, rejectedRow(row, parsed.error));
+  }
+  for (const row of known.filter((candidate) => !leftTheList(candidate))) {
+    const parsed = knownSchema.safeParse(row);
+    if (!parsed.success) rejected.set(idOf(row) ?? row, rejectedRow(row, parsed.error));
+  }
+  // a rejected row without an id may be any known chat that the index no longer names
+  const nameless = [...rejected.values()].some((row) => row.id === null);
+  const found = new Set(known.map(idOf));
+  const uncertain = new Set([...knownIds].filter((id) => rejected.has(id) || (nameless && !found.has(id))));
+  return { threads: [...threads.values()].sort((a, b) => b.updatedAtMs - a.updatedAtMs), rejected: [...rejected.values()], uncertain };
+}
+
 /**
  * The `limit` newest chats of the home plus the `alsoIds` (threads that are loaded right now). Archived chats and
- * sub-agent threads are left out. A home without a state database lists nothing.
+ * sub-agent threads are left out. `knownIds` (chats listed before) are looked up by id as well, to tell a row that no
+ * longer fits from a removed one; they add nothing to the list. A home without a state database lists nothing.
  */
-export function readThreads(home: string, limit: number, alsoIds: ReadonlySet<string>): CodexThread[] {
+export function readThreads(home: string, limit: number, alsoIds: ReadonlySet<string>, knownIds: ReadonlySet<string> = new Set()): ThreadRead {
   const file = stateDatabase(home);
-  if (file === null) return [];
+  if (file === null) return { threads: [], rejected: [], uncertain: new Set() };
   const database = new DatabaseSync(file, { readOnly: true });
   try {
-    const base = `SELECT ${columns} FROM threads WHERE archived = 0 AND source NOT LIKE ?`;
-    const newest = database.prepare(`${base} ORDER BY updated_at_ms DESC LIMIT ?`).all(SUB_AGENT_SOURCE, limit);
-    const ids = [...alsoIds];
-    const loaded = database.prepare(`${base} AND id IN (${placeholders(ids.length)})`).all(SUB_AGENT_SOURCE, ...ids);
-    // a row that does not fit (a column a newer Codex leaves NULL) is left out: one odd chat must not hide its whole home
-    const rows = [...newest, ...loaded].flatMap((row) => { const parsed = rowSchema.safeParse(row); return parsed.success ? [parsed.data] : []; });
-    const byId = new Map(rows.map((row) => toThread(home, row)).map((thread) => [thread.id, thread]));
-    return [...byId.values()].sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+    return judge(home, queryRows(database, limit, alsoIds, knownIds), knownIds);
   } finally {
     database.close();
   }

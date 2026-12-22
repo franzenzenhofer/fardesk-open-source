@@ -4,6 +4,7 @@
 // next look when the question failed).
 import type { RunCommand } from "../../config/bind.js";
 import type { Logger } from "../../core/log.js";
+import { folderOfProcess } from "../../core/processFolder.js";
 import { commandName, readProcessTable } from "../../core/processTree.js";
 
 /** How many pi processes run in each working folder. */
@@ -29,15 +30,10 @@ export type LivenessDeps = {
 
 const PROCESS_NAME = "pi";
 
-/** The working folder of one process (`lsof -Fn`: a `p<pid>` line, then `n<path>` lines). */
-export function folderFromLsof(output: string): string | null {
-  return output.split("\n").find((line) => line.startsWith("n/"))?.slice(1) ?? null;
-}
-
 /** The folder of one process; undefined when lsof failed (a timeout under load), so that the next look asks again. */
 async function folderOf(deps: LivenessDeps, pid: number): Promise<string | null | undefined> {
   try {
-    return folderFromLsof(await deps.run("lsof", ["-a", "-d", "cwd", "-Fn", "-p", String(pid)]));
+    return await folderOfProcess(deps.run, pid);
   } catch (error) {
     deps.log.warn("pi_folder_unknown", { pid, error: error instanceof Error ? error.message : String(error) });
     return undefined;

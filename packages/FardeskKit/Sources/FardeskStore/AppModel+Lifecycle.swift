@@ -44,10 +44,17 @@ extension AppModel {
     /// is read first, once (#322: without it no later change of a message was written to disk), and before any stream
     /// connects: the messages an earlier run did not get to a computer go out with the first sign of it.
     func becomeReady() async {
-        await outboxKeeper.load(waitingFor: { [self] in machineName($0) }, restore: { [self] in outbox.restore($0) })
+        await outboxKeeper.load(waitingFor: { [self] in machineName($0) }, restore: { [self] kept in
+            outbox.restore(kept)
+            drafts.recoverHandoffs(restored: kept, pending: Set(outbox.messages.map(\.id)))
+            restoreNewChats(kept)
+            confirmStarts()
+        })
         phase = .ready
         connectAll()
         startTelemetryLoop()
+        outbox.chatsAwaitingLook.forEach(checkSentMessages)
+        armSentWatch()
     }
 
     static let repairReason =

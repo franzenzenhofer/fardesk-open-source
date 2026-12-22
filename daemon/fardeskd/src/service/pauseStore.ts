@@ -20,8 +20,10 @@ export function createPauseStore(path: string, now: () => Date): PauseStore {
     pausedUntil,
     isPaused: (): boolean => pausedUntil() !== null,
     pause(minutes): string | null {
-      stored = minutes === 0 ? null : new Date(now().getTime() + minutes * MS_PER_MINUTE).toISOString();
-      writeJsonState(path, { pausedUntil: stored });
+      const next = minutes === 0 ? null : new Date(now().getTime() + minutes * MS_PER_MINUTE).toISOString();
+      // The file first: a failed write throws and the pause stays as it was.
+      writeJsonState(path, { pausedUntil: next });
+      stored = next;
       return stored;
     },
   };

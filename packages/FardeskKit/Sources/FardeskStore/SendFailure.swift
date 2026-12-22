@@ -20,7 +20,7 @@ public enum SendFailure: Equatable, Sendable {
     case noAnswer
     /// The hub says the computer is offline.
     case computerOffline
-    /// The session just started: it is not listed on its computer yet, or it still shows a notice of its start.
+    /// The session is not ready yet: it is not listed on its computer yet, or it still waits at a dialog of its terminal.
     case sessionStarting
     /// The computer or the hub answered with a passing trouble: a 5xx, 408 or 429.
     case serverTrouble(status: Int, code: String?)
@@ -45,8 +45,9 @@ public enum SendFailure: Equatable, Sendable {
         case giveUp
     }
 
-    /// How long after its start a chat counts as starting: a refusal because a dialog is open is then not final (the
-    /// agent shows notices at its start that close by themselves; seen on a phone, 2026-12-02).
+    /// How long after its start a chat counts as starting: a refusal because a dialog is open is then not final, also
+    /// before the computer lists the dialog (the agent shows notices at its start that close by themselves; seen on a
+    /// phone, 2026-12-02). An older chat counts only while it is listed as waiting at its terminal.
     public static let startWindow: TimeInterval = 180
 
     /// A computer or hub that answers with trouble this many times in a row is not passing trouble: the message fails.

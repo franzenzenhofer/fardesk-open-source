@@ -16,6 +16,7 @@ fi
 case "$1" in
   *ghostty-list.applescript) cat "$dir/terminals.tsv" ;;
   *ghostty-type.applescript) printf '%s\\t%s\\n' "$2" "$3" >> "$dir/typed.log" ;;
+  *ghostty-paste.applescript) printf '%s\\t%s\\n' "$2" "$3" >> "$dir/pasted.log" ;;
   *ghostty-escape.applescript) printf '%s\\n' "$2" >> "$dir/escaped.log" ;;
   *ghostty-press.applescript) printf '%s\\t%s\\n' "$2" "$3" >> "$dir/pressed.log" ;;
   *ghostty-screen.applescript) if [ -f "$dir/screen.txt" ]; then mkdir -p "$dir/tmp"; cp "$dir/screen.txt" "$dir/tmp/screen.txt"; printf '%s\\n%s\\n' "$dir/tmp" "$dir/tmp/screen.txt"; else echo "no screen file" >&2; exit 1; fi ;;
@@ -34,6 +35,8 @@ export type FakeOsascript = {
   allow(): void;
   /** [text, terminalId] pairs the daemon asked to type. */
   typed(): string[][];
+  /** [text, terminalId] pairs the daemon asked to put in without Enter. */
+  pasted(): string[][];
   closed(): string[];
   /** Terminal ids the daemon pressed Escape in. */
   escaped(): string[];
@@ -63,6 +66,7 @@ export function createFakeOsascript(): FakeOsascript {
     deny: (): void => { writeFileSync(join(dir, "deny"), "1"); },
     allow: (): void => { writeFileSync(join(dir, "deny"), "0"); },
     typed: () => lines(join(dir, "typed.log")).map((line) => line.split("\t")),
+    pasted: () => lines(join(dir, "pasted.log")).map((line) => line.split("\t")),
     closed: () => lines(join(dir, "closed.log")),
     escaped: () => lines(join(dir, "escaped.log")),
     pressed: () => lines(join(dir, "pressed.log")).map((line) => line.split("\t")),

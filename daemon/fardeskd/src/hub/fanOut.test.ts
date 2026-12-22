@@ -1,5 +1,6 @@
 // The hub's fan-out to members, against a real HTTP member and the real peer monitor: what an offline member missed is
 // kept in the state file and sent when the member turns online; a member that refuses for good gets it once.
+import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { makeTempDir, sleep, waitUntil } from "../../test/support/env.js";
@@ -95,6 +96,28 @@ describe("fan-out to members", () => {
     const newer = { ...REGISTER, body: "{\"name\":\"Phone 2\"}" };
     await side.fan.toMembers(newer);
     await waitUntil(() => target.received.some((entry) => entry.body === newer.body && entry.status === 200));
+    await waitUntil(() => createPendingDeliveries(file).list(MEMBER).length === 0);
+  });
+
+  it("stays up when the sent delivery cannot be taken off the file, and takes it off once writes work (#512)", async () => {
+    const folder = makeTempDir();
+    const file = join(folder, "hub-pending.json");
+    createPendingDeliveries(file).add(MEMBER, FORGET);
+    const target = await fakeMember({ status: 200 });
+    const lines: string[] = [];
+    const log = createLogger((line) => { lines.push(line); }, (): Date => new Date());
+    const monitor = watchMember(MEMBER, target.url);
+    await waitUntil(() => monitor.status().online);
+    const fan = createFanOut({ members: () => [MEMBER], peer: () => monitor, pending: createPendingDeliveries(file), log, retryMs: RETRY_MS });
+    closeAfter.push(fan);
+    chmodSync(folder, 0o500);
+    try {
+      await fan.replay(MEMBER);
+      expect(createPendingDeliveries(file).list(MEMBER)).toHaveLength(1);
+      expect(lines.join("")).toContain("hub_pending_not_recorded");
+    } finally {
+      chmodSync(folder, 0o700);
+    }
     await waitUntil(() => createPendingDeliveries(file).list(MEMBER).length === 0);
   });
 

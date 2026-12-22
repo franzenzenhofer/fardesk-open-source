@@ -25,11 +25,26 @@ extension AppModel {
     /// Types `digit` into the dialog `dialogID` the card showed. Nil when it was typed; else the computer's own words why
     /// not (it no longer shows that dialog, the chat does not wait, the computer does not answer), for the card to say.
     public func answerScreenDialog(_ ref: SessionRef, dialogID: String, digit: String) async -> String? {
+        // Noted before the call: the new chat may be listed before the computer answers it.
+        answeredProcesses[ref] = session(ref)?.pid
         do {
             try await service(forMachine: ref.machineID).answerScreenDialog(sessionID: ref.sessionID, ScreenDialogAnswerRequest(id: dialogID, digit: digit))
             return nil
         } catch {
+            answeredProcesses[ref] = nil
             return ErrorText.detail(error)
+        }
+    }
+
+    /// Claude Code asks whether to trust a folder before the chat exists, so the computer lists that wait under an id of
+    /// its own. Once it is answered, the same process runs the real chat: the screen that shows the wait follows it.
+    func followAnsweredChats(on machineID: UUID) {
+        let answered = answeredProcesses.filter { $0.key.machineID == machineID }
+        guard !answered.isEmpty, let sessions = try? state.machine(id: machineID).sessions else { return }
+        for (ref, pid) in answered where !sessions.contains(where: { $0.id == ref.sessionID }) {
+            guard let next = sessions.first(where: { $0.pid == pid }) else { continue }
+            answeredProcesses[ref] = nil
+            continuedChats[ref] = SessionRef(machineID: machineID, sessionID: next.id)
         }
     }
 }

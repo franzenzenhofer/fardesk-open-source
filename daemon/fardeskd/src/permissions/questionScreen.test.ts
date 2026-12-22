@@ -119,3 +119,20 @@ describe("emptyPromptShown", () => {
     expect(emptyPromptShown(drafted)).toBe(false);
   });
 });
+
+describe("a list of options the terminal has no room for (Claude Code 2.1.355: \"↓ 2 more\")", () => {
+  const asked = { header: "Direction", question: "Whichdirectiondoyoupick?Eachoptiondescribesthetypicalclimateinthatdirection." };
+  const names = ["North", "East", "South", "West"];
+
+  it.each(["question-options-hidden-2.1.355", "question-options-hidden-narrow-2.1.355"])("%s: the shown options and the count of the hidden ones prove the request", (name) => {
+    expect(questionDialogShown(screen(name), asked, names)).toBe(true);
+  });
+
+  it("refuses other options, another order, and a count that does not fit", () => {
+    const text = screen("question-options-hidden-2.1.355");
+    expect(questionDialogShown(text, asked, ["North", "West", "South", "East"])).toBe(false);
+    expect(questionDialogShown(text, asked, ["North", "East", "South"])).toBe(false);
+    expect(questionDialogShown(text, asked, [...names, "Up"])).toBe(false);
+    expect(questionDialogShown(text.replace("↓ 2 more", "↓ 3 more"), asked, names)).toBe(false);
+  });
+});

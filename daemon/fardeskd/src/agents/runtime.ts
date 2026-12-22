@@ -2,7 +2,7 @@
 // to the agent that owns it, and puts the capability gate in front of the service actions. Nothing here names an agent.
 import type { Services } from "../service/types.js";
 import type { ACTION_CAPABILITY } from "./capabilities.js";
-import { errorMessage } from "../core/errors.js";
+import { FardeskError, errorMessage } from "../core/errors.js";
 import { gate } from "./gate.js";
 import { AGENT_ADAPTERS, agentForStart } from "./registry.js";
 import type { AgentAdapter, AgentDescriptor, AgentHost, AgentHostRuntime, AgentRuntime, AgentSource, ModelAsk } from "./types.js";
@@ -16,7 +16,7 @@ export type Agents = {
   /** In registry order: the first one that can start is the default agent for `start` (D2). */
   started: readonly StartedAgent[];
   sources(): AgentSource[];
-  /** The agent whose source lists the session; the first one wins when two list the same id. */
+  /** The agent whose source lists the session; `conflict` when more than one does: none of them may act on it. */
   owner(sessionId: string): StartedAgent | undefined;
   /** The agent a new session starts with: the named one, else the first that can start. */
   forStart(agentId: string | undefined): StartedAgent;
@@ -64,6 +64,15 @@ async function startOptional(host: AgentHost, adapter: AgentAdapter): Promise<St
   }
 }
 
+function ownerOf(started: readonly StartedAgent[], sessionId: string): StartedAgent | undefined {
+  const owners = started.filter((agent) => agent.runtime.source.find(sessionId) !== undefined);
+  if (owners.length > 1) {
+    const names = owners.map((agent) => agent.descriptor.displayName).join(", ");
+    throw new FardeskError("conflict", `Two agents on this computer list this chat (${names}), so Fardesk does not act on it. Remove one of the two copies at the computer.`);
+  }
+  return owners[0];
+}
+
 /** Creates the runtime of every adapter. One that finds nothing here (null) is skipped. The default agent failing (a config that cannot work) stops the start: what was built is closed and the error reaches the caller, never a daemon that runs without the agent it was set up for. Any other agent that fails is logged (`agent_start_failed`) and skipped. */
 export async function startAgents(host: AgentHost, adapters: readonly AgentAdapter[] = AGENT_ADAPTERS): Promise<Agents> {
   const main = defaultAdapterOf(adapters);
@@ -77,7 +86,7 @@ export async function startAgents(host: AgentHost, adapters: readonly AgentAdapt
     throw failed.reason;
   }
   const hostRuntime = (): AgentHostRuntime | undefined => started.find((agent) => agent.runtime.host !== undefined)?.runtime.host;
-  const owner = (sessionId: string): StartedAgent | undefined => started.find((agent) => agent.runtime.source.find(sessionId) !== undefined);
+  const owner = (sessionId: string): StartedAgent | undefined => ownerOf(started, sessionId);
   return {
     started,
     sources: () => started.map((agent) => ({ agent: agent.descriptor.id, source: agent.runtime.source })),

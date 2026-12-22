@@ -42,7 +42,9 @@ extension AppModel {
         // The Coordinator's own chat is never resumed as a plain chat (that copy would lack its tools): the message is
         // queued like a reply, and its delivery asks the Coordinator, which continues the conversation, once it ended.
         let resumes = target.stopped && !isCoordinator(target.ref)
-        let result = resumes ? await resumeAndSend(message, in: target.ref) : await submit(message, to: target.ref)
+        let result = resumes
+            ? await resumeAndSend(message, in: target.ref, from: .composer)
+            : await submit(message, to: target.ref, from: .composer)
         // "Send as message" holds for this one message: the next card that waits takes the composer's answer again.
         if result != .failed { feeds.clearChosenCard(for: target.ref) }
         return result
@@ -55,7 +57,7 @@ extension AppModel {
             return false
         }
         guard await gate(.send) else { return false }
-        askCoordinatorQueued(message, on: machine)
+        askCoordinatorQueued(message, on: machine, from: .composer)
         return true
     }
 }

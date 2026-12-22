@@ -39,6 +39,8 @@ export type LiveProcess = {
   procStart?: string | null;
   /** When `status` last changed (Claude Code writes it; `updatedAt` also moves for other writes). Absent from older versions. */
   statusUpdatedAt?: number | null;
+  /** It asks something before its chat exists (startingChat.ts); never from a registry file. */
+  starting?: true;
 };
 
 export type RegistrySkipCounts = { invalidJson: number; invalidShape: number; dead: number };

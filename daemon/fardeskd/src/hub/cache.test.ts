@@ -170,3 +170,71 @@ describe("PeerCache.loadFeed", () => {
     expect(await cache.loadFeed("s", async () => Promise.resolve(null))).toBe(false);
   });
 });
+
+// #519: a session that leaves the list takes its load along; the late page restores nothing.
+describe("PeerCache.loadFeed of a removed session", () => {
+  const later = (): number => Date.now() + 1000;
+  const row = (id: string): { id: string; kind: string; text: string } => ({ id, kind: "system", text: id });
+  const ids = (cache: PeerCache): string[] | undefined => cache.page(working.id, 10)?.items.map((item) => item.id);
+  type Gated = { fetch: () => Promise<PeerActivityPage>; release: () => void; fetches: () => number };
+
+  /** A first page that is on its way until `release`. */
+  const gated = (id: string): Gated => {
+    let count = 0;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const fetch = async (): Promise<PeerActivityPage> => {
+      count += 1;
+      await gate;
+      return { items: [row(id)], nextBefore: null };
+    };
+    return { fetch, release: (): void => { release(); }, fetches: (): number => count };
+  };
+
+  const listed = (): PeerCache => {
+    const cache = createPeerCache();
+    cache.apply({ type: "hello", machine, sessions: [working] });
+    return cache;
+  };
+
+  it("installs nothing for a session that left the list while its first page was on its way", async () => {
+    const cache = listed();
+    const page = gated("old");
+    const loading = cache.loadFeed(working.id, page.fetch);
+    cache.reconcileSessions([], later());
+    page.release();
+    expect(await loading).toBe(false);
+    expect(ids(cache)).toBeUndefined();
+  });
+
+  it("fetches again for a session that came back, and the old load neither installs nor takes the new one's rows", async () => {
+    const cache = listed();
+    const old = gated("old");
+    const fresh = gated("fresh");
+    const first = cache.loadFeed(working.id, old.fetch);
+    cache.reconcileSessions([], later());
+    cache.apply({ type: "session", session: working });
+    const second = cache.loadFeed(working.id, fresh.fetch);
+    cache.apply({ type: "activity", sessionId: working.id, activity: row("held") });
+    old.release();
+    expect(await first).toBe(false);
+    const shared = cache.loadFeed(working.id, gated("never").fetch);
+    fresh.release();
+    expect(await Promise.all([second, shared])).toEqual([true, true]);
+    expect(fresh.fetches()).toBe(1);
+    expect(ids(cache)).toEqual(["fresh", "held"]);
+  });
+
+  it("fetches again after a hello instead of sharing the load from before it", async () => {
+    const cache = listed();
+    const old = gated("old");
+    const fresh = gated("fresh");
+    const first = cache.loadFeed(working.id, old.fetch);
+    cache.apply({ type: "hello", machine, sessions: [working] });
+    const second = cache.loadFeed(working.id, fresh.fetch);
+    old.release();
+    fresh.release();
+    expect(await Promise.all([first, second])).toEqual([false, true]);
+    expect(ids(cache)).toEqual(["fresh"]);
+  });
+});

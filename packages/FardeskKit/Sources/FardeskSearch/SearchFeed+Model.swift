@@ -42,6 +42,10 @@ public enum SearchWords {
         return "and \(count.formatted(.number.locale(locale))) more: type more to narrow"
     }
 
+    /// The one line of a list whose search failed or whose index could not be refreshed (`SearchStanding.needsRetry`);
+    /// the reason is in the log, never on the screen.
+    public static let outOfDate = "Search could not be updated. What it shows may be incomplete."
+
     /// The prompt in the field.
     public static let prompt = "Search chats"
 

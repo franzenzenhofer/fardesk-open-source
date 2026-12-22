@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../test/support/env.js";
@@ -58,5 +58,43 @@ describe("telemetry store", () => {
     writeFileSync(join(dir, TELEMETRY_FILE), `not json\n${JSON.stringify({ nope: true })}\n${JSON.stringify(report(1))}\n`);
     const store = createTelemetryStore({ dir });
     expect(store.list({}).map((r) => r.message)).toEqual(["error 1"]);
+  });
+});
+
+// #522: an id is remembered exactly as long as its record is kept, the same before and after a restart.
+describe("telemetry duplicate ids over rotations", () => {
+  const kept = (dir: string): number[] => createTelemetryStore({ dir }).list({ limit: 100 }).map((entry) => Number(entry.id.slice(-12)));
+
+  /** Twelve reports, one by one, through several rotations. */
+  const rotatedStore = (): { dir: string; store: ReturnType<typeof createTelemetryStore> } => {
+    const dir = makeTempDir("fdtel-");
+    const store = createTelemetryStore({ dir, maxBytes: 400 });
+    for (let n = 1; n <= 12; n += 1) store.append([report(n)]);
+    return { dir, store };
+  };
+
+  it("takes an id whose record was rotated away as new and a kept one as a duplicate, live as after a restart", () => {
+    const live = rotatedStore();
+    const reopened = rotatedStore();
+    const retained = kept(live.dir);
+    expect(retained).not.toContain(1);
+    const restarted = createTelemetryStore({ dir: reopened.dir, maxBytes: 400 });
+    for (const store of [live.store, restarted]) {
+      expect(store.append([report(Math.min(...retained))])).toEqual({ accepted: 0, duplicates: 1 });
+      expect(store.append([report(12)])).toEqual({ accepted: 0, duplicates: 1 });
+      expect(store.append([report(1), report(1)])).toEqual({ accepted: 1, duplicates: 1 });
+    }
+  });
+
+  it("forgets no id when a rotation fails", () => {
+    const dir = makeTempDir("fdtel-");
+    const store = createTelemetryStore({ dir, maxBytes: 1 });
+    store.append([report(1)]);
+    store.append([report(2)]);
+    const rotated = join(dir, TELEMETRY_ROTATED_FILE);
+    renameSync(rotated, join(dir, "aside"));
+    mkdirSync(join(rotated, "full"), { recursive: true });
+    expect(() => store.append([report(3)])).toThrow();
+    expect(store.append([report(1), report(2)])).toEqual({ accepted: 0, duplicates: 2 });
   });
 });

@@ -4,10 +4,10 @@
 #
 #   bash scripts/setup.sh [--check] [--yes] [--name <machine name>] [--approve-hooks] [--add-homes] [--no-pair]
 #
-# Steps: doctor (Node, Claude Code, Tailscale, optional Ghostty/tmux), init with safe defaults (bypass off, the
-# Coordinator limited to no shell and no approvals, generic push text, Tailscale-only bind), build and service
+# Steps: doctor (Node, Claude Code, Tailscale, optional Ghostty/tmux), init with the defaults (bypass off, generic
+# push text, Tailscale-only bind, the Coordinator on with full tools), build and service
 # install (launchd on macOS through deploy/detach.sh + deploy/swap-launchd.sh, a systemd user unit on Linux), the Claude homes found on this computer,
-# the Claude Code hooks (the diff is shown, then you answer yes or no), and `fardeskd pair --show`.
+# the Claude Code hooks (the diff is shown, then you answer yes or no), the Fardesk skill, and `fardeskd pair --show`.
 #   --check          change nothing, report what is done and what is missing (exit 1 when anything is missing)
 #   --yes            no questions: installs the hooks and adds the Claude homes it finds (both diffs are still printed),
 #                    so an agent can run the whole install; the only step left for a person is scanning the QR code
@@ -27,6 +27,10 @@ set -uo pipefail
 # shellcheck source=lib/signed-release.sh
 . "$(dirname "$0")/lib/signed-release.sh"
 setup_init "$@"
+# shellcheck source=../deploy/delete-scratch.sh
+. "$REPO_ROOT/deploy/delete-scratch.sh"
+# Release folders of earlier runs stay in trash/ for two days (--check changes nothing).
+[[ "$CHECK_ONLY" -eq 1 ]] || sweep_checkout_trash "$REPO_ROOT"
 
 NAME=""
 NO_PAIR=0
@@ -99,7 +103,7 @@ service() {
   mkdir -p "$INSTALL_DIR"
   printf '%s\n' "$REPO_ROOT" > "$INSTALL_DIR/checkout"
   chmod 600 "$INSTALL_DIR/checkout"
-  changed "daemon installed as \"$name\" from $REPO_ROOT (defaults: Tailscale-only bind, no bypass, Coordinator limited, generic push text)"
+  changed "daemon installed as \"$name\" from $REPO_ROOT (defaults: Tailscale-only bind, no bypass, generic push text, the Coordinator on with full tools: coordinator.fullTools and coordinator.mayApprove in the config narrow it)"
 }
 
 # Sets RELEASE_DIR to the folder of the package to install: a signed package that verified while a publisher key is
@@ -148,6 +152,12 @@ hooks() {
   say "== Claude Code hooks"
   installed || { say "skipped  the daemon is not installed yet"; return; }
   setup_hooks_step
+}
+
+skill() {
+  say "== Fardesk skill for your coding agents"
+  installed || { say "skipped  the daemon is not installed yet"; return; }
+  setup_skill_step
 }
 
 # Where the pairing QR code can be shown: "screen" (a picture on this computer's screen), "terminal" (printed into the
@@ -212,6 +222,7 @@ doctor
 service
 homes
 hooks
+skill
 pair
 next_steps
 setup_finish

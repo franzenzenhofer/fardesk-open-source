@@ -33,6 +33,7 @@ import { registerImageRoutes } from "./imageRoutes.js";
 import { registerIntakeRoutes } from "./intakeRoutes.js";
 import { registerUpdateRoutes } from "./updateRoutes.js";
 import { registerMachineNameRoute } from "./machineNameRoute.js";
+import { registerNotifyRoute } from "./notifyRoute.js";
 import { registerPushRelayRoutes } from "./pushRelayRoutes.js";
 import { parseBody, parseOptionalBody, parseWith } from "./validate.js";
 
@@ -235,6 +236,7 @@ export function registerRoutes(app: App, services: Services, hooks: RouteHooks, 
   registerUpdateRoutes(app, services);
   registerMachineNameRoute(app, services, hooks);
   registerPushRelayRoutes(app, services);
+  registerNotifyRoute(app, services);
   registerAuthRoutes(app, services);
   app.post("/v1/machine/hooks/repair", (c) => c.json(services.repairHooks()));
   // Feature "bug-reports": the Coordinator notes the issue a record was reported in, so it is not reported twice.

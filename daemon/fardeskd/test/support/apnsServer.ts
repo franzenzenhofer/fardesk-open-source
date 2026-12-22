@@ -1,7 +1,7 @@
 // A real local HTTP/2 server that plays APNs for tests (TLS with the committed test-only certificate).
 import { readFileSync } from "node:fs";
 import { createSecureServer } from "node:http2";
-import type { Http2SecureServer, IncomingHttpHeaders, ServerHttp2Stream } from "node:http2";
+import type { Http2SecureServer, IncomingHttpHeaders, ServerHttp2Session, ServerHttp2Stream } from "node:http2";
 import type { AddressInfo } from "node:net";
 import { createApnsClient } from "../../src/push/apns.js";
 import type { ApnsClient } from "../../src/push/apns.js";
@@ -44,15 +44,24 @@ function play(stream: ServerHttp2Stream, scripted: Scripted): void {
   if (scripted.closeSession === true) stream.session?.close();
 }
 
-export async function startApnsServer(): Promise<ApnsTestServer> {
-  const server: Http2SecureServer = createSecureServer({ cert: APNS_TEST_CERT, key: APNS_TEST_KEY });
-  const state = { requests: [] as Recorded[], sessions: 0, closed: 0, script: [] as Scripted[] };
+/** Counts the sessions in `state`; returns the ones that are open. */
+function countSessions(server: Http2SecureServer, state: Pick<ApnsTestServer, "sessions" | "closed">): ReadonlySet<ServerHttp2Session> {
+  const open = new Set<ServerHttp2Session>();
   server.on("session", (session) => {
     state.sessions += 1;
+    open.add(session);
     session.on("close", () => {
+      open.delete(session);
       state.closed += 1;
     });
   });
+  return open;
+}
+
+export async function startApnsServer(): Promise<ApnsTestServer> {
+  const server: Http2SecureServer = createSecureServer({ cert: APNS_TEST_CERT, key: APNS_TEST_KEY });
+  const state = { requests: [] as Recorded[], sessions: 0, closed: 0, script: [] as Scripted[] };
+  const open = countSessions(server, state);
   server.on("stream", (stream: ServerHttp2Stream, headers: IncomingHttpHeaders) => {
     let body = "";
     stream.setEncoding("utf8");
@@ -67,7 +76,10 @@ export async function startApnsServer(): Promise<ApnsTestServer> {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
   const stop = async (): Promise<void> => {
-    await new Promise<void>((resolve) => server.close(() => { resolve(); }));
+    const closed = new Promise<void>((resolve) => server.close(() => { resolve(); }));
+    // Node 22 waits here for a client that keeps its connection open; newer versions end an idle one themselves.
+    for (const session of open) session.destroy();
+    await closed;
   };
   return Object.assign(state, { host: `https://localhost:${port}`, stop });
 }

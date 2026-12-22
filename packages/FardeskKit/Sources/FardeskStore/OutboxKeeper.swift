@@ -3,8 +3,9 @@ import Foundation
 /// The outbox on this device's disk (#261): every message the computer has not taken yet (waiting, failed, kept on the
 /// hub), with its pictures and files, in one folder of the app's own container next to the drafts (`DraftFolder`:
 /// `index.json` and `files/<id>`, owner-only, never synced). A killed app, a swipe or a reboot of the phone loses none:
-/// the next start reads them back. A message leaves the file once the computer took it (sent, delivered, held there for an
-/// answer) or the owner discarded it; one the hub keeps stays until the hub says what became of it. Written off the main
+/// the next start reads them back. A message leaves the file once it is in the chat (delivered, held there for an answer)
+/// or the owner discarded it; one at one check stays to be watched (#477), one the hub keeps until the hub says what
+/// became of it. Written off the main
 /// thread by `KeptFilesWriter`, at once on every change (a message changes state a few times, never per keystroke).
 @MainActor
 public final class OutboxKeeper {
@@ -22,19 +23,29 @@ public final class OutboxKeeper {
     private var loading: Task<Void, Never>?
     /// The latest messages handed over while the saved index was not read yet.
     private var latest: [PendingMessage] = []
+    private var latestStarts: [SessionRef: NewChatStart] = [:]
     /// Counts the wipes, so a read that began before one restores nothing (like `DraftStore`).
     private var generation = 0
 
-    public init(files: (any DraftFiles)?, limit: Int = OutboxKeeper.byteLimit, onFailure: @escaping @Sendable (String, any Error) -> Void = { _, _ in }) {
-        writer = KeptFilesWriter(files: files, noun: "outbox", onFailure: onFailure)
+    /// `onStored`: the messages that are on disk whole now, with their words and every file (#468).
+    public init(
+        files: (any DraftFiles)?, limit: Int = OutboxKeeper.byteLimit,
+        onFailure: @escaping @Sendable (String, any Error) -> Void = { _, _ in },
+        onStored: @escaping @Sendable (Set<UUID>) -> Void = { _ in }
+    ) {
+        writer = KeptFilesWriter(files: files, noun: "outbox", onFailure: onFailure) { index in
+            onStored(Set(index.all.filter(\.filesKept).map(\.id)))
+        }
         self.limit = limit
     }
 
     /// The outbox changed: what must be kept goes to disk when it differs from what was written last.
-    func keep(_ messages: [PendingMessage]) {
+    /// `starts`: the chats of them that their computer has not confirmed (#478).
+    func keep(_ messages: [PendingMessage], starts: [SessionRef: NewChatStart] = [:]) {
         latest = messages
+        latestStarts = starts
         guard isLoaded else { return waitsForLoad = true }
-        let (index, newFiles) = Self.index(of: messages, limit: limit, onDisk: last?.fileSizes ?? [:])
+        let (index, newFiles) = Self.index(of: messages, limit: limit, onDisk: last?.fileSizes ?? [:], starts: starts)
         guard index != last else { return }
         last = index
         writer.save(index, bytes: newFiles)
@@ -58,10 +69,12 @@ public final class OutboxKeeper {
         let stored = wipes == generation ? read : OutboxIndex()
         isLoaded = true
         last = stored
-        let restored = stored.records.map { Self.message($0, bytes: bytes, waitingFor: waitingFor($0.machineID)) }
+        let waiting = stored.records.map { Self.message($0, bytes: bytes, waitingFor: waitingFor($0.machineID)) }
+        let watched = stored.watched.map { Self.watchedMessage($0, bytes: bytes) }
+        let restored = (waiting + watched).sorted { $0.createdAt < $1.createdAt }
         if waitsForLoad {
             waitsForLoad = false
-            keep(restored + latest.filter { message in !restored.contains { $0.id == message.id } })
+            keep(restored + latest.filter { message in !restored.contains { $0.id == message.id } }, starts: latestStarts)
         }
         return restored
     }
@@ -79,12 +92,13 @@ public final class OutboxKeeper {
     /// What `messages` keep on disk, oldest first, and the bytes of the files that are not on disk yet. Past `limit` the
     /// newer messages keep their words but not their files.
     /// `onDisk`: the files already written, with their sizes.
-    static func index(of messages: [PendingMessage], limit: Int, onDisk: [UUID: Int]) -> (OutboxIndex, [UUID: Data]) {
-        var records: [OutboxRecord] = []
+    static func index(
+        of messages: [PendingMessage], limit: Int, onDisk: [UUID: Int], starts: [SessionRef: NewChatStart] = [:]
+    ) -> (OutboxIndex, [UUID: Data]) {
+        var index = OutboxIndex()
         var bytes: [UUID: Data] = [:]
         var total = 0
-        for message in messages.sorted(by: { $0.createdAt < $1.createdAt }) {
-            guard let state = message.keptState else { continue }
+        for message in messages.sorted(by: { $0.createdAt < $1.createdAt }) where message.isKept {
             let files = filesOf(message, onDisk: onDisk)
             let size = files.reduce(0) { $0 + $1.record.size }
             let fits = files.allSatisfy { $0.record.size >= 0 } && total + size <= limit
@@ -92,9 +106,25 @@ public final class OutboxKeeper {
                 total += size
                 for file in files { if let data = file.data { bytes[file.record.id] = data } }
             }
-            records.append(record(message, state: state, files: fits ? files.map(\.record) : [], filesKept: fits || files.isEmpty))
+            var kept = message
+            // A restored message keeps what it came with until the model has taken it over.
+            kept.start = starts[message.ref] ?? message.start
+            append(kept, files: fits ? files.map(\.record) : [], filesKept: fits || files.isEmpty, to: &index)
         }
-        return (OutboxIndex(records: records), bytes)
+        return (index, bytes)
+    }
+
+    private static func append(_ message: PendingMessage, files: [OutboxFileRecord], filesKept: Bool, to index: inout OutboxIndex) {
+        if let state = message.keptState {
+            var waiting = record(message, state: state, files: files, filesKept: filesKept)
+            waiting.start = message.start
+            index.records.append(waiting)
+        } else {
+            var watched = record(message, state: .waiting, files: files, filesKept: filesKept && !message.filesMissing)
+            watched.tookItAt = message.computerTookItAt
+            watched.computerWatches = message.computerWatches
+            index.watched.append(watched)
+        }
     }
 
     /// The files of a message: the ones on disk with their known size, the others read now (size -1: unreadable).
@@ -126,19 +156,43 @@ public final class OutboxKeeper {
 
     /// A kept message as the outbox holds it again. A file that is gone (or did not fit) makes it not sent, with its words.
     static func message(_ record: OutboxRecord, bytes: [UUID: Data], waitingFor machine: String) -> PendingMessage {
-        let attachments = record.files.compactMap { file in
-            bytes[file.id].map { OutgoingAttachment(source: .data($0), mediaType: file.mediaType, filename: file.filename) }
-        }
-        let complete = record.filesKept && attachments.count == record.files.count
+        let (attachments, complete) = attachments(of: record, bytes: bytes)
         let state: PendingMessage.State = switch record.state {
         case _ where !complete: .failed(filesNotKept)
         case .waiting: .queued(waitingFor: machine)
         case .failed(let reason): .failed(reason)
         case .keptOnHub(let hub): .keptOnHub(hub)
         }
-        return PendingMessage(
+        var message = pending(record, attachments: attachments, state: state)
+        message.filesMissing = !complete
+        message.start = record.start
+        return message
+    }
+
+    /// A message at one check as the outbox holds it again: the computer has it, so it is watched and not sent.
+    static func watchedMessage(_ record: OutboxRecord, bytes: [UUID: Data]) -> PendingMessage {
+        let (attachments, complete) = attachments(of: record, bytes: bytes)
+        var message = pending(record, attachments: attachments, state: .sent)
+        message.filesMissing = !complete
+        message.computerTookItAt = record.tookItAt
+        message.computerWatches = record.computerWatches ?? false
+        message.awaitsLook = true
+        return message
+    }
+
+    /// The files read back, and whether that is all of them; none of them when one is missing.
+    private static func attachments(of record: OutboxRecord, bytes: [UUID: Data]) -> ([OutgoingAttachment], Bool) {
+        let found = record.files.compactMap { file in
+            bytes[file.id].map { OutgoingAttachment(source: .data($0), mediaType: file.mediaType, filename: file.filename) }
+        }
+        let complete = record.filesKept && found.count == record.files.count
+        return (complete ? found : [], complete)
+    }
+
+    private static func pending(_ record: OutboxRecord, attachments: [OutgoingAttachment], state: PendingMessage.State) -> PendingMessage {
+        PendingMessage(
             id: record.id, ref: SessionRef(machineID: record.machineID, sessionID: record.sessionID),
-            message: OutgoingMessage(text: record.text, attachments: complete ? attachments : []), kind: record.kind,
+            message: OutgoingMessage(text: record.text, attachments: attachments), kind: record.kind,
             createdAt: record.createdAt, knownRows: Set(record.knownRows), clientMessageId: record.clientMessageId, state: state,
             notSentOnAnswer: record.notSentOnAnswer, coordinatorAsked: record.coordinatorAsked, attempts: record.attempts
         )
@@ -146,7 +200,10 @@ public final class OutboxKeeper {
 }
 
 extension PendingMessage {
-    /// How this message is kept on disk; nil once the computer has it (it is safe there).
+    /// Whether it is written down: to be sent (`keptState`), or at one check and watched (#477).
+    var isKept: Bool { keptState != nil || state == .sent }
+
+    /// How a message still to be sent is kept on disk; nil once the computer has it.
     var keptState: KeptMessageState? {
         switch state {
         case .queued, .sending: .waiting
@@ -158,6 +215,9 @@ extension PendingMessage {
 }
 
 extension Outbox {
+    /// The messages that are kept on this device until the computer has them.
+    var keptIDs: Set<UUID> { Set(messages.filter(\.isKept).map(\.id)) }
+
     /// The messages an earlier run kept, before the ones of this run (they were written earlier).
     mutating func restore(_ kept: [PendingMessage]) {
         guard !kept.isEmpty else { return }

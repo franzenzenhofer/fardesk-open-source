@@ -1,0 +1,24 @@
+  oolong for the meeting. Nothing else first
+
+⏺ Skill(brew-tea)
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ Use the WebSearch tool once, nothing else, with query: green tea steeping
+  time, and allowed_domains: example.com
+
+⏺ Web Search("green tea steeping time")
+
+────────────────────────────────────────────────────────────────────────────────
+ Tool use
+ │ Claude wants to search the web for: green tea steeping time
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Web Search("green tea steeping time", only allowing domains: example.com)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ This tool: Web Search
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for this tool in this project
+   3. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+

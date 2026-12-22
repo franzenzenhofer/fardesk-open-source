@@ -16,6 +16,8 @@ export const sourceOf = (...ids: string[]): SessionSource => ({
 
 export const adapterOf = (id: string, capabilities: AgentAdapter["descriptor"]["capabilities"], create: AgentAdapter["create"]): AgentAdapter => ({
   descriptor: { id, displayName: id, capabilities, readOnlyMessage: `${id} is read only` },
+  sessionVariable: `${id.toUpperCase()}_CHAT_ID`,
+  skillFolders: () => [],
   configSchema: z.looseObject({}),
   createSource: () => null,
   create,

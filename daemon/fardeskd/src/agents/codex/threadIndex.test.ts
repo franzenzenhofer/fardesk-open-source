@@ -16,7 +16,7 @@ describe("thread index", () => {
     home.addThread({ id: "new", updatedAtMs: NOW - 1000, title: "Newest" });
     home.addThread({ id: "gone", updatedAtMs: NOW, archived: true });
     home.addThread({ id: "child", updatedAtMs: NOW, source: '{"subagent":{"thread_spawn":{}}}' });
-    const threads = readThreads(home.dir, 2, new Set(["old", "gone"]));
+    const threads = readThreads(home.dir, 2, new Set(["old", "gone"])).threads;
     expect(threads.map((thread) => thread.id)).toEqual(["new", "mid", "old"]);
     expect(threads[1]).toMatchObject({ name: "Named", model: "gpt-x", firstUserMessage: "hello", rolloutPath: home.rolloutPath("mid"), updatedAtMs: NOW - 2000 });
   });
@@ -25,7 +25,7 @@ describe("thread index", () => {
     const home = createCodexHome();
     const huge = `Fix the hero\n${"x".repeat(1_000_000)}`;
     home.addThread({ id: "big", title: huge, name: huge, firstUserMessage: huge });
-    const [thread] = readThreads(home.dir, 5, new Set());
+    const [thread] = readThreads(home.dir, 5, new Set()).threads;
     for (const text of [thread?.title, thread?.name, thread?.firstUserMessage]) {
       expect(text?.length).toBe(TITLE_SOURCE_CHARS);
       expect(text?.startsWith("Fix the hero\n")).toBe(true);
@@ -35,13 +35,13 @@ describe("thread index", () => {
   it("makes a relative rollout path absolute inside the home", () => {
     const home = createCodexHome();
     home.addThread({ id: "rel", relativePath: true });
-    expect(readThreads(home.dir, 5, new Set())[0]?.rolloutPath).toBe(home.rolloutPath("rel"));
+    expect(readThreads(home.dir, 5, new Set()).threads[0]?.rolloutPath).toBe(home.rolloutPath("rel"));
   });
 
   it("lists nothing for a home without a state database, and picks the newest database version", () => {
     const empty = makeTempDir("fd-codex-");
     expect(stateDatabase(empty)).toBeNull();
-    expect(readThreads(empty, 5, new Set())).toEqual([]);
+    expect(readThreads(empty, 5, new Set())).toEqual({ threads: [], rejected: [], uncertain: new Set() });
     expect(stateDatabase(join(empty, "missing"))).toBeNull();
     writeFileSync(join(empty, "state_5.sqlite"), "");
     writeFileSync(join(empty, "state_12.sqlite"), "");
@@ -62,7 +62,10 @@ describe("thread index", () => {
     const database = new DatabaseSync(join(home.dir, "state_5.sqlite"));
     database.prepare("UPDATE threads SET created_at_ms = 'soon' WHERE id = 'odd'").run();
     database.close();
-    expect(readThreads(home.dir, 5, new Set(["odd"])).map((thread) => thread.id)).toEqual(["fine"]);
+    const read = readThreads(home.dir, 5, new Set(["odd"]), new Set(["odd", "fine"]));
+    expect(read.threads.map((thread) => thread.id)).toEqual(["fine"]);
+    expect(read.rejected).toEqual([{ id: "odd", fields: ["created_at_ms"] }]);
+    expect([...read.uncertain]).toEqual(["odd"]);
   });
 
   it("reads the writer locks and ignores the coordination lock", () => {

@@ -42,17 +42,17 @@ function rig(tmuxBinary: string = writeWrapper().binary): Rig {
   const ghostty = createGhostty({ stateDir: home.dir, osascriptBinary: osascript.binary, run, log, cacheMs: 1_000, timeoutMs: 2_000, now: Date.now, machineName: "Studio" });
   const deps = { tmuxBinary, run, runWithInput: runCommandWithInput, ghostty, log };
   const typable = new Set<number>();
-  const watch = createTypableWatch({ deps, store, typable, shellChildren, placements: createPlacementCache(Date.now), intervalMs: 60_000, now: Date.now });
+  const watch = createTypableWatch({ deps, store, typable, shellChildren, placements: createPlacementCache(Date.now), starting: { look: async (): Promise<void> => Promise.resolve() }, intervalMs: 60_000, now: Date.now });
   closers.push(() => { watch.close(); store.close(); home.dispose(); });
   return { watch, store, home, commands, typable, shellChildren };
 }
 
 describe("typable watch", () => {
-  it("spawns no ps or tmux while there is no unowned live session, and forgets stale pids", async () => {
+  it("reads the process table and nothing else while there is no unowned live session, and forgets stale pids", async () => {
     const { watch, commands, typable } = rig();
     typable.add(424_242);
     await watch.refresh();
-    expect(commands).toEqual([]);
+    expect(commands).toEqual(["ps"]);
     expect(typable.size).toBe(0);
   });
 

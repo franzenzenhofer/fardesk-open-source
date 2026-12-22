@@ -8,7 +8,7 @@ import type { TranscriptSummary } from "../transcript/index.js";
 import type { TaskItem } from "../transcript/tasks.js";
 import type { LiveProcess } from "./claudeRegistry.js";
 import { BYPASS_PERMISSIONS, knownPermissionMode } from "./permissionMode.js";
-import { claudeSessionCapabilities } from "../sessionCapabilities.js";
+import { STARTING_CAPABILITIES, claudeSessionCapabilities } from "../sessionCapabilities.js";
 import type { PendingKind } from "../../../sessions/storeDeps.js";
 
 const WAITING_SUMMARIES: Record<WaitingReason, string> = {
@@ -169,7 +169,7 @@ const optionalParts = (input: StatusInput, status: SessionStatus, times: Session
 function replyPart(input: StatusInput, status: SessionStatus): Pick<SessionFacts, "replyMode" | "canStop" | "capabilities"> {
   const replyMode = replyModeOf(input, status);
   const canStop = status === "working" && (input.owned || input.process?.tmux != null);
-  return { replyMode, canStop, capabilities: claudeSessionCapabilities({ status, replyMode, canStop }) };
+  return { replyMode, canStop, capabilities: input.process?.starting === true ? [...STARTING_CAPABILITIES] : claudeSessionCapabilities({ status, replyMode, canStop }) };
 }
 
 export function buildSessionFacts(input: StatusInput, cwd: string, times: SessionTimes): SessionFacts {

@@ -1,0 +1,24 @@
+
+  ⎿  /plan to preview
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Ready to code?
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   Context: You asked for a file tea.txt holding the word green.
+
+   1. Create ~/projects/kettl  ↓
+  ────────────────────────────────────────────────────────────────────────────
+   Would you like to proceed?
+     1. Yes, and use auto mode
+     2. Yes, manually approve edits
+   ❯ 3. use black tea and warm the cups first, use black tea and warm the cups
+        first, use black tea and warm the cups first, use black tea and warm
+        the cups first, use black tea and warm the cups first, use black tea
+        and warm the cups first, use black tea and warm the cups first, use
+        black tea and warm the cups first, use black tea and warm the cups
+        first, use black tea and warm the cups first, use black tea and warm
+        the cups first, use black tea and warm the cups first, use black tea
+        and warm the cups first, use black tea and warm the cups first, use
+        black tea and warm the cups first, use black tea a
+        shift+tab to approve with this feedback
+
+   ctrl+g to edit in Vim · ~/.claud…/brew-green-tea-plan.md · esc to cancel

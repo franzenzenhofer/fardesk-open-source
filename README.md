@@ -195,7 +195,8 @@ title. An Apple developer account is only needed for push and TestFlight.
 All settings for the install live in `fardesk.env` (copy `fardesk.env.example`; the file is ignored by git).
 Per-machine daemon settings live in `~/.config/fardesk/config.json` (mode 600). The setup scripts in
 `scripts/setup/` write both for you and each has a `--check` mode. Commands of the daemon: `fardeskd init`,
-`install-hooks`, `pair`, `status`, `serve`, and the device and token commands listed by `fardeskd --help`.
+`install-hooks`, `pair`, `status`, `network`, `chats`, `notify`, `serve`, and the device and token commands listed by
+`fardeskd --help`.
 
 ## FAQ
 
@@ -235,14 +236,20 @@ From a computer with its own push key: by default a generic line and the machine
 `push.content: "full"`. Through the push relay: a sealed notification that only your phone can open.
 
 **The Coordinator reads session output and can approve things. Prompt injection?**
-Yes, that risk is real. Every setup has one Coordinator and it is on by default, but without a shell, without file
-edits and without approvals unless you enable them. Its instructions say session output is untrusted data; that is a
-request to a model, not a guarantee. Turn it off (`coordinator.enabled: false`) if you read untrusted content in your
-sessions.
+Yes, that risk is real. Every setup has one Coordinator, on by default, with a shell, file edits and the right to
+answer permission requests. Its instructions say session output is untrusted data; that is a request to a model, not a
+guarantee. If you read untrusted content in your sessions, narrow it (`coordinator.fullTools: false`,
+`coordinator.mayApprove: false`) or turn it off (`coordinator.enabled: false`).
 
 **Does it edit my `~/.claude/settings.json`?**
 `install-hooks` adds its own hook entries. It makes a timestamped backup, shows the difference, writes
 atomically, and `uninstall-hooks` (or `fardeskd uninstall`) removes only its own entries.
+
+**Do my coding agents know about Fardesk?**
+Yes. The install puts a small skill named `fardesk` into the skills folder of every Claude home and, for Codex and pi, into
+`~/.agents/skills`. With it an agent can list your computers and chats (`fardeskd network`, `fardeskd chats`), check the health
+(`fardeskd status`), send you a note (`fardeskd notify`) and write for a phone screen. It never approves anything for you.
+`fardeskd uninstall-skill` removes it; a skill of your own with that name is left alone.
 
 **I run Claude Code under `CLAUDE_CONFIG_DIR`. Does Fardesk see those sessions?**
 Only for homes listed in `claudeHomes` (default: `~/.claude`). `fardeskd homes` lists the homes it finds, in

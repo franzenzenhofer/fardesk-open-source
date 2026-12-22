@@ -8,7 +8,7 @@
 #   setup_finish
 #
 # The steps that scripts/setup.sh (this computer) and scripts/setup/10-daemon.sh (one machine of fardesk.env) share live
-# here once: doctor_* (Node, Claude Code, Tailscale, optional tools), setup_hooks_step and setup_homes_step. They run the
+# here once: doctor_* (Node, Claude Code, Tailscale, optional tools), setup_hooks_step, setup_homes_step and setup_skill_step. They run the
 # installed daemon through DAEMON_RUN (command words) and prefix their messages with SCOPE.
 
 # shellcheck source=fardesk-env.sh
@@ -152,7 +152,7 @@ doctor_tmux() {
   if command -v tmux > /dev/null 2>&1; then ok "tmux found"; else say "skipped  tmux not found (optional: needed only to stop chats started in a terminal)"; fi
 }
 
-# --- hooks and Claude homes of the daemon that DAEMON_RUN reaches ---
+# --- hooks, Claude homes and skill of the daemon that DAEMON_RUN reaches ---
 
 setup_hooks_step() {
   local diff
@@ -183,4 +183,18 @@ setup_homes_step() {
     if [[ "$path" == "$line" || -z "$path" ]]; then problem "${SCOPE}cannot read a Claude home path from: ${line}"; continue; fi
     if added="$("${DAEMON_RUN[@]}" homes add "$path" 2>&1)"; then changed "${SCOPE}Claude home $path added"; else problem "${SCOPE}Claude home $path could not be added: ${added}"; fi
   done <<< "$found"
+}
+
+# The skill that tells the coding agents there what Fardesk is and how to ask it. The daemon's install puts it in place;
+# this step says where it is, and adds it where it is missing. A skill of the same name that is not ours stays as it is.
+setup_skill_step() {
+  local places
+  if [[ "$CHECK_ONLY" -eq 1 ]]; then
+    places="$("${DAEMON_RUN[@]}" install-skill --dry-run 2>&1)" || { would "${SCOPE}the installed Fardesk brings no skill yet: update it (bash scripts/update.sh)"; return; }
+    if grep -q "would be" <<< "$places"; then say "$places"; would "${SCOPE}the Fardesk skill above is not in place"; return; fi
+  else
+    places="$("${DAEMON_RUN[@]}" install-skill 2>&1)" || { problem "${SCOPE}the Fardesk skill could not be installed: $places"; return; }
+  fi
+  say "$places"
+  ok "${SCOPE}the coding agents know Fardesk (fardeskd uninstall-skill removes the skill)"
 }

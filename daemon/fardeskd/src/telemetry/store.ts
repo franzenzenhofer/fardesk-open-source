@@ -35,26 +35,33 @@ function readReports(path: string): TelemetryReport[] {
   return reports;
 }
 
-function rotateWhenFull(current: string, rotated: string, maxBytes: number): void {
-  if (existsSync(current) && statSync(current).size > maxBytes) renameSync(current, rotated);
+/** True when the current file was full and took the place of the rotated one. */
+function rotateWhenFull(current: string, rotated: string, maxBytes: number): boolean {
+  if (!existsSync(current) || statSync(current).size <= maxBytes) return false;
+  renameSync(current, rotated);
+  return true;
 }
+
+const idsOf = (path: string): Set<string> => new Set(readReports(path).map((report) => report.id));
 
 export function createTelemetryStore(options: TelemetryStoreOptions): TelemetryStore {
   const { dir, maxBytes = TELEMETRY_MAX_BYTES } = options;
   const current = join(dir, TELEMETRY_FILE);
   const rotated = join(dir, TELEMETRY_ROTATED_FILE);
   const readAll = (): TelemetryReport[] => [...readReports(rotated), ...readReports(current)];
-  const known = new Set(readAll().map((report) => report.id));
+  // One set of ids per retained file, so an id is a duplicate exactly as long as its record is kept (#522).
+  let older = idsOf(rotated);
+  let newer = idsOf(current);
 
   return {
     append(reports): { accepted: number; duplicates: number } {
       mkdirSync(dir, { recursive: true, mode: PRIVATE_DIR_MODE });
       let accepted = 0;
       for (const report of reports) {
-        if (known.has(report.id)) continue;
-        rotateWhenFull(current, rotated, maxBytes);
+        if (older.has(report.id) || newer.has(report.id)) continue;
+        if (rotateWhenFull(current, rotated, maxBytes)) [older, newer] = [newer, new Set()];
         appendFileSync(current, `${JSON.stringify(report)}\n`, { mode: PRIVATE_FILE_MODE });
-        known.add(report.id);
+        newer.add(report.id);
         accepted += 1;
       }
       return { accepted, duplicates: reports.length - accepted };

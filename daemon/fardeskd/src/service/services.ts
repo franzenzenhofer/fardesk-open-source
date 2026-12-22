@@ -124,12 +124,14 @@ function coordinate(config: Config, { agents, store, broker }: Core, services: C
   };
 }
 
-function reach(config: Config, { store, notifier }: Core): Pick<Services, "searchFolders" | "notifyPhone" | "noticePhone"> {
+function reach(config: Config, { store, notifier, pushMode }: Core): Pick<Services, "searchFolders" | "notifyPhone" | "sendNote" | "noticePhone" | "pushShowsText"> {
   const searcher = createFolderSearcher({ recent: () => store.recentFolders(), roots: config.folders.scanRoots, now: Date.now });
   return {
     searchFolders: (query, limit) => searcher.search(query, limit),
     notifyPhone: async (sessionId, title, body) => notifier.ping(sessionId, title, body),
+    sendNote: async (sessionId, title, body) => notifier.note(sessionId, title, body),
     noticePhone: async (notice) => notifier.notice(notice),
+    pushShowsText: () => config.push.content === "full" || pushMode === "relay",
   };
 }
 
@@ -328,6 +330,7 @@ export async function createServices(config: Config, options: ServiceOptions): P
     const audit = createAuditLog({ stateDir: config.stateDir });
     const auth = authFor({ config, options, core, machine: read.machine, run, log, audit });
     const announce = announceListOf(core, read);
+    core.store.onVanished(announce);
     const failures = createFailureServices({ stateDir: config.stateDir, machine: read.machine, log });
     // A device revoked or signed out here, or on the hub (its forget call), takes its held messages with it (L-6).
     const gone = sendersGone();

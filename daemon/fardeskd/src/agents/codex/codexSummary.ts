@@ -10,6 +10,11 @@ import { cleanForTitle, firstLine, truncate } from "../../feed/text.js";
 import type { CodexView } from "./codexSource.js";
 import type { OwnedState } from "../ownedView.js";
 
+/** The summary of a chat whose row of Codex's index cannot be read. */
+const STALE_SUMMARY = "Uncertain: Codex's entry for this chat cannot be read. Read only for now.";
+/** What stays possible with such a chat: reading it, and stopping or ending the process Fardesk itself runs. */
+const STALE_CAPABILITIES: ReadonlySet<Capability> = new Set([...READ_ONLY_CAPABILITIES, "interrupt", "end"]);
+
 export type CodexSummaryInput = {
   view: CodexView;
   maxChars: number;
@@ -26,7 +31,8 @@ export type CodexSummaryInput = {
 /** What can be done with this chat right now: every chat is read; one Fardesk drives is also written to and ended (and interrupted while a turn runs), and answered when it runs through the app-server; an ended one can be resumed. */
 export function capabilitiesOf({ owned = null, writable = false, asks = false, view }: Pick<CodexSummaryInput, "owned" | "writable" | "asks" | "view">): Capability[] {
   if (!writable) return [...READ_ONLY_CAPABILITIES];
-  return runnableCapabilities({ owned: owned !== null, working: owned?.state === "working", asks, resumable: view.status === "ended" });
+  const runnable = runnableCapabilities({ owned: owned !== null, working: owned?.state === "working", asks, resumable: view.status === "ended" });
+  return view.stale ? runnable.filter((capability) => STALE_CAPABILITIES.has(capability)) : runnable;
 }
 
 /** A chat Fardesk drives shows what Fardesk knows (its own turn, what the phone is asked), not what the lock says: between two turns no process holds it. */
@@ -42,6 +48,7 @@ function titleOf({ view, maxChars }: CodexSummaryInput, cwd: string): string {
 }
 
 function summaryOf(input: CodexSummaryInput): string {
+  if (input.view.stale) return STALE_SUMMARY;
   const text = input.view.facts?.lastAssistantText;
   if (text !== undefined && text !== null && lastSentence(text) !== "") return truncate(lastSentence(text), input.maxChars);
   return statusOf(input) === "working" ? WORKING_SUMMARY : "";

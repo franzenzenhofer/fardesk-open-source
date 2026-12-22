@@ -10,6 +10,7 @@ import { acceptingSockets, listTmuxSockets, PROBE_CONCURRENCY } from "./tmuxSock
 const PANE_PATTERN = /^[A-Za-z0-9_.:@%$-]+$/;
 const ESCAPE_KEY = "Escape";
 const ENTER_KEY = "Enter";
+const ARROW_KEYS = { up: "Up", down: "Down" } as const;
 const PANE_FORMAT = "#{pane_pid} #{pane_id}";
 const PANE_LINE = /^(\d+) (%\d+)$/;
 
@@ -86,6 +87,12 @@ export async function capturePane(options: TmuxOptions & { linesAbove?: number }
 export async function sendEnter(options: TmuxOptions): Promise<void> {
   const pane = validPane(options.pane);
   await asWriter(options, async () => tmux(options, ["send-keys", "-t", pane, ENTER_KEY], "press Enter"));
+}
+
+/** One arrow key: moves the pointer of a dialog whose options have no numbers. */
+export async function sendArrow(options: TmuxOptions, direction: keyof typeof ARROW_KEYS): Promise<void> {
+  const pane = validPane(options.pane);
+  await asWriter(options, async () => tmux(options, ["send-keys", "-t", pane, ARROW_KEYS[direction]], "press an arrow key"));
 }
 
 async function panesOfServer(options: { tmuxBinary: string; run: RunCommand }, socket: string | null): Promise<PaneRef[]> {

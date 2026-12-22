@@ -37,6 +37,10 @@ case "$trust" in
   *) die "the publisher keys this computer trusts could not be read, nothing was updated: $RELEASE_LINE" ;;
 esac
 
+# shellcheck source=../deploy/delete-scratch.sh
+. "$ROOT/deploy/delete-scratch.sh"
+sweep_checkout_trash "$ROOT"
+
 before="$(git rev-parse HEAD)"
 git fetch --quiet --tags "$REMOTE"
 if git rev-parse -q --verify "refs/tags/$REF^{commit}" > /dev/null; then

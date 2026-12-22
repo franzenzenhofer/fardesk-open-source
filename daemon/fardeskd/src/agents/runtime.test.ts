@@ -56,12 +56,23 @@ describe("startAgents", () => {
     expect((await starting).started.map((agent) => agent.descriptor.id)).toEqual(["main", "after"]);
   });
 
-  it("maps a session id to the agent that lists it, the first one on a clash, and nobody for an unknown id", async () => {
-    const agents = await startAgents(hostWith([]), [adapterOf("one", ["list"], running("one", "a1", "same")), adapterOf("two", ["list"], running("two", "b1", "same"))]);
+  it("maps a session id to the agent that lists it, and nobody for an unknown id", async () => {
+    const agents = await startAgents(hostWith([]), [adapterOf("one", ["list"], running("one", "a1")), adapterOf("two", ["list"], running("two", "b1"))]);
     expect(agents.owner("a1")?.descriptor.id).toBe("one");
     expect(agents.owner("b1")?.descriptor.id).toBe("two");
-    expect(agents.owner("same")?.descriptor.id).toBe("one");
     expect(agents.owner("nope")).toBeUndefined();
+  });
+
+  it.each([["one", "two"], ["two", "one"]])("refuses a session that both %s and %s list, before any action of either runs (#506)", async (first, second) => {
+    const called: string[] = [];
+    const acting = (id: string): ReturnType<typeof adapterOf> =>
+      adapterOf(id, claudeDescriptor.capabilities, runningWith(id, ["same"], { message: () => { called.push(id); return Promise.resolve("delivered"); } }));
+    const agents = await startAgents(hostWith([]), [acting(first), acting(second)]);
+    const clash = new FardeskError("conflict", `Two agents on this computer list this chat (${first}, ${second}), so Fardesk does not act on it. Remove one of the two copies at the computer.`);
+    expect(() => agents.owner("same")).toThrow(clash);
+    const gated = agents.gate({ message: (id: string) => agents.owner(id)?.runtime.actions.message?.(id, "hi", []) } as unknown as Parameters<typeof agents.gate>[0]);
+    expect(() => gated.message("same", "hi")).toThrow(clash);
+    expect(called).toEqual([]);
   });
 
   it("offers the host of the first agent that has one, and none when no agent has", async () => {

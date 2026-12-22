@@ -5,6 +5,7 @@
 // sent again when its monitor turns online and, while the member answers, after a short wait. A member that refuses for
 // good (another 4xx: too old for the route, not allowed) is logged and the delivery is dropped: it would be refused again.
 import { PEER_REQUEST_TIMEOUT_MS } from "../core/time.js";
+import { errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/log.js";
 import { logLater, postStored, RETRY_WHILE_ONLINE_MS, retryTimers } from "./memberPost.js";
 import type { PeerMonitor } from "./monitor.js";
@@ -49,6 +50,16 @@ async function sendKept(monitor: PeerMonitor, pending: PendingDeliveries, log: L
   return true;
 }
 
+/** `sendKept`, and false too when a sent delivery cannot be taken off the file: it stays kept and goes again once the file takes writes. */
+async function sendAndRecord(monitor: PeerMonitor, pending: PendingDeliveries, log: Logger): Promise<boolean> {
+  try {
+    return await sendKept(monitor, pending, log);
+  } catch (error) {
+    log.warn("hub_pending_not_recorded", { peer: monitor.name, reason: errorMessage(error) });
+    return false;
+  }
+}
+
 export function createFanOut({ members, peer, pending, log: ownLog, retryMs = RETRY_WHILE_ONLINE_MS }: FanOutParts): FanOut {
   const running = new Set<string>();
   // One run per member at a time: a delivery that comes during a run is sent by that run, after the ones before it.
@@ -57,7 +68,7 @@ export function createFanOut({ members, peer, pending, log: ownLog, retryMs = RE
     if (monitor === undefined || running.has(member)) return;
     running.add(member);
     try {
-      if (!(await sendKept(monitor, pending, log)) && monitor.status().online) timers.later(member);
+      if (!(await sendAndRecord(monitor, pending, log)) && monitor.status().online) timers.later(member);
     } finally {
       running.delete(member);
     }

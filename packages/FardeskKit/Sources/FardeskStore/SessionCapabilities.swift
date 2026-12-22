@@ -51,6 +51,8 @@ extension SessionSummary {
     /// Why Fardesk cannot write to this chat; nil when it can. `agent` names the agent.
     public func readOnlyReason(agent: AgentPresentation) -> String? {
         guard !isWritable else { return nil }
+        // Claude Code asks whether to trust a folder before the chat exists: there is nothing to write to yet.
+        if waitsAtComputer { return "The chat starts once its question is answered" }
         return agent.isKnown ? "\(agent.displayName) chats are read only here" : "Chats of this agent are read only here"
     }
 }

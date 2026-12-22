@@ -31,38 +31,38 @@ export type PendingDeliveries = {
   withdraw(key: string): void;
 };
 
-/** Keeps only what `keep` accepts; true when that changed something (then the caller saves). */
-function keepOnlyIn(byMember: Map<string, Delivery[]>, member: string, keep: (entry: Delivery) => boolean): boolean {
-  const held = byMember.get(member) ?? [];
-  const left = held.filter(keep);
-  if (left.length === held.length) return false;
-  byMember.set(member, left);
-  return true;
-}
+type ByMember<T> = ReadonlyMap<string, T[]>;
+
+/** A copy of the per-member lists with the list of `member` replaced. */
+export const withMember = <T>(byMember: ByMember<T>, member: string, entries: T[]): Map<string, T[]> => new Map(byMember).set(member, entries);
+
+/** The per-member lists as the state files hold them: a member with nothing kept is left out. */
+export const storedQueues = <T>(byMember: ByMember<T>): Record<string, T[]> => Object.fromEntries([...byMember].filter(([, entries]) => entries.length > 0));
 
 export function createPendingDeliveries(path: string): PendingDeliveries {
-  const byMember = new Map(Object.entries(readJsonState(path, fileSchema, "pending hub deliveries", {})));
-  const save = (): void => {
-    writeJsonState(path, Object.fromEntries([...byMember].filter(([, deliveries]) => deliveries.length > 0)));
+  let byMember = new Map(Object.entries(readJsonState(path, fileSchema, "pending hub deliveries", {})));
+  // Memory changes only after the file took the change: a failed write throws and leaves both as they were.
+  const commit = (next: Map<string, Delivery[]>): void => {
+    writeJsonState(path, storedQueues(next));
+    byMember = next;
   };
-  const keepOnly = (member: string, keep: (entry: Delivery) => boolean): boolean => keepOnlyIn(byMember, member, keep);
+  const list = (member: string): Delivery[] => [...(byMember.get(member) ?? [])];
   return {
-    list: (member) => [...(byMember.get(member) ?? [])],
+    list,
     add(member, delivery): number {
-      const kept = (byMember.get(member) ?? []).filter((entry) => entry.key !== delivery.key);
-      const next = [...kept, delivery];
+      const next = [...list(member).filter((entry) => entry.key !== delivery.key), delivery];
       const dropped = Math.max(0, next.length - MAX_PENDING_PER_MEMBER);
-      byMember.set(member, next.slice(dropped));
-      save();
+      commit(withMember(byMember, member, next.slice(dropped)));
       return dropped;
     },
     remove(member, delivery): void {
       // The very entry `list` handed out: one that replaced it meanwhile is a new object and stays.
-      if (keepOnly(member, (entry) => entry !== delivery)) save();
+      const left = list(member).filter((entry) => entry !== delivery);
+      if (left.length < list(member).length) commit(withMember(byMember, member, left));
     },
     withdraw(key): void {
-      const changed = [...byMember.keys()].map((member) => keepOnly(member, (entry) => entry.key !== key));
-      if (changed.includes(true)) save();
+      const next = new Map([...byMember].map(([member, held]) => [member, held.filter((entry) => entry.key !== key)]));
+      if ([...next].some(([member, left]) => left.length < list(member).length)) commit(next);
     },
   };
 }

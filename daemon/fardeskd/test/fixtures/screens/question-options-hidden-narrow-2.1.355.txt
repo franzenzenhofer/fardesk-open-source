@@ -1,0 +1,30 @@
+  ✉ You've got mail · a letter from the Claude Code team ·
+  /letter to open
+
+❯ Phone check D. Use the AskUserQuestion tool once, with
+  one question and exactly four options named North, East,
+  South and West. Give each option a description of about
+  70 words about the climate in that direction. After my
+  answer write only my answer with a Write call into
+  proof-d.txt.
+
+────────────────────────────────────────────────────────────
+  Ask · Direction
+
+  │ Which direction do you pick? Each option describes the
+  │ typical climate in that direction.
+  ❯ 1. North
+       Heading north usually means cooler air, shorter
+       days in winter, and longer, harsher cold seasons.
+       Summers are mild and brief, with long sunshine in
+       midsummer. Precipitation often falls as snow for
+       several months, and frozen ground can persist.
+       Forests give way to tundra as you travel farther.
+       Cold polar air masses frequently push southward, so
+       temperatures can swing sharply within a single
+       week.
+    ↓ 4 more
+
+
+
+  ↑/↓ to navigate · enter to select · esc to cancel

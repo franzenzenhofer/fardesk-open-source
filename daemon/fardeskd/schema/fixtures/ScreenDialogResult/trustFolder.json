@@ -1,0 +1,19 @@
+{
+  "shown": true,
+  "dialog": {
+    "id": "5b2f8d065b2f8d065b2f8d065b2f8d065b2f8d065b2f8d065b2f8d065b2f8d06",
+    "text": "Trust this folder?\n\n/Users/dev/projects/kettle\n\nFiles here can run code without asking. Learn more\n\n❯ No, exit\n  Yes, I trust this folder\n\nenter to confirm · esc to cancel",
+    "choices": [
+      {
+        "digit": "1",
+        "label": "No, exit"
+      },
+      {
+        "digit": "2",
+        "label": "Yes, I trust this folder"
+      }
+    ],
+    "cut": false,
+    "readAt": "2026-12-22T16:05:00.000Z"
+  }
+}

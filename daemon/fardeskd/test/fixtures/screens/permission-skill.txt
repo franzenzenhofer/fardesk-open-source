@@ -1,0 +1,24 @@
+ ▐▛███▛█   Claude Code v2.1.355
+▝▜██████▀  Haiku 5.5 with medium effort · Claude API
+ ▝▝   ▝▝   ~/projects/kettle
+
+
+❯ Use the Skill tool to run the skill brew-tea, nothing else first
+
+⏺ Skill(brew-tea)
+
+────────────────────────────────────────────────────────────────────────────────
+ Use skill "brew-tea"?
+ Claude may use instructions, code, or files from this Skill.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Explains how to brew a cup of green tea. Use when asked to brew tea.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for brew-tea in
+      ~/projects/kettle
+   3. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+
+

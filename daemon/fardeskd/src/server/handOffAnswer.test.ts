@@ -265,13 +265,12 @@ describe("a dialog no request describes (feature screen-dialogs, #255)", () => {
     expect(typedText()).toBe("");
   });
 
-  it("offers words without choices for a dialog whose options have no numbers, and refuses a number for it", async () => {
+  it("offers the options of a dialog without numbers, and refuses a choice it does not have", async () => {
     showInSmallPane(screenFixture("dialog-trust-folder.txt"));
     await waitingAtDialog();
     const { dialog } = await screenDialog();
-    expect(dialog?.choices).toEqual([]);
-    expect(dialog?.text).toContain("Yes, I trust this folder");
-    expect((await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/screen-dialog`, { id: dialog?.id, digit: "1" })).status).toBe(409);
+    expect(dialog?.choices).toEqual([{ digit: "1", label: "No, exit" }, { digit: "2", label: "Yes, I trust this folder" }]);
+    expect((await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/screen-dialog`, { id: dialog?.id, digit: "3" })).status).toBe(409);
     expect(typedText()).toBe("");
   });
 

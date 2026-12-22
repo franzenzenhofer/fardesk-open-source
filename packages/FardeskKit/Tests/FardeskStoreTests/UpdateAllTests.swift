@@ -11,7 +11,6 @@ struct SemanticVersionTests {
         let older = try #require(SemanticVersion("4.9.0"))
         let newer = try #require(SemanticVersion("4.10.0"))
         #expect(older < newer)
-        #expect(try #require(SemanticVersion("4.2")) == #require(SemanticVersion("4.2.0")))
         #expect(try #require(SemanticVersion("5.0.0")) > #require(SemanticVersion("4.99.99")))
         #expect(try #require(SemanticVersion("4.2.1+build.7")) == #require(SemanticVersion("4.2.1")))
     }
@@ -63,7 +62,9 @@ struct UpdateAllTests {
             #expect(plan.targets.map(\.name) == ["Older"])
             #expect(plan.headline == "1 machine can be updated to 4.3.0")
             #expect(plan.machineLines == ["Older: 4.2.0 to 4.3.0"])
-            #expect(plan.explanation?.contains("restarts once") == true)
+            // The hub takes the package from any computer with that version: a name would be a guess. And a restart is
+            // felt in the chats Fardesk started, so the words say it before the tap.
+            #expect(plan.explanation == "It copies the newer Fardesk from another of your computers, then its Fardesk service restarts once. Chats started in Fardesk stop what they are doing and come back; chats in a terminal go on.")
             let prompt = try #require(plan.coordinatorPrompt)
             #expect(prompt.contains("Older (4.2.0)") && prompt.contains("Do not update anything until I say so"))
             #expect(plan.needsUpdate(try #require(rig.ids["Older"])))

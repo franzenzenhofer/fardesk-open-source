@@ -241,7 +241,7 @@ export function refreshStore(ctx: StoreContext): void {
   const { deps, entries } = ctx;
   const homes = homePaths(deps.claudeHomes);
   ctx.acceptingHomes = new Set(homes.filter(acceptsCrossSession));
-  const { byId: processes, unreadable } = collectProcesses(homes, ctx.isGenuineProcess);
+  const { byId: processes, unreadable } = collectProcesses(homes, ctx.isGenuineProcess, ctx.startingChats?.());
   ctx.unreadable = unreadable;
   const held = heldLive(entries, processes);
   const liveIds = new Set([...processes.keys(), ...held]);

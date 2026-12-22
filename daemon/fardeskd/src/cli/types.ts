@@ -65,6 +65,12 @@ export type CommandContext = {
   purge: boolean;
   /** `pair --this-machine-only`: on a computer linked to a hub, pair the phone with this computer alone instead of through the hub. */
   thisMachineOnly: boolean;
+  /** `status`, `network`, `chats`: print JSON for a program instead of lines for a person. */
+  json: boolean;
+  /** `chats --folder`: only the chats that work in this folder, in one inside it or in one around it. */
+  folder: string | null;
+  /** `notify --chat`: the id of the chat the note belongs to (default: the chat this command runs in). */
+  chat: string | null;
   /** `audit --since`: an ISO time or a span like 30m, 2h, 7d. */
   since: string | null;
   /** `release-check --expect-version`: the version the repository asks for. */

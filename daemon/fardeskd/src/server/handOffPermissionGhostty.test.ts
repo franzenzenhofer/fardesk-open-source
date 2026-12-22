@@ -2,8 +2,9 @@
 // first; Allow presses "1" alone, Deny presses Escape; a screen without this request's dialog, or one that cannot be
 // read, gets no key at all. Real daemon, real hook command, real broker (1 s window), a fake `ghostty -> zsh -> claude`
 // process tree and a stand-in osascript. No key ever reaches a real terminal.
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { sleep, waitUntil } from "../../test/support/env.js";
+import { fixturePath, sleep, waitUntil } from "../../test/support/env.js";
 import { BASH_DIALOG, DIALOG_TOP, startGhosttyHandOff } from "../../test/support/ghosttyHandOff.js";
 import type { GhosttyHandOff } from "../../test/support/ghosttyHandOff.js";
 import { HOOK_SESSION_ID } from "../../test/support/hookSession.js";
@@ -63,6 +64,16 @@ describe("a permission waiting in a Ghostty terminal", () => {
     expect((await answer).status).toBe(200);
     expect(rig.osascript.escaped()).toEqual([TERMINAL_ID]);
     expect(rig.osascript.pressed()).toEqual([]);
+  });
+
+  it("answers a web search from the phone on the dialog Claude Code 2.1.355 drew for it (#240)", async () => {
+    rig.osascript.setScreen(readFileSync(fixturePath("screens", "permission-websearch.txt"), "utf8"));
+    const request = await rig.handOff("PermissionRequest-bash.json", (payload) => {
+      payload["tool_name"] = "WebSearch";
+      payload["tool_input"] = { query: "how long to steep green tea", mode: "standard" };
+    });
+    expect(request).toMatchObject({ kind: "permission", typable: true });
+    await allowedWithOneKey(request.requestId);
   });
 
   it.each([

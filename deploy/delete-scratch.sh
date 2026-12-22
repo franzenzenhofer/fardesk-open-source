@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Sourced by deploy/install-local.sh and deploy/install-signed-node.sh (#441): the one guarded delete of the install
-# scripts. Only definitions at the top level, nothing runs on sourcing.
+# Sourced by deploy/install-local.sh and deploy/install-signed-node.sh (#441) and by scripts/gates.sh, setup.sh and
+# update.sh: the one guarded delete of the install and checkout scripts. Only definitions at the top level, nothing runs on sourcing.
 #
 #   . "$(dirname "$0")/delete-scratch.sh"
 #   delete_scratch "$INSTALL_DIR" "$INSTALL_DIR/node_modules.staging" "node_modules.staging"
@@ -30,14 +30,13 @@ delete_scratch() {
 # The trash folder of a checkout or an install keeps only what is younger than this (owner rule, #436).
 TRASH_MAX_AGE_MINUTES=2880
 
-# sweep_trash_folder ROOT KEEP...: deletes every direct child of ROOT/trash that is older than two days by mtime, except
-# the names that fit a KEEP pattern (shell patterns, e.g. "heavy.lock*"). Same guards as delete_scratch: nothing outside
-# ROOT/trash, no symlink, nothing another user owns. A missing trash folder is fine.
-sweep_trash_folder() {
-  local root="$1" trash entry name keep skip
+# sweep_old_entries FOLDER KEEP...: deletes every direct child of FOLDER that is older than two days by mtime, except
+# the names that fit a KEEP pattern (shell patterns). Same guards as delete_scratch: nothing outside FOLDER, no symlink,
+# nothing another user owns. A missing folder, or one that is a symlink, is left alone.
+sweep_old_entries() {
+  local folder="$1" entry name keep skip
   shift
-  trash="$root/trash"
-  { [ -d "$trash" ] && [ ! -L "$trash" ]; } || return 0
+  { [ -d "$folder" ] && [ ! -L "$folder" ]; } || return 0
   while IFS= read -r entry; do
     name="$(basename "$entry")"
     skip=0
@@ -45,6 +44,19 @@ sweep_trash_folder() {
       # shellcheck disable=SC2254
       case "$name" in $keep) skip=1 ;; esac
     done
-    [ "$skip" -eq 1 ] || delete_scratch "$root" "$entry" "*"
-  done < <(find "$trash" -mindepth 1 -maxdepth 1 -mmin "+$TRASH_MAX_AGE_MINUTES" ! -type l -user "$(id -un)" 2> /dev/null)
+    [ "$skip" -eq 1 ] || delete_scratch "$folder" "$entry" "*"
+  done < <(find "$folder" -mindepth 1 -maxdepth 1 -mmin "+$TRASH_MAX_AGE_MINUTES" ! -type l -user "$(id -un)" 2> /dev/null)
+}
+
+# sweep_trash_folder ROOT KEEP...: sweep_old_entries on ROOT/trash.
+sweep_trash_folder() {
+  local root="$1"
+  shift
+  sweep_old_entries "$root/trash" "$@"
+}
+
+# The trash folder of a checkout keeps the working folders of the gates and the live lock of the one-heavy-job rule;
+# the released locks (heavy.lock.done.*) go like everything else.
+sweep_checkout_trash() {
+  sweep_trash_folder "$1" gate-stamps gates-last gates-prev ocr-cache heavy.lock heavy.lock.guard
 }

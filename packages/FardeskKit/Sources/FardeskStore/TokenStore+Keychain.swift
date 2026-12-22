@@ -51,13 +51,11 @@ struct Keychain: Sendable {
     }
 
     func read(account: String) throws -> Data? {
-        var lookup = query(account)
-        lookup[kSecReturnData as String] = true
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(lookup as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        try check(status)
-        return result as? Data
+        do {
+            return try KeychainRead.data(query(account))
+        } catch let failure as KeychainStatusError {
+            throw TokenStoreError.keychain(status: failure.status)
+        }
     }
 
     func write(_ data: Data, account: String) throws {

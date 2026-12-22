@@ -3,17 +3,30 @@
 // A plain Node module with no imports of its own: the daemon and scripts/setup.sh run the same rules.
 import { ReleaseRuleError } from "./releaseKeys.mjs";
 
+// The one grammar of a release version, the same in the app (SemanticVersion.swift): test/fixtures/version-cases.json.
 const VERSION_PATTERN = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 
 /**
  * @param {string} version
- * @returns {{ core: [number, number, number]; pre: string[] }}
+ * @returns {{ core: [string, string, string]; pre: string[] }}
  */
 function parse(version) {
   const match = VERSION_PATTERN.exec(version);
   if (match === null) throw new ReleaseRuleError("invalid_request", `"${version}" is not a version number like 4.2.0`);
   const [, major = "0", minor = "0", patch = "0", pre] = match;
-  return { core: [Number(major), Number(minor), Number(patch)], pre: pre === undefined ? [] : pre.split(".") };
+  return { core: [major, minor, patch], pre: pre === undefined ? [] : pre.split(".") };
+}
+
+/**
+ * Two texts of digits by their value, exact at any size (a JavaScript number is not above 2^53).
+ * @param {string} a
+ * @param {string} b
+ * @returns {number}
+ */
+function compareDigits(a, b) {
+  const [left, right] = [a.replace(/^0+/, ""), b.replace(/^0+/, "")];
+  if (left.length !== right.length) return Math.sign(left.length - right.length);
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 /**
@@ -23,7 +36,7 @@ function parse(version) {
  */
 function comparePart(a, b) {
   const numeric = /^\d+$/;
-  if (numeric.test(a) && numeric.test(b)) return Math.sign(Number(a) - Number(b));
+  if (numeric.test(a) && numeric.test(b)) return compareDigits(a, b);
   if (numeric.test(a)) return -1;
   if (numeric.test(b)) return 1;
   return a < b ? -1 : a > b ? 1 : 0;
@@ -53,7 +66,7 @@ export function compareVersions(a, b) {
   const left = parse(a);
   const right = parse(b);
   for (let index = 0; index < left.core.length; index += 1) {
-    const order = Math.sign((left.core[index] ?? 0) - (right.core[index] ?? 0));
+    const order = compareDigits(left.core[index] ?? "", right.core[index] ?? "");
     if (order !== 0) return order;
   }
   return comparePre(left.pre, right.pre);

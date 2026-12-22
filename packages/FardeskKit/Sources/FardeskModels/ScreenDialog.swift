@@ -2,7 +2,8 @@
 /// `GET /v1/sessions/:id/screen-dialog` answers a `ScreenDialogResult`; `POST` the same path with a
 /// `ScreenDialogAnswerRequest` types the chosen number, only into the very dialog the phone showed (409 otherwise).
 
-/// One numbered option of the dialog: the key that chooses it, and its words as the terminal shows them.
+/// One option of the dialog: its number (the key that chooses it, or its place from the top when the terminal shows none),
+/// and its words as the terminal shows them.
 public struct ScreenChoice: Codable, Sendable, Hashable {
     public let digit: String
     public let label: String
@@ -13,8 +14,8 @@ public struct ScreenChoice: Codable, Sendable, Hashable {
     }
 }
 
-/// The dialog's own words and its numbered choices. No choices: answer at the computer (options without numbers,
-/// or `cut`, too long to show whole). `id` goes back with an answer.
+/// The dialog's own words and its choices. No choices: answer at the computer (it offers none, or `cut`, too long to
+/// show whole). `id` goes back with an answer.
 public struct ScreenDialog: Codable, Sendable, Hashable {
     public let id: String
     public let text: String

@@ -162,6 +162,9 @@ done
 install_dependencies
 ensure_config
 install_launcher
+# The skill tells every coding agent here what Fardesk is and how to ask it. Before the restart below, which can end the
+# caller, and never a reason to fail: without it the daemon works, and `fardeskd status` names it as missing.
+"$NODE_BIN" "$INSTALL_DIR/dist/main.js" install-skill || echo "warning: the Fardesk skill is not in every skills folder (see above): run fardeskd install-skill" >&2
 case "$(uname -s)" in
   Darwin) install_launchd ;;
   Linux) install_systemd ;;
@@ -172,12 +175,21 @@ if [ "${FARDESK_SKIP_HOOKS:-}" = "1" ]; then
 else
   "$NODE_BIN" "$INSTALL_DIR/dist/main.js" install-hooks
 fi
-# The install is only done when the daemon answers; a silent failure here once left a machine offline. The wait is a
-# deadline by the clock (fardesk_wait_answers), FARDESK_ANSWER_WAIT seconds, 90 unless set (#247).
+# The install is only done when the daemon of this package answers; a silent failure here once left a machine offline,
+# and the old daemon answering on the same port once counted (#493). The wait is a deadline by the clock
+# (fardesk_wait_version), FARDESK_ANSWER_WAIT seconds, 90 unless set (#247).
+why_not_installed() {
+  local running
+  fardesk_status_answers "$FARDESK_LAST_STATUS" || { echo "the daemon does not answer"; return; }
+  running="$(fardesk_status_version "$FARDESK_LAST_STATUS")"
+  [ -n "$running" ] || { echo "the daemon answers but its status names no version, so it cannot be told apart from the daemon before $EXPECTED_VERSION,"; return; }
+  echo "the running daemon is version $running, not the installed $EXPECTED_VERSION,"
+}
 ANSWER_WAIT="${FARDESK_ANSWER_WAIT:-90}"
-if ! fardesk_wait_answers "$ANSWER_WAIT" "$NODE_BIN" "$INSTALL_DIR/dist/main.js" status; then
+EXPECTED_VERSION="$("$NODE_BIN" -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).version' "$INSTALL_DIR/package.json")"
+if ! fardesk_wait_version "$ANSWER_WAIT" "$EXPECTED_VERSION" "$NODE_BIN" "$INSTALL_DIR/dist/main.js" status; then
   echo "$FARDESK_LAST_STATUS"
-  echo "the daemon does not answer $ANSWER_WAIT s after the install: look at 'fardeskd status' and at $LOG_DIR/fardeskd.err.log (the previous dependencies are kept in $INSTALL_DIR/node_modules.previous)" >&2
+  echo "$(why_not_installed) $ANSWER_WAIT s after the install: look at 'fardeskd status' and at $LOG_DIR/fardeskd.err.log (the previous dependencies are kept in $INSTALL_DIR/node_modules.previous)" >&2
   exit 1
 fi
 STATUS="$FARDESK_LAST_STATUS"

@@ -64,6 +64,12 @@ public struct PendingMessage: Identifiable, Sendable {
     /// The running attempt uploads pictures or files before the text (set when it starts, ended by `textGoes`): until
     /// then the text has not left this device (#327).
     var attemptUploadsFiles = false
+    /// It came back from disk without its pictures and files: whoever sends it again has to add them.
+    var filesMissing = false
+    /// Restored at one check and not looked at since the restart: not judged by time before its chat was read (#477).
+    var awaitsLook = false
+    /// Read back from disk with a message of a chat that was still being created; applied once (`restoreNewChats`).
+    var start: NewChatStart?
 
     /// The wait of a message typed into a stopped chat: the chat resumes first, the message goes out after it.
     public static let resumingChat = "Resuming the chat"
@@ -77,7 +83,8 @@ public struct PendingMessage: Identifiable, Sendable {
     /// The wait after the computer or the hub answered with a passing trouble (a 5xx): the outbox tries again.
     public static let tryingAgain = "another try"
 
-    /// The wait of a message its chat refused in the first minutes after its start: "Queued - waiting for the chat to be ready".
+    /// The wait of a message its chat refused while it was not ready (at a dialog of its terminal, or just started):
+    /// "Queued - waiting for the chat to be ready".
     public static let chatNotReady = "the chat to be ready"
 
     /// The wait of a message in a new chat whose start runs on its computer: "Starting on Studio" (owner, 2026-12-01:
@@ -261,6 +268,11 @@ public struct Outbox: Sendable {
     /// The transcript row a message of this outbox became, once it arrived.
     public func rowID(ofMessage id: UUID) -> String? {
         records.first { $0.value.messageID == id }?.key
+    }
+
+    /// The restored new chats are the model's now.
+    mutating func clearStarts() {
+        for index in messages.indices where messages[index].start != nil { messages[index].start = nil }
     }
 
     public mutating func remove(_ id: UUID) {

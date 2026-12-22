@@ -71,6 +71,8 @@ export type Notifier = {
   /** One more push, of the kind of the request that timed out (so a device that enabled only that kind gets it), and Claude Code fell back to its dialog at the computer. It names what the dialog asks. */
   handOff(sessionId: string, request: PendingRequest): void;
   ping(sessionId: string, title: string, body: string): Promise<number>;
+  /** Like `ping`, but only to the devices that want "done" notifications, and refused when this computer has them off. */
+  note(sessionId: string, title: string, body: string): Promise<number>;
   /** A notice about a chat of another machine (the hub tells of a message it kept and that machine refused): shown as written, tapped it opens that chat. */
   notice(notice: MachineNotice): Promise<number>;
   close(): void;
@@ -209,14 +211,22 @@ function push(deps: NotifierDeps, outgoing: Outgoing): boolean {
   return true;
 }
 
-/** Pushes a "done" notification with a chosen title to every registered device and counts the ones that accepted it. */
-async function ping(deps: NotifierDeps, { sessionId, title, body, machine }: Omit<MachineNotice, "machine"> & { machine?: string }): Promise<number> {
+const NO_DEVICE = "no device is registered on this machine for push";
+const NOBODY_WANTS_NOTES = "no phone takes this note: none is registered with this computer, or notifications for finished chats are off on it";
+
+/** Pushes a "done" notification with a chosen title to every registered device (`wanted`: only to those that want that kind) and counts the ones that accepted it. */
+async function ping(deps: NotifierDeps, { sessionId, title, body, machine }: Omit<MachineNotice, "machine"> & { machine?: string }, wanted: NotificationType | null = null): Promise<number> {
   if (deps.apns === null && deps.relay === undefined) throw new FardeskError("unsupported", "push is not configured on this machine (mode off, or direct without config.apns)");
   const outgoing: Outgoing = { type: "done", category: "DONE", sessionId, body, requestId: null, ...(machine === undefined ? {} : { about: machine }) };
-  const deliveries = deliveriesFor(deps, outgoing, { type: null, title });
-  if (deliveries.length === 0) throw new FardeskError("conflict", "no device is registered on this machine for push");
+  const deliveries = deliveriesFor(deps, outgoing, { type: wanted, title });
+  if (deliveries.length === 0) throw new FardeskError("conflict", wanted === null ? NO_DEVICE : NOBODY_WANTS_NOTES);
   const results = await Promise.all(deliveries.map(async (run) => run()));
   return results.filter(Boolean).length;
+}
+
+async function note(deps: NotifierDeps, notice: Omit<MachineNotice, "machine">): Promise<number> {
+  if (!deps.notificationsEnabled.includes("done")) throw new FardeskError("conflict", "notifications for finished chats are switched off on this computer (notifications in the config), so no note is sent");
+  return ping(deps, notice, "done");
 }
 
 /**
@@ -356,6 +366,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     },
     handOff: (sessionId, request): void => { handOff(deps, sessionId, request); },
     ping: async (sessionId, title, body) => ping(deps, { sessionId, title, body }),
+    note: async (sessionId, title, body) => note(deps, { sessionId, title, body }),
     notice: async (notice) => ping(deps, notice),
     close: (): void => {
       unsubscribe();

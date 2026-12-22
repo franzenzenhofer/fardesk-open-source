@@ -29,6 +29,13 @@ const sleep = async (ms: number): Promise<void> => new Promise((resolve) => setT
 const causeOf = (error: unknown): { code?: string; message?: string } =>
   ((error as { cause?: { code?: string; message?: string } }).cause ?? {});
 
+/** Why a request got no answer: nothing listens there, or something does and was too slow. */
+export function noAnswerKind(error: unknown): "refused" | "timeout" | "other" {
+  const { name } = error as Error;
+  if (name === "TimeoutError" || name === "AbortError") return "timeout";
+  return causeOf(error).code === "ECONNREFUSED" ? "refused" : "other";
+}
+
 async function lookupUrl(context: CommandContext): Promise<{ url: string } | Unreachable> {
   const config = loadConfig(context.configPath);
   try {
@@ -62,12 +69,11 @@ async function sendWaitingForRestart(context: CommandContext, url: string, reque
     try {
       return await send(context, url, request);
     } catch (error) {
-      const name = (error as Error).name;
-      if (name === "TimeoutError" || name === "AbortError") {
+      const kind = noAnswerKind(error);
+      if (kind === "timeout") {
         throw new FardeskError("machine_offline", `the daemon at ${url} did not answer within ${(context.deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS) / MS_PER_SECOND} s: it is busy or restarting`);
       }
-      const cause = causeOf(error);
-      if (cause.code !== "ECONNREFUSED") throw new FardeskError("machine_offline", `could not reach the daemon at ${url}: ${cause.message ?? errorMessage(error)}`);
+      if (kind === "other") throw new FardeskError("machine_offline", `could not reach the daemon at ${url}: ${causeOf(error).message ?? errorMessage(error)}`);
       if (Date.now() >= giveUpAt) return { reason: `${NO_DAEMON}: fardeskd is not running (connection refused at ${url}), start it with fardeskd`, notRunning: true };
       if (!announced) context.io.stderr(`connection refused at ${url}: the daemon may be restarting, waiting up to ${waitMs / MS_PER_SECOND} s`);
       announced = true;

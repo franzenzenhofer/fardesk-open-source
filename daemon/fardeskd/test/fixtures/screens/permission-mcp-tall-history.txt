@@ -1,0 +1,59 @@
+
+────────────────────────────────────────────────────────────────────────────────
+ Tool use
+ kettle — Boil Water Tool: (MCP)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ cups: 2
+ note:
+   │ cup 01 waits on the tray for the meeting
+   │ cup 02 waits on the tray for the meeting
+   │ cup 03 waits on the tray for the meeting
+   │ cup 04 waits on the tray for the meeting
+   │ cup 05 waits on the tray for the meeting
+   │ cup 06 waits on the tray for the meeting
+   │ cup 07 waits on the tray for the meeting
+   │ cup 08 waits on the tray for the meeting
+   │ cup 09 waits on the tray for the meeting
+   │ cup 10 waits on the tray for the meeting
+   │ cup 11 waits on the tray for the meeting
+   │ cup 12 waits on the tray for the meeting
+   │ cup 13 waits on the tray for the meeting
+   │ cup 14 waits on the tray for the meeting
+   │ cup 15 waits on the tray for the meeting
+   │ cup 16 waits on the tray for the meeting
+   │ cup 17 waits on the tray for the meeting
+   │ cup 18 waits on the tray for the meeting
+   │ cup 19 waits on the tray for the meeting
+   │ cup 20 waits on the tray for the meeting
+   │ cup 21 waits on the tray for the meeting
+   │ cup 22 waits on the tray for the meeting
+   │ cup 23 waits on the tray for the meeting
+   │ cup 24 waits on the tray for the meeting
+   │ cup 25 waits on the tray for the meeting
+   │ cup 26 waits on the tray for the meeting
+   │ cup 27 waits on the tray for the meeting
+   │ cup 28 waits on the tray for the meeting
+   │ cup 29 waits on the tray for the meeting
+   │ cup 30 waits on the tray for the meeting
+   │ cup 31 waits on the tray for the meeting
+   │ cup 32 waits on the tray for the meeting
+   │ cup 33 waits on the tray for the meeting
+   │ cup 34 waits on the tray for the meeting
+   │ cup 35 waits on the tray for the meeting
+   │ cup 36 waits on the tray for the meeting
+   │ cup 37 waits on the tray for the meeting
+   │ cup 38 waits on the tray for the meeting
+   │ cup 39 waits on the tray for the meeting
+   │ cup 40 waits on the tray for the meeting
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ About the kettle — Boil Water Tool:
+ │ Boil water in the kettle.
+
+ │ This tool: kettle — Boil Water
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for this tool in this project
+   3. No
+ ↑ 34 more lines
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+

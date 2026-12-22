@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { AGENT_ADAPTERS } from "../agents/registry.js";
 import type { Config } from "../config/config.js";
 import { hasStateMarker, STATE_MARKER_FILE } from "../config/stateMarker.js";
+import { skillUninstallItems } from "./skillCommand.js";
 import type { UninstallItem, UninstallScope } from "./types.js";
 import { checkTarget, readTextIfPresent, removeTarget } from "./uninstallPaths.js";
 import type { Target } from "./uninstallPaths.js";
@@ -113,6 +114,7 @@ export async function buildPlan(input: PlanInput): Promise<UninstallPlan> {
   return {
     items: [
       ...AGENT_ADAPTERS.flatMap((adapter) => adapter.cli?.uninstall?.(scope) ?? []),
+      ...skillUninstallItems(scope),
       ...(units.length === 0 ? [{ verb: "gone", text: "service: no launchd agent or systemd user unit runs the Fardesk program" } as const] : []),
       ...units.flatMap((unit, index) => unitItems(input, unit, pids[index] ?? null)),
       launcherItem(home),

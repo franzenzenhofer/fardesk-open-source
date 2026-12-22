@@ -7,6 +7,9 @@ type Facts = Pick<SessionSummary, "status" | "replyMode" | "canStop">;
 /** `start` belongs to the agent, not to a session. */
 const AGENT_LEVEL: readonly Capability[] = ["start"];
 
+/** A chat that asks something before it exists (sessions/startingChat.ts): it is read, and its question is answered. */
+export const STARTING_CAPABILITIES: readonly Capability[] = ["list", "read", "live"];
+
 /**
  * What can be done with this Claude chat right now: the agent's capabilities minus what the chat's state rules out.
  * The same rules the app applied before it read capabilities (`LegacyCapabilities` in FardeskStore): the reply field

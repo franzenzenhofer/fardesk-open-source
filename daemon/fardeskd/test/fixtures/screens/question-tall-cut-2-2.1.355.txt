@@ -1,0 +1,31 @@
+
+  │ Which direction do you pick? Each option describes the typical climate in that direction.
+  ❯ 1. North
+       Heading north usually means cooler air, shorter days in winter, and longer, harsher cold
+       seasons. Summers are mild and brief, with long sunshine in midsummer. Precipitation often
+       falls as snow for several months, and frozen ground can persist. Forests give way to tundra
+       as you travel farther. Cold polar air masses frequently push southward, so temperatures
+       can swing sharply within a single week.
+    2. East
+       Eastern climates are shaped by the rising sun and prevailing westerly winds, which carry
+       moisture inland from the ocean. Coastal areas tend to be milder and wetter, while interior
+       regions see greater temperature swings between day and night. Summers can be warm and
+       humid, and winters depend heavily on continental influences. Rain often arrives in regular
+       seasonal patterns, and storms frequently travel from west to east across the region.
+    3. South
+       Southern directions generally offer warmer temperatures, especially in the northern
+       hemisphere where sunlight strikes more directly. Summers are hot and long, while winters
+       are short and mild. Dry, arid conditions often prevail in subtropical belts, though coastal
+       zones may stay humid. Rainfall tends to concentrate in specific wet seasons, and drought
+       can persist for extended periods. Sun exposure is strongest here, so shade and water
+       matter.
+    4. West
+       Western climates are commonly influenced by ocean air moving inland, producing milder
+       temperatures and cooler summers near the coast. Rainfall is often heavier on western
+       slopes, where mountains force moist air to rise and release precipitation. Fog and marine
+       layers are frequent on summer mornings. Farther inland, western regions can become dry and
+       semi-arid, with larger temperature differences between day and night. Winter storms usually
+       arrive from the ocean side.
+    5. Type something else
+ ↑ 2 more lines
+  ↑/↓ to navigate · enter to select · esc to cancel

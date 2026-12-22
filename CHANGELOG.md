@@ -6,6 +6,71 @@ All notable changes to Fardesk are in this file. The format follows
 minor number, a fix the patch number, and every release ships a higher version than the one before.
 The daemon, the app and the command-line tool share one version and are updated together.
 
+## [4.48.0] - 2026-12-22
+
+### Added
+- A skill named `fardesk` for Claude Code, Codex and pi. It tells an agent what Fardesk is, shows it the live state and your computers, and how to write for a phone. Every install and update brings it, `fardeskd uninstall` removes it, and a skill of that name that is not ours stays as it is.
+- `fardeskd network`: every computer with its role, address and state, on a hub and on a computer linked to one.
+- `fardeskd chats`: the chats of this computer (on a hub: of every computer), who else works in a folder, and what a restart of the daemon would end.
+- `fardeskd notify`: a short note from an agent to your phone that opens its chat. Muted chats, paused notifications and the kinds you switched off are respected.
+- `fardeskd status --json`, with the command that fixes each problem.
+- The question whether to trust a folder, and the one to accept Bypass Permissions mode, can be answered from the phone. A chat that waits there is listed and sends its notification before it has started, and the screen goes on to the chat itself after the answer.
+- Permissions for a web search, a skill and the tools of MCP servers can be answered from the phone after the dialog moved to the computer.
+
+### Changed
+- The New button and the button for new rows have a clear border, and every point of them takes the tap.
+- One search field with one X in Older chats.
+
+### Fixed
+- A plan answered on the phone is still followed up after a restart of the daemon, and is no longer dropped from a long history.
+- A question taller than the terminal can be answered from the phone, also when the newest Claude Code leaves out some of its options.
+- A chat that leaves the list without having ended leaves it on an open phone too.
+- A long change to a plan is no longer refused in the fullscreen view of Claude Code.
+- A message is never typed twice when very many are on their way at once.
+- Drafts, first messages and failure reports survive an interrupted write, a restart of the app and a cleared cache.
+- A reply from a notification, a message sent again and Fix it no longer empty what you were typing in that chat.
+- The New button reports its own place and size to accessibility tools, not the width of the screen.
+- Removing a computer or signing out stops everything still on its way for it, so nothing comes back later.
+- An update counts as done only when the new version answers.
+- The update card says what a restart does to the chats on that computer, and no longer names a computer the update may not come from.
+- A damaged file with open requests is set aside, never written over.
+- A Codex chat whose entry cannot be read stays in the list, read only, instead of disappearing.
+- The push relay keeps the address of a phone that is still in use.
+- With the newest Node version, a state folder with a path too long for the hooks stops the start with a clear message, instead of a daemon that hears nothing.
+
+## [4.47.0] - 2026-12-22
+
+### Added
+- A plan, a whole permission request and a `!` command can be read and answered on the phone.
+
+### Changed
+- Long chats open sooner, and older messages load ahead while you read upwards.
+
+### Fixed
+- A drag that starts on a message scrolls the chat.
+
+## [4.46.0] - 2026-12-21
+
+### Added
+- Fix it repairs blocked chats, messages, updates and the search from the device you hold.
+- The questions of Claude Code 2.1.354 show as cards.
+
+### Changed
+- Clearer words where a decision is needed.
+
+## [4.44.1] - 2026-12-12
+
+### Fixed
+- Drafts, voice recordings, attachment limits, the push relay, the Live Activity, the bell, the device list, older chats and the camera.
+- Running chats stay in place after a change of the time zone, and the daemon stays responsive with very long Codex prompts.
+
+## [4.44.0] - 2026-12-08
+
+### Changed
+- Installing the app again keeps working with the same pairing.
+- A pairing code shown on a member pairs the phone with the hub, so one scan brings every computer.
+- The Coordinator has its full tools by default. `coordinator.fullTools` and `coordinator.mayApprove` narrow it.
+
 ## [4.43.4] - 2026-12-07
 
 ### Changed

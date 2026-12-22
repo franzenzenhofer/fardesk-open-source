@@ -8,10 +8,23 @@ extension AppModel {
         ref.isPendingCoordinator || isCoordinator(ref) ? .coordinator : DraftKey(ref)
     }
 
-    /// The outbox took the composer's message: from now on it lives there, so the draft goes in the same step and the
-    /// disk follows as soon as the kept outbox has the message. A crash afterwards cannot bring the words back as a draft
-    /// to send a second time, and a crash before still has them as the draft (CXA-7).
-    func outboxTook(_ ref: SessionRef) {
-        drafts.clear(draftKey(for: ref), after: outboxKeeper.writer.whenWritten)
+    /// The outbox took message `id`: from now on it lives there, so a message from the composer takes its draft along in
+    /// the same step. The drafts keep a copy of it on disk until the kept outbox has the message: a crash, or a write
+    /// that fails, cannot lose the words from both (CXA-7, #468).
+    func outboxTook(_ ref: SessionRef, _ id: UUID, from origin: MessageOrigin) {
+        guard let message = outbox.message(id) else { return }
+        let key = draftKey(for: ref)
+        switch origin {
+        case .composer: drafts.handOff(message, from: key)
+        case .elsewhere: drafts.keepCopy(of: message, for: key)
+        }
     }
+}
+
+/// Where the owner wrote a message.
+public enum MessageOrigin: Sendable {
+    /// The composer of the chat: its draft is this message.
+    case composer
+    /// A notification, a row sent again, Fix it: what stands in the composer is something else and stays.
+    case elsewhere
 }

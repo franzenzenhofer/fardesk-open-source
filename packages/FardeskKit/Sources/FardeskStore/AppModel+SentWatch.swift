@@ -10,11 +10,41 @@ extension AppModel {
         for id in outbox.failLostSent(for: ref, chat: session(ref)?.status) {
             failLostSent(id)
         }
-        guard !pausedInBackground, machineSupportsQueuedWatch(ref.machineID) else { return }
+        // Nothing to ask before the computer said what it can do.
+        guard !pausedInBackground, let machine = (try? state.machine(id: ref.machineID))?.machine else { return }
+        let watches = machine.supports(.queuedWatch)
         let now = Date()
-        for message in outbox.pending(for: ref) where SentWatchdog.shouldAsk(message, now: now) {
+        for message in outbox.pending(for: ref) where (watches || message.awaitsLook) && SentWatchdog.shouldAsk(message, now: now) {
             outbox.noteWatchAsked(message.id, at: now)
-            Task { [weak self] in await self?.askComputer(about: message.id) }
+            Task { [weak self] in await self?.look(at: message.id) }
+        }
+    }
+
+    /// Asks a computer that watches; one restored after a restart has its chat read first (#477), where its row may
+    /// long be. Without an answer from the computer it stays as it is and is looked at again.
+    private func look(at id: UUID) async {
+        guard let message = outbox.message(id), message.state == .sent else { return }
+        if message.awaitsLook {
+            guard await readChat(of: message.ref) else { return }
+        }
+        if machineSupportsQueuedWatch(message.ref.machineID) { await askComputer(about: id) }
+        guard message.awaitsLook else { return }
+        outbox.noteLooked(id)
+        checkSentMessages(message.ref)
+    }
+
+    /// Takes the messages the chat's newest rows show out of the outbox. False when the computer could not be reached.
+    /// The rows are not kept: an open chat reads its own.
+    private func readChat(of ref: SessionRef) async -> Bool {
+        let askedFor = lifetime(of: ref.machineID)
+        do {
+            let page = try await service(forMachine: ref.machineID).activity(sessionID: ref.sessionID, before: nil, limit: firstPageRows)
+            guard lifetime(of: ref.machineID) == askedFor else { return false }
+            for target in outbox.reconcile(ref, rows: page.items) { chatContinued(ref, as: target) }
+            return true
+        } catch {
+            // A refusal is an answer too (the chat is gone): time and the computer's word decide then.
+            return !error.isTransport
         }
     }
 
@@ -47,6 +77,8 @@ extension AppModel {
 
     private func failLost(_ id: UUID, failureId: String?, reason: String) {
         guard let message = outbox.message(id) else { return }
+        // Restored without its files: Try again would send the words alone, so it says what to add.
+        let reason = message.filesMissing ? OutboxKeeper.filesNotKept : reason
         let context = failureContext(
             failureId: failureId, machineID: message.ref.machineID, action: "send the message", surface: .message,
             chat: message.ref, reason: reason, retry: { [weak self] in self?.retry(id) })

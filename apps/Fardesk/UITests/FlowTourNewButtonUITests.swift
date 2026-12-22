@@ -3,10 +3,10 @@ import XCTest
 /// #215: New floats over the chat rows, so a thumb on its rim must open New and never the chat behind it. A test tap goes
 /// to the centre of an element; this one taps where a thumb lands. Every check fails the test.
 extension FlowTourUITests {
-    /// The tap area of New reaches this far beyond the visible capsule (`FloatingButtonStyle.reach` in the app).
-    private static let newReach: CGFloat = 8
+    /// The tap area of a floating button reaches this far beyond the visible capsule (`FloatingButtonStyle.reach` in the app).
+    static let newReach: CGFloat = 8
 
-    private func tapScreen(_ point: CGPoint) {
+    func tapScreen(_ point: CGPoint) {
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
     }
 
@@ -30,9 +30,11 @@ extension FlowTourUITests {
         ]
         for (name, point) in points {
             tapScreen(point)
-            check(element("start-session-button").waitForExistence(timeout: 4), "N15: a tap on the \(name) of New opens New")
+            let opened = element("start-session-button").waitForExistence(timeout: 4)
+            check(opened, "N15: a tap on the \(name) of New opens New")
             check(!chatIsOpen, "N15: a tap on the \(name) of New opens no chat")
-            close()
+            // Without a sheet, close() taps the first button of the bar: its open menu would swallow the next tap.
+            if opened { close() }
             _ = element("new-session-button").waitForExistence(timeout: 4)
         }
         // Just outside the capsule, in the strip New floats in: New (its reach) or nothing, never the chat behind it.

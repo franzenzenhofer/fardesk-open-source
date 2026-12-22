@@ -27,8 +27,10 @@ const START_WAIT_MS = 60_000;
 const LISTED_WAIT_MS = 15_000;
 const LISTED_POLL_MS = 250;
 
-/** The folder and home (by name) a chat lives in, for its next turn. */
-export type CodexChatLookup = (sessionId: string) => { cwd: string; home: string } | undefined;
+/** The folder and home (by name) a chat lives in, for its next turn; `stale`: its row of the index cannot be read. */
+export type CodexChatLookup = (sessionId: string) => { cwd: string; home: string; stale: boolean } | undefined;
+
+const STALE_MESSAGE = "Codex's entry for this chat cannot be read, so Fardesk sends nothing to it. Update Fardesk on this computer, or answer in the terminal.";
 
 /** `command`: the Codex program the chat's turns run, found when the chat was started or resumed. */
 type Chat = TurnPlace & { id: string; turn: CodexTurn | null; queue: string[] };
@@ -139,8 +141,13 @@ function onExit(runs: Runs, chat: Chat, turn: CodexTurn, exit: TurnExit): void {
   announce(runs, chat.id);
 }
 
-function ownedChat({ chats }: Runs, sessionId: string): Chat {
-  const chat = chats.get(sessionId);
+/** No turn starts from stale evidence. Stopping and ending a chat rest on the process this daemon started itself, so they stay possible. */
+function requireReadable({ deps }: Runs, sessionId: string): void {
+  if (deps.lookup(sessionId)?.stale === true) throw new FardeskError("conflict", STALE_MESSAGE);
+}
+
+function ownedChat(runs: Runs, sessionId: string): Chat {
+  const chat = runs.chats.get(sessionId);
   if (chat === undefined) throw new FardeskError("unsupported", CODEX_HELD_MESSAGE);
   return chat;
 }
@@ -199,6 +206,7 @@ async function start(runs: Runs, request: NewSessionRequest): Promise<string> {
 
 /** A message to an idle chat is delivered once its turn's process runs: one that cannot start (folder gone) is refused with why, so it can be sent again. */
 async function message(runs: Runs, sessionId: string, text: string): Promise<MessageOutcome> {
+  requireReadable(runs, sessionId);
   const chat = ownedChat(runs, sessionId);
   if (chat.turn !== null) {
     chat.queue.push(text);
@@ -214,6 +222,7 @@ async function message(runs: Runs, sessionId: string, text: string): Promise<Mes
 
 /** With one process per turn there is nothing to start: the chat only has to be free, and its program found, then it takes messages. */
 async function resume(runs: Runs, sessionId: string): Promise<string> {
+  requireReadable(runs, sessionId);
   if (runs.chats.has(sessionId)) return sessionId;
   const found = runs.deps.lookup(sessionId);
   if (found === undefined) throw new FardeskError("not_found", `no Codex session ${sessionId}`);

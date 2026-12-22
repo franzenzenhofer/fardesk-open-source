@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { RunCommand } from "../../config/bind.js";
 import { NOT_AN_ERROR } from "../../../test/support/fakeAgents.js";
 import { createLogger } from "../../core/log.js";
-import { createLiveness, folderFromLsof } from "./liveness.js";
+import { folderFromLsof } from "../../core/processFolder.js";
+import { createLiveness } from "./liveness.js";
 
 type Rig = { run: RunCommand; calls: string[]; processes: string[]; folders: Record<string, string | Error> };
 

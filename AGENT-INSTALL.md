@@ -170,7 +170,10 @@ New Session still works: the chat starts without a terminal tab, and the app's m
 control: needs Allow" with a Check again button.
 
 Checks, per machine:
-- `fardeskd status` prints `daemon: answers GET /v1/machine`.
+- `fardeskd status` prints `daemon: answers GET /v1/machine`, and nothing under "To fix".
+- `fardeskd network` lists every computer of the setup, the hub first, each one `online`.
+- `fardeskd status` names the skill `fardesk` as installed. It tells every coding agent on the computer what Fardesk is, how to ask
+  for its state, and what to leave to the person. A chat that was open before the install may need a new session to see it.
 - The listening address is the Tailscale address, not `0.0.0.0`: `lsof -iTCP:4780 -sTCP:LISTEN` (macOS) or
   `ss -ltn 'sport = :4780'` (Linux).
 - `~/.config/fardesk/config.json` has mode 600.
@@ -246,6 +249,7 @@ What an install puts on a computer, and what each run does with it:
 | What | Default | `--purge` |
 |---|---|---|
 | Fardesk's own hook entries in the `settings.json` of every Claude home (the configured ones and any home folder whose settings carry a Fardesk hook) | removed; the user's other entries stay as they are, a backup is written next to the file | removed |
+| The skill `fardesk` in the skills folder of every Claude home and in `~/.agents/skills` (Codex, pi), only the copy that Fardesk wrote | removed | removed |
 | `crossSessionInbound` where `fardeskd cross-session accept` set it (a value with no record of that stays) | removed | removed |
 | The service: the launchd agent `~/Library/LaunchAgents/<bundle prefix>.fardeskd.plist` (with `.previous` and `.new`), or the systemd user unit `~/.config/systemd/user/fardeskd.service` with its link in `default.target.wants` | stopped, then removed | stopped, then removed |
 | The `fardeskd` command `~/.local/bin/fardeskd` | removed | removed |

@@ -21,7 +21,7 @@ if [ ! -d "$DAEMON/node_modules" ]; then (cd "$DAEMON" && npm ci --no-audit --no
 BUILD="$(mktemp -d "${TMPDIR:-/tmp}/fardesk-uninstall-XXXXXX")"
 trap 'fardesk_trash "$BUILD"' EXIT
 node "$DAEMON/node_modules/typescript/bin/tsc" -p "$DAEMON/tsconfig.build.json" --outDir "$BUILD/dist"
-cp "$DAEMON/package.json" "$BUILD/"
+cp -R "$DAEMON/package.json" "$DAEMON/skills" "$BUILD/"
 ln -s "$DAEMON/node_modules" "$BUILD/node_modules"
 # Not exec: the trap above must run after the uninstall. Its exit code is the script's.
 node "$BUILD/dist/main.js" uninstall "$@"

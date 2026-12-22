@@ -83,6 +83,8 @@ rotate_logs() {
     fi
     mv "$trash/gates-last" "$trash/gates-prev"
   fi
+  # gates-old is touched by every rotation, so the sweep of trash/ never ages it out: its runs are swept one by one.
+  sweep_old_entries "$trash/gates-old"
   LOGS="$trash/gates-last"
   mkdir -p "$LOGS/locks"
   : > "$LOGS/timings.tsv"
@@ -327,7 +329,7 @@ if [ -f "$PRIVATE" ]; then
     exit 1
   }
 fi
-sweep_trash_folder "$ROOT" gate-stamps gates-last gates-prev ocr-cache "heavy.lock*"
+sweep_checkout_trash "$ROOT"
 rotate_logs
 gate_tool_versions > /dev/null # once, here: every lane inherits the answer instead of asking xcodebuild again
 label="$MODE"
@@ -348,6 +350,8 @@ wait_lanes
 check_lanes || failed=1
 summary
 [ "$failed" = "0" ] || { echo "GATES FAILED ($label) in $SECONDS s"; exit 1; }
+# Green: the private build caches of superseded releases go (a lane run leaves them).
+[ "$MODE" = "lane" ] || [ ! -f "$PRIVATE" ] || bash "$PRIVATE" release-caches
 case "$MODE" in
   full) echo "ALL GATES PASSED (full) in $SECONDS s" ;;
   quick) echo "QUICK RUN PASSED in $SECONDS s, NOT the full gate. Ran: $(steps_with_status ok)| skipped (inputs unchanged since the last green run): $(steps_with_status skipped)| run scripts/gates.sh before a commit or release" ;;

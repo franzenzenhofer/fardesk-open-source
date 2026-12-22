@@ -1,0 +1,193 @@
+
+────────────────────────────────────────────────────────────────────────────────
+ Ready to code?
+ Here is Claude's plan:
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Context: Create tea.txt containing the word green, in the working directory.
+
+ 1. Write green to
+    ~/projects/kettle/tea.txt.
+ 2. Verify by reading the file and confirming it contains green.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+────────────────────────────────────────────────────────────────────────────────
+ Would you like to proceed?
+
+   1. Yes, and use auto mode
+   2. Yes, manually approve edits
+ ❯ 3. use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first, use black tea and warm
+      the cups first, use black tea and warm the cups first, use black tea and
+      warm the cups first, use black tea and warm the cups first, use black tea
+      and warm the cups first, use black tea and warm the cups first, use black
+      tea and warm the cups first, use black tea and warm the cups first, use
+      black tea and warm the cups first, use black tea and warm the cups first,
+      use black tea and warm the cups first, use black tea and warm the cups
+      first, use black tea and warm the cups first, use black tea and warm the
+      cups first, use black tea and warm the cups first,
+      shift+tab to approve with this feedback
+ ↑ 168 more lines
+ ctrl+g to edit in Vim · ~/.claud…/brew-green-tea-plan.md · esc to cancel
+

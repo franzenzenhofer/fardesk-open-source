@@ -61,9 +61,10 @@ struct OlderChatsScreen: View {
         List {
             status(status: readState.status(isEmpty: shown.isEmpty, cachedRows: source != nil, searching: searching), isEmpty: shown.isEmpty)
             ListNoticeSection()
+            if searching, search?.standing.needsRetry == true { SearchRetryRow() }
             ForEach(shown, id: \.session.id) { row($0.session, marks: $0.marks) }
             if searching, let search {
-                let more = search.result?.more ?? 0
+                let more = search.standing.needsRetry ? 0 : search.result?.more ?? 0
                 SearchMore(count: more)
                 SearchNetRow(query: search.query, scope: .olderChats(on: machineID), computer: machine?.shownName,
                              found: search.outcome { shown.count + $0.more })
@@ -73,7 +74,7 @@ struct OlderChatsScreen: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .chatSearchField(searchField, hidesWhenScrolled: false)
+        .chatSearchField(searchField, place: .onTop)
         .refreshable { await load() }
         .haptic(Haptics.actionChosen, trigger: pinned.taps + resumeTaps)
         .task(id: machineID) {

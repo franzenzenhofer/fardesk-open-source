@@ -26,6 +26,7 @@ mkdir -p "$OUT/release/deploy"
 (cd "$DAEMON" && npx tsc -p tsconfig.build.json --outDir "$OUT/release/dist" --sourceRoot fardesk://source/)
 cp "$DAEMON/package.json" "$DAEMON/package-lock.json" "$OUT/release/"
 cp "$ROOT/deploy/install-local.sh" "$OUT/release/"
+cp -R "$DAEMON/skills" "$OUT/release/"
 (cd "$ROOT" && cp "${RELEASE_DEPLOY_FILES[@]}" "$OUT/release/deploy/")
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$OUT/release.tgz" -C "$OUT/release" .
 VERSION="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).version' "$DAEMON/package.json")"

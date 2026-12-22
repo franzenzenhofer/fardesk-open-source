@@ -4,18 +4,19 @@
 //
 // `GET /v1/sessions/:id/screen-dialog` -> ScreenDialogResult: only while the session waits at the computer
 // (`waitingFor: "terminal"`) and no request of it is open; otherwise `shown: false` with `reason` in plain words.
-// `POST /v1/sessions/:id/screen-dialog` with ScreenDialogAnswerRequest -> OkResult: types `digit` only when a fresh read
+// `POST /v1/sessions/:id/screen-dialog` with ScreenDialogAnswerRequest -> OkResult: chooses `digit` only when a fresh read
 // of the screen shows a dialog whose whole text has exactly the `id` the phone was shown; 409 otherwise.
 import { z } from "zod";
 import { isoTimestamp } from "./states.js";
 
-/** One numbered option of the dialog: the key that chooses it and its words as the terminal shows them. */
+/** One option of the dialog: its number (the key that chooses it, or its place from the top) and its words as the terminal shows them. */
 export const screenChoiceSchema = z.object({ digit: z.string().regex(/^[1-9]$/), label: z.string().min(1) });
 
 /**
- * The dialog's own words (`text`, from below its top rule to its footer, as plain lines) and its numbered `choices`;
- * no choices when it has none, its options carry no numbers, or `cut` (too long to show whole, never answered from the
- * phone). `id`: SHA-256 (hex) of `text`, sent back with an answer. `readAt`: when the screen was read.
+ * The dialog's own words (`text`, from below its top rule to its footer, as plain lines) and its `choices`: numbered as
+ * on the screen, or counted from the top when its options carry no numbers ("Yes, I trust this folder"; the daemon then
+ * moves the pointer there and confirms). No choices when it has none, or `cut` (too long to show whole, never answered
+ * from the phone). `id`: SHA-256 (hex) of `text`, sent back with an answer. `readAt`: when the screen was read.
  */
 export const screenDialogSchema = z.object({
   id: z.string().regex(/^[0-9a-f]{64}$/),

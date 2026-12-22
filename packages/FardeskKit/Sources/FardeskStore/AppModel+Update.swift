@@ -5,7 +5,8 @@ import Foundation
 
 /// **Update all** (docs/VERSIONING.md, section 5): bring every machine up to the newest release one machine has.
 /// With a hub the hub does the relay; without one the app fetches the package from the newest machine and posts it to
-/// each older one itself. Either way the app then follows every machine until its version changes.
+/// each older one itself. Either way the app then follows every machine until it runs the version it was asked to
+/// install.
 extension AppModel {
     /// Recomputes the update plan when what it is made of changed (called after every change of the state).
     func refreshUpdatePlan() {
@@ -85,16 +86,20 @@ extension AppModel {
         machineUpdates[id] = progress
     }
 
-    private func startOnHub(_ targets: [VersionedMachine]) async -> [VersionedMachine] {
+    /// The machines the hub started, each with the version the hub decided on: it can be older than the app's newest
+    /// (the hub skips a holder whose package does not verify).
+    private func startOnHub(_ targets: [VersionedMachine]) async -> [StartedUpdate] {
         do {
             guard let hub = access.hubEndpoint else { throw MachineAccessError.notLoggedIn(machine: "hub") }
             let result = try await access.api(for: hub, timeout: FardeskAPI.updateTimeout).hubUpdateAll()
-            return targets.filter { target in
+            return targets.compactMap { target in
                 guard let entry = result.machines.first(where: { HubIdentity.machineID(name: $0.name) == target.id }) else {
                     note(nil, for: target.id)
-                    return false
+                    return nil
                 }
-                return noteHub(entry, for: target)
+                guard noteHub(entry, for: target) else { return nil }
+                updateIntents[target.id] = result.version
+                return StartedUpdate(machine: target, expected: result.version)
             }
         } catch {
             fail(targets, "could not update through the hub: \(ErrorText.detail(error))")
@@ -115,7 +120,7 @@ extension AppModel {
     /// Without a hub: the package and its signature (feature `signed-update`; none from a machine older than it) come
     /// from the newest machine and go to each older one. A machine that trusts a publisher key checks the signature and
     /// refuses with its own plain reason, which shows as that machine's failure; an older one ignores the header.
-    private func startByRelay(_ targets: [VersionedMachine], from source: VersionedMachine) async -> [VersionedMachine] {
+    private func startByRelay(_ targets: [VersionedMachine], from source: VersionedMachine) async -> [StartedUpdate] {
         let package: Data
         let signature: Data?
         do {
@@ -130,14 +135,14 @@ extension AppModel {
         let sha256 = SHA256.hash(data: package).map { String(format: "%02x", $0) }.joined()
         let access = access
         let endpoints = machines.endpoints
-        var started: [VersionedMachine] = []
+        var started: [StartedUpdate] = []
         await withTaskGroup(of: (VersionedMachine, String?).self) { group in
             for target in targets {
                 guard let endpoint = endpoints.first(where: { $0.id == target.id }) else { continue }
                 group.addTask { (target, await Self.install(package, sha256: sha256, signature: signature, on: endpoint, access: access)) }
             }
             for await (target, problem) in group {
-                if let problem { note(.failed(message: problem), for: target.id) } else { started.append(target) }
+                if let problem { note(.failed(message: problem), for: target.id) } else { started.append(StartedUpdate(machine: target, expected: source.versionText)) }
             }
         }
         return started
@@ -158,24 +163,25 @@ extension AppModel {
         for target in targets { note(.failed(message: message), for: target.id) }
     }
 
-    private func follow(_ started: [VersionedMachine]) async {
+    private func follow(_ started: [StartedUpdate]) async {
         let (access, interval, giveUp) = (access, configuration.updatePollInterval, configuration.updateGiveUpAfter)
         let endpoints = machines.endpoints
         await withTaskGroup(of: (UUID, MachineUpdateProgress).self) { group in
-            for target in started {
-                guard let endpoint = endpoints.first(where: { $0.id == target.id }) else { continue }
+            for update in started {
+                guard let endpoint = endpoints.first(where: { $0.id == update.machine.id }) else { continue }
                 group.addTask {
-                    (target.id, await Self.wait(for: endpoint, leaving: target.versionText, access: access, every: interval, upTo: giveUp))
+                    (update.machine.id, await Self.wait(for: endpoint, to: update.expected, access: access, every: interval, upTo: giveUp))
                 }
             }
             for await (id, progress) in group { note(progress, for: id) }
         }
     }
 
-    /// Reads the machine until its version changes or its update failed; a machine that restarts does not answer
-    /// for a while, which is expected and not an error.
+    /// Reads the machine until it runs `expected` with no update running any more, runs something newer, or says its
+    /// update failed; a machine that restarts does not answer for a while, which is expected and not an error. A machine
+    /// older than the progress report says nothing about a running update.
     private nonisolated static func wait(
-        for endpoint: MachineEndpoint, leaving version: String, access: MachineAccess, every interval: TimeInterval, upTo giveUp: TimeInterval
+        for endpoint: MachineEndpoint, to expected: String, access: MachineAccess, every interval: TimeInterval, upTo giveUp: TimeInterval
     ) async -> MachineUpdateProgress {
         let deadline = Date().addingTimeInterval(giveUp)
         while Date() < deadline {
@@ -184,8 +190,22 @@ extension AppModel {
             if machine.update?.state == .failed {
                 return .failed(message: machine.update?.message ?? "The machine could not install the update")
             }
-            if machine.version != version { return .updated(version: machine.version) }
+            guard machine.update?.state != .running else { continue }
+            if machine.version == expected { return .updated(version: machine.version) }
+            if let newer = newerThanAsked(machine.version, expected) { return newer }
         }
         return .failed(message: "Not updated after \(Int(giveUp / 60)) minutes. Check the machine.")
     }
+
+    /// Something else installed a newer release meanwhile: said as such, and nothing is put back.
+    private nonisolated static func newerThanAsked(_ running: String, _ expected: String) -> MachineUpdateProgress? {
+        guard let now = SemanticVersion(running), let asked = SemanticVersion(expected), now > asked else { return nil }
+        return .failed(message: "It runs \(running), newer than the \(expected) that was asked for. Nothing else was installed.")
+    }
+}
+
+/// A machine whose update was started, with the version that must arrive there.
+private struct StartedUpdate {
+    let machine: VersionedMachine
+    let expected: String
 }

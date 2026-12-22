@@ -10,15 +10,14 @@ import type { AnswerDetails, Broker, HandedOff } from "../../../permissions/brok
 import { permissionDialogShown } from "../../../permissions/dialogScreen.js";
 import { emptyPromptShown, questionDialogShown, questionMarkOf } from "../../../permissions/questionScreen.js";
 import type { QuestionMark } from "../../../permissions/questionScreen.js";
-import { linesAboveScreen, linesToRead, screenWithReach, tallCommandShown } from "../../../permissions/screenReach.js";
+import { tallCommandShown, tallQuestionShown } from "../../../permissions/screenReach.js";
 import { createScreenDialogs } from "./screenDialogs.js";
 import type { ScreenAccess, ScreenDialogs } from "./screenDialogs.js";
 import { permissionKey, questionKey } from "../../../permissions/terminalKeys.js";
 import type { TerminalKey, TerminalReach } from "../../../permissions/terminalKeys.js";
 import { sleep } from "../foreign/sleep.js";
 import { pollUntil } from "../foreign/timing.js";
-import { capturePane, sendEnter, sendEscape, sendLiteral } from "../foreign/tmux.js";
-import type { TmuxOptions } from "../foreign/tmux.js";
+import { sendArrow, sendEnter, sendEscape, sendLiteral } from "../foreign/tmux.js";
 import { terminalDeps } from "./actions.js";
 import { openRequests } from "./atComputer.js";
 import { FIX_IT } from "./fixIt.js";
@@ -28,6 +27,9 @@ import type { KeyPad } from "./planAtTerminal.js";
 import type { ActionDeps } from "./actions.js";
 import { locate, typeIntoPlacement } from "./terminal.js";
 import type { Placement } from "./terminal.js";
+import type { PointerPad } from "./pointerKeys.js";
+import { paneTarget, readTerminal } from "./terminalScreen.js";
+import type { PanePlacement, ScreenRead } from "./terminalScreen.js";
 
 /** How long a number key may take to close the dialog before Enter is pressed as well. */
 export const KEY_SETTLE_MS = 700;
@@ -40,11 +42,10 @@ export type TerminalAnswers = AgentAnswers & ScreenDialogs & {
   planOffer(sessionId: string, requestId: string): Promise<PlanChoice[]>;
 };
 
-/** Ghostty's names of the keys a dialog takes: "digit1" ... "digit9", and Enter. */
+/** Ghostty's names of the keys a dialog takes: "digit1" ... "digit9", Enter and the arrows. */
 const GHOSTTY_DIGIT = "digit";
 const GHOSTTY_ENTER = "enter";
-
-type PanePlacement = Extract<Placement, { kind: "pane" }>;
+const GHOSTTY_ARROW = { up: "arrowUp", down: "arrowDown" } as const;
 
 async function placementOf(deps: ActionDeps, sessionId: string): Promise<Placement> {
   const pid = deps.store.find(sessionId)?.process?.pid ?? null;
@@ -64,22 +65,20 @@ async function dialogClosed(deps: ActionDeps, sessionId: string, withinMs: numbe
   return closed !== null;
 }
 
-const paneTarget = (deps: ActionDeps, pane: PanePlacement): TmuxOptions => ({ tmuxBinary: deps.config.tmuxBinary, pane: pane.pane, socket: pane.socket, run: deps.run });
-
 /**
  * Where a key goes. `stillOpen`: asked after a number key, whether the dialog it was meant for is still open (it then
  * wanted Enter as well). It reads the screen again: Enter is never pressed blind (#240, L-2).
  */
 type KeyTarget = { sessionId: string; placement: Placement; stillOpen: () => Promise<boolean> };
 
-/** The keys of one terminal, for a permission, a question and a plan alike: a KeyPad without the screen, plus Escape. */
-type TerminalKeys = Omit<KeyPad, "read"> & { escape(): Promise<void> };
+/** The keys of one terminal, for a permission, a question and a plan alike: a KeyPad without the screen, plus Escape and the arrows. */
+type TerminalKeys = Omit<KeyPad, "read"> & Pick<PointerPad, "move"> & { escape(): Promise<void> };
 
 function paneKeys(deps: ActionDeps, pane: PanePlacement): TerminalKeys {
-  const target = paneTarget(deps, pane);
+  const target = paneTarget(terminalDeps(deps), pane);
   const text = async (words: string): Promise<void> => sendLiteral({ ...target, text: words });
   const enter = async (): Promise<void> => sendEnter(target);
-  return { digit: text, enter, text, textAndEnter: async (words): Promise<void> => { await text(words); await enter(); }, escape: async (): Promise<void> => sendEscape(target) };
+  return { digit: text, enter, text, escape: async (): Promise<void> => sendEscape(target), move: async (direction): Promise<void> => sendArrow(target, direction) };
 }
 
 function ghosttyKeys(deps: ActionDeps, terminalId: string): TerminalKeys {
@@ -87,9 +86,9 @@ function ghosttyKeys(deps: ActionDeps, terminalId: string): TerminalKeys {
   return {
     digit: async (digit): Promise<void> => press(`${GHOSTTY_DIGIT}${digit}`),
     enter: async (): Promise<void> => press(GHOSTTY_ENTER),
-    text: null,
-    textAndEnter: async (words): Promise<void> => deps.ghostty.type(terminalId, words),
+    text: async (words): Promise<void> => deps.ghostty.paste(terminalId, words),
     escape: async (): Promise<void> => deps.ghostty.escape(terminalId),
+    move: async (direction): Promise<void> => press(GHOSTTY_ARROW[direction]),
   };
 }
 
@@ -99,7 +98,7 @@ function keysOf(deps: ActionDeps, sessionId: string, placement: Placement): Term
   throw new FardeskError("conflict", `the terminal of session ${sessionId} cannot be typed into: ${FIX_IT}`);
 }
 
-/** Escape alone; words or a number key, then Enter only while the dialog is still open (Ghostty types words with Enter). */
+/** Escape alone; words or a number key, then Enter only while the dialog is still open. */
 async function pressAt(deps: ActionDeps, { sessionId, placement, stillOpen }: KeyTarget, key: TerminalKey): Promise<void> {
   const keys = keysOf(deps, sessionId, placement);
   if (key.kind === "escape") {
@@ -107,46 +106,15 @@ async function pressAt(deps: ActionDeps, { sessionId, placement, stillOpen }: Ke
     return;
   }
   if (key.kind === "select") await keys.digit(key.digit);
-  else if (keys.text === null) {
-    await keys.textAndEnter(key.text);
-    return;
-  } else await keys.text(key.text);
+  else await keys.text(key.text);
   if (await stillOpen()) await keys.enter();
-}
-
-/**
- * What a terminal shows. `topUnread`: a dialog on it is taller than the terminal and the lines above the screen that it
- * reaches into could not be read (#254).
- */
-type ScreenRead = { text: string; topUnread: boolean };
-
-/**
- * A pane's screen; when the dialog on it is taller than the pane, with exactly the lines of the history it reaches into,
- * taken only when the history ends with the same screen (screenReach.ts). Claude Code's fullscreen renderer keeps none.
- */
-async function paneScreen(target: TmuxOptions): Promise<ScreenRead> {
-  const screen = await capturePane(target);
-  const linesAbove = linesToRead(screen);
-  if (linesAbove === 0) return { text: screen, topUnread: linesAboveScreen(screen) > 0 };
-  const reached = screenWithReach(screen, await capturePane({ ...target, linesAbove }));
-  return reached === null ? { text: screen, topUnread: true } : { text: reached, topUnread: false };
-}
-
-/**
- * Ghostty's screen file holds its scrollback above the screen too (Ghostty 1.4: `write_screen_file` writes from the
- * oldest line of the history down), none on the alternate screen. Whether the top of a tall dialog is in it cannot be told
- * from the text, so a count of lines above names that reason when the check fails.
- */
-async function ghosttyScreen(deps: ActionDeps, terminalId: string): Promise<ScreenRead> {
-  const text = await deps.ghostty.screen(terminalId);
-  return { text, topUnread: linesAboveScreen(text) > 0 };
 }
 
 /** What the terminal shows now; a terminal that cannot be read is never typed into. */
 async function screenOf(deps: ActionDeps, sessionId: string, placement: Placement): Promise<ScreenRead> {
   try {
-    if (placement.kind === "pane") return await paneScreen(paneTarget(deps, placement));
-    if (placement.kind === "ghostty") return await ghosttyScreen(deps, placement.terminalId);
+    const read = await readTerminal(terminalDeps(deps), placement);
+    if (read !== null) return read;
   } catch (error) {
     deps.log.warn("terminal_screen_unreadable", { sessionId, error: error instanceof Error ? error.message : String(error) });
     throw new FardeskError("conflict", `the screen of session ${sessionId} cannot be read, so nothing was typed: ${FIX_IT}`);
@@ -200,6 +168,17 @@ function markOf(handed: HandedOff, sessionId: string): QuestionMark {
 }
 
 /**
+ * True when a screen shows the open dialog of this question: with `labels` its options too. A single choice taller than a
+ * terminal that keeps no history is proven by the question's end and its options instead of its top (#254).
+ */
+function questionCheck(handed: HandedOff, mark: QuestionMark, labels?: readonly string[]): DialogCheck {
+  const { activity, shape } = handed;
+  const whole = activity.kind === "question" ? (activity.questions?.[0]?.text ?? activity.text) : "";
+  const tall = (screen: string): boolean => shape?.kind === "question" && tallQuestionShown(screen, whole, shape.labels);
+  return (screen) => questionDialogShown(screen, mark, labels) || tall(screen);
+}
+
+/**
  * A key goes into a terminal only while this is the session's one open request. With two open at once (parallel tool
  * calls, or requests brought back after a restart) the terminal shows one dialog, and the words of the other request
  * can stand above it: "1" could allow another command than the one the phone showed (security review of 2026-12-01).
@@ -248,8 +227,8 @@ function viaTerminal(broker: Broker, turns: Set<string>): (ids: RequestIds, viaB
 
 /** The screen and the keys of a terminal, for the plan dialog (#204). */
 function keyPadOf(deps: ActionDeps, sessionId: string, placement: Placement): KeyPad {
-  const { digit, enter, text, textAndEnter } = keysOf(deps, sessionId, placement);
-  return { read: async (): Promise<string> => (await screenOf(deps, sessionId, placement)).text, digit, enter, text, textAndEnter };
+  const { digit, enter, text } = keysOf(deps, sessionId, placement);
+  return { read: async (): Promise<string> => (await screenOf(deps, sessionId, placement)).text, digit, enter, text };
 }
 
 /** A plan that waits at the computer (#204): its dialog is read on the screen, the answer's option typed, then confirmed closed. */
@@ -293,7 +272,7 @@ async function chatOn(deps: ActionDeps, broker: Broker, { sessionId, handed }: A
   if (handed.activity.kind !== "question") throw new FardeskError("invalid_request", `request ${requestId} is a ${handed.activity.kind}, not a question`);
   requireOnlyOpenRequest(broker, sessionId);
   const mark = markOf(handed, sessionId);
-  await keyOnScreen(deps, sessionId, (screen) => questionDialogShown(screen, mark), { kind: "escape" });
+  await keyOnScreen(deps, sessionId, questionCheck(handed, mark), { kind: "escape" });
   broker.chatAtTerminal(sessionId, requestId, message);
   await requireClosed(deps, sessionId);
   if (message !== undefined) await typePrompt(deps, sessionId, message);
@@ -348,7 +327,7 @@ async function answerOn(deps: ActionDeps, broker: Broker, { sessionId, handed }:
   const key = questionKey(shape, option);
   requireOnlyOpenRequest(broker, sessionId);
   const mark = markOf(handed, sessionId);
-  await answerOnScreen(deps, sessionId, (screen) => questionDialogShown(screen, mark, shape.labels), key);
+  await answerOnScreen(deps, sessionId, questionCheck(handed, mark, shape.labels), key);
 }
 
 export function createTerminalAnswers(deps: ActionDeps, broker: Broker): TerminalAnswers {
@@ -381,5 +360,10 @@ function screenAccess(deps: ActionDeps, turns: Set<string>): ScreenAccess {
     },
     // A key into a dialog no request describes takes the same turn: never at once with an answer typed into that chat.
     press: async (sessionId, check, key) => inTurn(turns, sessionId, async () => keyOnScreen(deps, sessionId, check, key)),
+    pointer: async (sessionId, work) => inTurn(turns, sessionId, async () => {
+      const placement = await placementOf(deps, sessionId);
+      const { enter, move } = keysOf(deps, sessionId, placement);
+      await work({ read: async (): Promise<string> => (await screenOf(deps, sessionId, placement)).text, enter, move });
+    }),
   };
 }

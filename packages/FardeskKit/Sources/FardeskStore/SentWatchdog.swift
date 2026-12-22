@@ -42,10 +42,18 @@ extension Outbox {
     /// by the caller, `AppModel`, so it carries the retry that escapes the outbox, #552).
     @discardableResult
     mutating func failLostSent(for ref: SessionRef, chat status: SessionStatus?, now: Date = Date()) -> [UUID] {
-        let lost = messages.filter { $0.ref == ref && SentWatchdog.isLost($0, chat: status, now: now) }
+        let lost = messages.filter { $0.ref == ref && !$0.awaitsLook && SentWatchdog.isLost($0, chat: status, now: now) }
         for message in lost { set(message.id, .failed(SentWatchdog.reason)) }
         return lost.map(\.id)
     }
+
+    /// Its chat was read since the restart: the rules of `SentWatchdog` apply to it from here on.
+    mutating func noteLooked(_ id: UUID) {
+        guard let index = messages.firstIndex(where: { $0.id == id }) else { return }
+        messages[index].awaitsLook = false
+    }
+
+    var chatsAwaitingLook: Set<SessionRef> { Set(messages.filter { $0.awaitsLook && $0.state == .sent }.map(\.ref)) }
 
     mutating func noteWatchAsked(_ id: UUID, at date: Date) {
         guard let index = messages.firstIndex(where: { $0.id == id }) else { return }

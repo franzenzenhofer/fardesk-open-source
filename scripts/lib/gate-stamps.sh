@@ -10,13 +10,16 @@ GATE_ALWAYS_LANES="dry check-tree check-internal"
 # Lanes that need the private gate script; a checkout without it (the public copy) has only the others.
 GATE_PRIVATE_LANES="check-tree check-internal cross-version bats relay"
 
+# What judges every lane: the gate command and its helpers. Part of every hash (#502).
+GATE_COMMON_INPUTS="scripts/gates.sh scripts/lib/gate-stamps.sh scripts/lib/gate-locks.sh scripts/lib/gate-floors.sh deploy/delete-scratch.sh"
+
 # The one table. A directory counts with every file below it (not node_modules, dist, .build); a name may be a glob.
 gate_lane_inputs() {
   case "$1" in
     daemon-build) echo "daemon/fardeskd/src daemon/fardeskd/package.json daemon/fardeskd/package-lock.json daemon/fardeskd/tsconfig*.json" ;;
-    daemon) echo "daemon/fardeskd/src daemon/fardeskd/test daemon/fardeskd/scripts daemon/fardeskd/schema daemon/fardeskd/package.json daemon/fardeskd/package-lock.json daemon/fardeskd/tsconfig*.json daemon/fardeskd/vitest.config.ts daemon/fardeskd/eslint.config.* scripts/lib/gate-floors.sh" ;;
-    swift) echo "packages/FardeskKit daemon/fardeskd/src daemon/fardeskd/package.json daemon/fardeskd/package-lock.json scripts/swift-coverage.sh scripts/lib/gate-floors.sh scripts/lib/fardesk-env.sh" ;;
-    ats) echo "apps/Fardesk/project.yml apps/Fardesk/Config/WidgetsInfo.plist packages/FardeskKit daemon/fardeskd/src daemon/fardeskd/package.json scripts/check-ats.sh scripts/lib/ats-probe.swift" ;;
+    daemon) echo "daemon/fardeskd/src daemon/fardeskd/test daemon/fardeskd/scripts daemon/fardeskd/schema daemon/fardeskd/skills daemon/fardeskd/package.json daemon/fardeskd/package-lock.json daemon/fardeskd/tsconfig*.json daemon/fardeskd/vitest.config.ts daemon/fardeskd/eslint.config.* scripts/lib/gate-floors.sh" ;;
+    swift) echo "packages/FardeskKit daemon/fardeskd/src daemon/fardeskd/package.json daemon/fardeskd/package-lock.json daemon/fardeskd/test/fixtures scripts/swift-coverage.sh scripts/lib/gate-floors.sh scripts/lib/fardesk-env.sh" ;;
+    ats) echo "apps/Fardesk/project.yml apps/Fardesk/Config/WidgetsInfo.plist packages/FardeskKit daemon/fardeskd/src daemon/fardeskd/package.json scripts/check-ats.sh scripts/lib/ats-probe.swift scripts/lib/fardesk-env.sh" ;;
     cross-version) echo "daemon/fardeskd/src daemon/fardeskd/package.json daemon/fardeskd/package-lock.json packages/FardeskKit internal VERSION scripts/lib" ;;
     bats) echo "internal scripts deploy public VERSION .gitignore apps/Fardesk/Sources packages/FardeskKit/Sources" ;;
     # The relay Worker lives in the private part (its sources, tests and package files), plus the daemon files its wire check compares.
@@ -37,10 +40,11 @@ gate_lane_is_known() { case " $GATE_LANES " in *" $1 "*) return 0 ;; esac; retur
 gate_lane_is_private() { case " $GATE_PRIVATE_LANES " in *" $1 "*) return 0 ;; esac; return 1; }
 
 GATE_TOOLS=""
-# A new node, Swift or Xcode can change what a lane proves, so their versions are part of every hash.
+# A new node, npm, Swift or Xcode can change what a lane proves, so their versions are part of every hash.
 gate_tool_versions() {
   if [ -z "$GATE_TOOLS" ]; then
     GATE_TOOLS="node $(node --version 2> /dev/null || echo none)
+npm $(npm --version 2> /dev/null || echo none)
 swift $(swift --version 2>&1 | tr '\n' ' ' || true)
 xcodebuild $(xcodebuild -version 2>&1 | tr '\n' ' ' || true)"
   fi
@@ -55,7 +59,7 @@ gate_input_hash() {
     {
       cd "$ROOT" || exit 1
       gate_tool_versions
-      for spec in $(gate_lane_inputs "$lane"); do
+      for spec in $GATE_COMMON_INPUTS $(gate_lane_inputs "$lane"); do
         for file in $spec; do
           [ -e "$file" ] || continue
           find "$file" -type f -not -path '*/node_modules/*' -not -path '*/dist/*' -not -path '*/.build/*' -not -name .DS_Store || exit 1

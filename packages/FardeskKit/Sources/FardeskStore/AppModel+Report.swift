@@ -94,7 +94,7 @@ extension AppModel {
     @discardableResult
     public func reportFailure(_ failure: FailureContext) async -> FailureReportState? {
         guard let id = failure.failureId, failureReports.begin(id) else { return failureReports.state(of: failure.failureId) }
-        let state = await deliver(failure, tappedAt: Date(), kept: false)
+        guard let state = await deliver(failure, tappedAt: Date(), kept: false) else { return nil }
         // The alert closed with the tap: the list says what became of the report.
         if failure.surface == .alert { showNotice(reportNotice(state, machine: failure.machineName), in: .list) }
         return state
@@ -118,13 +118,15 @@ extension AppModel {
         let due = failureReports.kept.filter { !reportRoutes(for: $0.failure).isEmpty }
         guard !due.isEmpty else { return nil }
         sendingKeptReports = true
+        let login = loginLifetime
         return Task {
             for report in due {
-                guard let id = report.failure.failureId else { continue }
+                guard login == loginLifetime, let id = report.failure.failureId else { continue }
                 failureReports.resend(id)
                 _ = await deliver(report.failure, tappedAt: report.tappedAt, kept: true)
             }
-            sendingKeptReports = false
+            // The flag belongs to the login that set it: a later one may have a run of its own by now.
+            if login == loginLifetime { sendingKeptReports = false }
         }
     }
 
@@ -142,11 +144,15 @@ extension AppModel {
         }
     }
 
-    /// Tries each route in turn; when none takes it, the report is kept.
-    private func deliver(_ failure: FailureContext, tappedAt: Date, kept: Bool) async -> FailureReportState {
+    /// Tries each route in turn; when none takes it, the report is kept. Nil: the login or the computer of the report
+    /// was forgotten on the way, so nothing more is tried or written (#481).
+    private func deliver(_ failure: FailureContext, tappedAt: Date, kept: Bool) async -> FailureReportState? {
         guard let id = failure.failureId else { return .kept }
+        let askedFor = lifetime(of: failure.machineID)
         for route in reportRoutes(for: failure) {
-            guard let chat = await send(failure, via: route, tappedAt: tappedAt, kept: kept) else { continue }
+            let chat = await send(failure, via: route, tappedAt: tappedAt, kept: kept)
+            guard lifetime(of: failure.machineID) == askedFor else { return nil }
+            guard let chat else { continue }
             failureReports.reported(id, to: chat)
             saveFailureReports()
             return .reported(chat)
@@ -162,11 +168,13 @@ extension AppModel {
         let started = Date()
         let keptUntil = kept ? started : nil
         let identity = configuration.telemetryIdentity
+        let askedFor = lifetime(of: failure.machineID)
         do {
             switch route {
             case .coordinator(let machineID):
                 let text = FailureReportText.text(failure, forCoordinator: true, app: identity, tappedAt: tappedAt, keptUntil: keptUntil, initiator: initiator(for: failure.machineID))
                 let result = try await service(forMachine: machineID).askCoordinator(prompt: text)
+                guard lifetime(of: failure.machineID) == askedFor else { return nil }
                 if machineID == hubMachineID { noteCoordinatorStarted(result.sessionId) }
                 recordEvent("report", "report sent to the coordinator", machineID: machineID, since: started)
                 return SessionRef(machineID: machineID, sessionID: result.sessionId)
@@ -175,6 +183,7 @@ extension AppModel {
                 // The home folder: the failure may be the chat's own folder.
                 let request = NewSessionRequest(cwd: "~", prompt: text, worktree: false, model: nil)
                 let result = try await service(forMachine: machineID).newSession(request)
+                guard lifetime(of: failure.machineID) == askedFor else { return nil }
                 let helper = SessionRef(machineID: machineID, sessionID: result.sessionId)
                 _ = await label(.rename(FailureReportText.helperName(for: failure)), helper, notice: .failure(helper))
                 recordEvent("report", "report sent to a helper chat", machineID: machineID, since: started)
@@ -183,6 +192,7 @@ extension AppModel {
                 return nil
             }
         } catch {
+            guard lifetime(of: failure.machineID) == askedFor else { return nil }
             recordEvent("report", "report not sent (\(error.telemetryCode))", machineID: failure.machineID, since: started)
             return nil
         }

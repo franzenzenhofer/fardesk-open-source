@@ -32,6 +32,8 @@ import { createTerminalOpen, OPEN_TERMINAL_FEATURE } from "./service/terminalOpe
 import { newChatId, waitUntilListed } from "./service/newChat.js";
 import type { TerminalOpen } from "./service/terminalOpen.js";
 import type { TerminalDeps } from "./service/terminal.js";
+import { createStartingChats } from "./service/startingChats.js";
+import type { StartingChats } from "./service/startingChats.js";
 import { createTypableTrigger, createTypableWatch } from "./service/typable.js";
 import type { TypableWatch } from "./service/typable.js";
 
@@ -150,10 +152,10 @@ function ghosttyOf({ config, log, run }: AgentHost): Ghostty {
   return createGhostty({ stateDir: config.stateDir, osascriptBinary: config.osascriptBinary, run, log, cacheMs: GHOSTTY_CACHE_MS, timeoutMs: GHOSTTY_TIMEOUT_MS, now: Date.now, machineName: config.name });
 }
 
-type Wiring = { typablePids: Set<number>; shellChildren: Map<number, number>; owned: OwnedRunner };
+type Wiring = { typablePids: Set<number>; shellChildren: Map<number, number>; owned: OwnedRunner; starting: StartingChats };
 
 /** What the Claude source is told on top of the core's: which chats Fardesk runs, which terminals can be typed into. */
-function sourceOf(host: AgentHost, { typablePids, shellChildren, owned }: Wiring): ReturnType<typeof createClaudeSessionSource> {
+function sourceOf(host: AgentHost, { typablePids, shellChildren, owned, starting }: Wiring): ReturnType<typeof createClaudeSessionSource> {
   const { source } = host;
   return createClaudeSessionSource({
     ...source,
@@ -167,7 +169,7 @@ function sourceOf(host: AgentHost, { typablePids, shellChildren, owned }: Wiring
     onAnswerUnconfirmed: unlessOwned(owned, (id) => {
       for (const activity of host.requests.reopenUnconfirmed(id)) host.notifier.handOff(id, activity);
     }),
-  }, host.emit, { isGenuineProcess: host.options.isGenuineProcess ?? createClaudeProcessCheck() });
+  }, host.emit, { isGenuineProcess: host.options.isGenuineProcess ?? createClaudeProcessCheck(), startingChats: () => starting.list() });
 }
 
 /** Why Claude Code cannot start here ("Claude Code was not found on this computer"); nothing when it is found. Asked at every report: it can be installed or moved while the daemon runs. */
@@ -223,7 +225,8 @@ async function partsOf(host: AgentHost): Promise<Parts> {
     await owned.close();
     throw error;
   });
-  return { owned, typablePids: new Set<number>(), shellChildren: new Map<number, number>(), ghostty, terminalDeps: { tmuxBinary: config.tmuxBinary, run, runWithInput, ghostty, log }, placements, typable, answers, terminal, receiver };
+  const terminalDeps = { tmuxBinary: config.tmuxBinary, run, runWithInput, ghostty, log };
+  return { owned, typablePids: new Set<number>(), shellChildren: new Map<number, number>(), starting: createStartingChats(terminalDeps, config.claudeHomes), ghostty, terminalDeps, placements, typable, answers, terminal, receiver };
 }
 
 /** The typable watch needs the sessions, so it starts once the store lists them (ready); close stops it with the rest. */
@@ -231,7 +234,7 @@ function watchOf(host: AgentHost, parts: Parts, canOpen: boolean): { ready(): vo
   let watch: TypableWatch | null = null;
   return {
     ready(): void {
-      watch = createTypableWatch({ deps: parts.terminalDeps, store: host.sessions, typable: parts.typablePids, shellChildren: parts.shellChildren, placements: parts.placements, intervalMs: host.config.intervals.typablePollMs, now: Date.now });
+      watch = createTypableWatch({ deps: parts.terminalDeps, store: host.sessions, typable: parts.typablePids, shellChildren: parts.shellChildren, placements: parts.placements, starting: parts.starting, intervalMs: host.config.intervals.typablePollMs, now: Date.now });
       parts.typable.attach(watch);
       watch.refresh().catch((error: unknown) => { host.log.warn("typable_refresh_failed", { error: (error as Error).message }); });
       if (canOpen) probeAtStart(parts.ghostty, host.log);

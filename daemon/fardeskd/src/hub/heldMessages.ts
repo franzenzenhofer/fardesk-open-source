@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { HubMessageOutcome } from "../contract/schema.js";
 import { hubMessageOutcomeSchema } from "../contract/schema.js";
 import { readJsonState, writeJsonState } from "../core/jsonState.js";
-import { deliverySchema } from "./pendingDeliveries.js";
+import { deliverySchema, storedQueues, withMember } from "./pendingDeliveries.js";
 import { MS_PER_SECOND } from "../core/time.js";
 
 /** The request as the pending deliveries keep one (path, headers, body as text, handed to the member unchanged). */
@@ -98,8 +98,6 @@ function withoutDevices(byMember: ReadonlyMap<string, HeldMessage[]>, ends: read
 /** The ends of the last day: older ones are no longer read. */
 const freshEnds = (all: readonly End[], now: () => number): End[] => all.filter((end) => now() - Date.parse(end.at) <= END_KEPT_MS);
 
-const withMember = (byMember: ReadonlyMap<string, HeldMessage[]>, member: string, messages: HeldMessage[]): Map<string, HeldMessage[]> => new Map(byMember).set(member, messages);
-
 type Limits = { now: () => number; maxCount: number; maxBytes: number };
 
 const limitsOf = (options: HeldMessagesOptions): Limits => ({ now: options.now ?? Date.now, maxCount: options.maxPerMember ?? MAX_HELD_PER_MEMBER, maxBytes: options.maxBytesPerMember ?? MAX_HELD_BYTES_PER_MEMBER });
@@ -112,7 +110,7 @@ export function createHeldMessages(path: string, options: HeldMessagesOptions = 
   // Memory changes only after the file took the change: a failed write throws and leaves both as they were.
   const commit = (nextByMember: Map<string, HeldMessage[]>, nextEnds: readonly End[]): void => {
     const keptEnds = freshEnds(nextEnds, now).slice(-MAX_ENDS);
-    writeJsonState(path, { held: Object.fromEntries([...nextByMember].filter(([, kept]) => kept.length > 0)), ends: keptEnds });
+    writeJsonState(path, { held: storedQueues(nextByMember), ends: keptEnds });
     [byMember, ends] = [nextByMember, keptEnds];
   };
   return {

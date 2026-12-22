@@ -19,11 +19,11 @@ extension AppModel {
     /// goes to the resumed chat. A failed resume leaves the bubble in the chat as "Not sent" with Retry and answers
     /// `.sent` (the message is kept there, not in the composer). The result says which chat to show (`.cleared`) when it
     /// is another one than `ref`.
-    public func resumeAndSend(_ message: OutgoingMessage, in ref: SessionRef) async -> SubmitResult {
+    public func resumeAndSend(_ message: OutgoingMessage, in ref: SessionRef, from origin: MessageOrigin = .elsewhere) async -> SubmitResult {
         guard !message.isClearCommand, !message.isCompactCommand else { return await resumeThenSubmit(message, in: ref) }
         let now = Date()
         let id = outbox.add(message, to: ref, kind: .reply, at: now, knownRows: userRowIDs(in: ref, at: now))
-        outboxTook(ref)
+        outboxTook(ref, id, from: origin)
         outbox.set(id, .queued(waitingFor: PendingMessage.resumingChat))
         sendSignal += 1
         guard let resumed = await resumeForWaitingMessages(ref) else { return .sent }

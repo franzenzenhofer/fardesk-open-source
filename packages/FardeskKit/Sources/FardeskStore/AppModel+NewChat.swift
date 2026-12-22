@@ -43,6 +43,7 @@ extension AppModel {
     /// Starts (or starts again) the creation of a new chat; its messages that wait or failed go again behind it.
     func begin(_ ref: SessionRef, machineChatID: String) {
         guard let origin = newChatOrigins[ref] else { return }
+        unconfirmedStarts.remove(ref)
         newChatFailureContexts[ref] = nil
         if startsEmptyChat(on: ref.machineID, agent: origin.request.agent) {
             newChats[ref] = .creating
@@ -99,6 +100,9 @@ extension AppModel {
         let started = Date()
         defer { chatCreations[ref] = nil }
         do {
+            // On disk first: an app killed after the computer has the start must not ask it again (#478).
+            await outboxKeeper.writer.written()
+            guard chatCreations[ref] != nil else { return false }
             let result = try await service(forMachine: ref.machineID).newSession(request)
             guard chatCreations[ref] != nil else { return false }
             let chat = created(ref, as: result.sessionId, firstMessage: firstMessage)

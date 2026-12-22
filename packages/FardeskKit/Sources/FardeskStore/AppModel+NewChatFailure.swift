@@ -57,6 +57,7 @@ extension AppModel {
     /// Everything the app held for a new chat that is gone or moved to another id (not its messages). A chat that is
     /// closed takes its draft with it; one that moved took it along before.
     func dropPlaceholder(_ ref: SessionRef) {
+        unconfirmedStarts.remove(ref)
         newChats[ref] = nil
         newChatOrigins[ref] = nil
         newChatFailureContexts[ref] = nil

@@ -44,6 +44,7 @@ private final class FlakyHub: @unchecked Sendable {
 @MainActor
 struct HubGraceTests {
     private var machineID: UUID { HubIdentity.machineID(name: FlakyHub.machineName) }
+    private static let grace = AppModelConfiguration.defaultHubFailureGrace
 
     /// A model in hub mode against `hub`, with the hub's one machine online, then stopped so only manual polls run.
     private func model(_ hub: FlakyHub, _ sandbox: StoreSandbox, grace: TimeInterval) async throws -> AppModel {
@@ -70,7 +71,7 @@ struct HubGraceTests {
         let hub = try FlakyHub()
         defer { hub.stop() }
         try await StoreSandbox.with { sandbox in
-            let model = try await model(hub, sandbox, grace: 30)
+            let model = try await model(hub, sandbox, grace: Self.grace)
             hub.down = true
             for _ in 0..<3 { await model.pollHub() }
             #expect(try model.state.machine(id: machineID).isOnline, "the machine stays online during the grace")
@@ -81,22 +82,31 @@ struct HubGraceTests {
         }
     }
 
-    /// A model whose hub just went down, after one failed poll that starts a run with a 0.3 s grace.
+    /// A model whose hub just went down, after one failed poll that starts a run.
     private func withHubDown(_ body: @MainActor (FlakyHub, AppModel) async throws -> Void) async throws {
         let hub = try FlakyHub()
         defer { hub.stop() }
         try await StoreSandbox.with { sandbox in
-            let model = try await model(hub, sandbox, grace: 0.3)
+            let model = try await model(hub, sandbox, grace: Self.grace)
             hub.down = true
             await model.pollHub()
             try await body(hub, model)
         }
     }
 
+    /// Makes the run of failures older than the grace. Its age is set, not waited for: with a short real grace one slow
+    /// poll on a loaded machine was already past it.
+    private func outlastGrace(_ model: AppModel) throws {
+        let failures = try #require(model.hubFailureRun).failures
+        var run = HubFailureRun(startedAt: Date().addingTimeInterval(-Self.grace - 1))
+        for _ in 0..<failures { run.recordFailure() }
+        model.hubFailureRun = run
+    }
+
     @Test func aHubThatKeepsFailingPastTheGraceShowsTheBannerAndTheMachinesOffline() async throws {
         try await withHubDown { _, model in
             #expect(model.hubStatus == .reachable, "the first failure is inside the grace")
-            try await Task.sleep(for: .milliseconds(400))
+            try outlastGrace(model)
             await model.pollHub()
             #expect(model.hubStatus?.isUnreachable == true)
             #expect(model.hubBannerText?.hasPrefix("Could not reach the hub") == true)
@@ -109,13 +119,13 @@ struct HubGraceTests {
 
     @Test func anAnswerEndsTheRunSoTheNextFailureStartsTheGraceAgain() async throws {
         try await withHubDown { hub, model in
-            try await Task.sleep(for: .milliseconds(400))
+            try outlastGrace(model)
             hub.down = false
             await model.pollHub()
             #expect(model.hubFailureRun == nil && model.hubStatus == .reachable)
             hub.down = true
             await model.pollHub()
-            #expect(model.hubStatus == .reachable, "a new failure is a new run: 0.4 s of old failure does not count")
+            #expect(model.hubStatus == .reachable, "a new failure is a new run: the old failure does not count")
             #expect(try model.state.machine(id: machineID).isOnline)
             #expect(model.hubFailureRun?.failures == 1)
         }

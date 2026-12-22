@@ -37,10 +37,11 @@ struct ChatSearchResults: View {
 
     private var results: some View {
         List(selection: selection) {
+            if search.standing.needsRetry { Section { SearchRetryRow() } }
             ForEach(search.result?.sections ?? []) { section in
                 Section {
                     ForEach(section.hits) { hit in row(hit) }
-                    SearchMore(count: section.more)
+                    SearchMore(count: search.standing.needsRetry ? 0 : section.more)
                 } header: {
                     Text(section.kind.title).accessibilityIdentifier("search-section-\(section.kind.title.lowercased())")
                 }
@@ -122,6 +123,20 @@ struct SearchMore: View {
         if let text = SearchWords.more(count) {
             Text(text).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("search-more")
         }
+    }
+}
+
+/// What a result list says when its search failed or its index is behind, with the one way on: the feed opens the index
+/// again, hands it the chats and every field searches again.
+struct SearchRetryRow: View {
+    @Environment(\.searchFeed) private var feed
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(SearchWords.outOfDate).font(.body)
+            Button("Try again") { Task { await feed?.retry() } }.buttonStyle(.borderless).underline().foregroundStyle(.primary)
+        }
+        .accessibilityIdentifier("search-retry")
     }
 }
 

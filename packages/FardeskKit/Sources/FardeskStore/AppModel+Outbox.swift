@@ -18,12 +18,13 @@ extension AppModel {
     }
 
     /// Queues the message (it shows at once), then sends it in the background. `/clear` alone runs the clear route.
-    public func submit(_ message: OutgoingMessage, to ref: SessionRef) async -> SubmitResult {
+    /// The composer says so (`from`): only its message takes the draft of the chat along.
+    public func submit(_ message: OutgoingMessage, to ref: SessionRef, from origin: MessageOrigin = .elsewhere) async -> SubmitResult {
         guard !message.isClearCommand else { return await clearTyped(ref) }
         guard !message.isCompactCommand else { return await compact(ref).map(SubmitResult.cleared) ?? .failed }
         let now = Date()
         let id = outbox.add(message, to: ref, kind: .reply, at: now, knownRows: userRowIDs(in: ref, at: now))
-        outboxTook(ref)
+        outboxTook(ref, id, from: origin)
         sendSignal += 1
         // Typed while a /clear of this chat runs: it belongs to the new conversation, which has no id yet (#246).
         if clearingChats.contains(ref) {
@@ -60,10 +61,10 @@ extension AppModel {
     }
 
     /// The first message of the coordinator, with its pictures, files and recording like every other chat's message.
-    public func askCoordinatorQueued(_ message: OutgoingMessage, on machineID: UUID) {
+    public func askCoordinatorQueued(_ message: OutgoingMessage, on machineID: UUID, from origin: MessageOrigin = .elsewhere) {
         let ref = SessionRef.pendingCoordinator(on: machineID)
         let id = outbox.add(message, to: ref, kind: .coordinator, at: Date())
-        outboxTook(ref)
+        outboxTook(ref, id, from: origin)
         sendSignal += 1
         enqueueDelivery(id)
     }
@@ -115,7 +116,7 @@ extension AppModel {
     nonisolated static let waitingForAnswer = "your answer"
 
     /// True while the session waits on a request the phone can answer. A question open only at the computer is not
-    /// one: nothing on the phone ends that wait, so a message is never held for it (the daemon refuses it with the reason).
+    /// one: nothing on the phone ends that wait, so a message is never held for it (the daemon refuses it; it then waits as not ready, `isNotReadyYet`).
     func awaitsPhoneAnswer(_ ref: SessionRef) -> Bool {
         guard let session = session(ref), session.status == .waiting else { return false }
         return session.waitingFor?.phoneCanAnswer ?? false
@@ -250,7 +251,7 @@ extension AppModel {
             return try await startCoordinator(pending)
         case .reply:
             let result = try await upload(
-                pending.messageToUpload, with: service(forMachine: pending.ref.machineID), to: pending.ref.sessionID,
+                pending.messageToUpload, with: service(forMachine: pending.ref.machineID), to: pending.ref,
                 clientMessageId: pending.clientMessageId, progressOf: pending.id
             )
             return (nil, result.isQueued, result.heldOnHub?.hub)
@@ -276,7 +277,7 @@ extension AppModel {
         guard !pending.message.attachments.isEmpty else { return (real, false, nil) }
         outbox.markAsked(pending.id, session: real)
         let result = try await upload(
-            pending.message.attachmentsOnly, with: service(forMachine: real.machineID), to: real.sessionID,
+            pending.message.attachmentsOnly, with: service(forMachine: real.machineID), to: real,
             clientMessageId: pending.clientMessageId, progressOf: pending.id
         )
         return (nil, result.isQueued, result.heldOnHub?.hub)

@@ -21,11 +21,12 @@ extension AppModel {
     private func fetchOlder(_ ref: SessionRef, origin: CallOrigin, notice: CallNotice) async -> Bool {
         let id = ref.sessionID
         guard let cursor = feeds.feed(for: ref).nextBefore else { return false }
+        let askedFor = lifetime(of: ref.machineID)
         guard let page = await perform(
             on: ref.machineID, action: "load older activity", origin: origin, notice: notice,
             again: { [weak self] in await self?.loadOlder(ref) },
             { try await $0.activity(sessionID: id, before: cursor, limit: nil) }
-        ) else { return false }
+        ), lifetime(of: ref.machineID) == askedFor else { return false }
         feeds.prepend(page: page, to: ref)
         return true
     }

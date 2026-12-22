@@ -108,6 +108,17 @@ public struct OfflineCache: Sendable {
 
     public var exists: Bool { FileManager.default.fileExists(atPath: directory.path) }
 
+    /// Deletes what the computers can send again: every machine snapshot and cached chat. The reports kept for later
+    /// delivery and the Coordinator's id and read mark stay.
+    public func removeChatData() throws {
+        guard exists else { return }
+        let snapshots = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" && UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil }
+        for target in snapshots + [feedsRoot] where FileManager.default.fileExists(atPath: target.path) {
+            try FileManager.default.removeItem(at: target)
+        }
+    }
+
     /// Deletes the whole cache directory (a missing directory is fine).
     public func removeAll() throws {
         guard exists else { return }

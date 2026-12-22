@@ -58,3 +58,26 @@ numbers) and `dialog-trust-folder.txt` (the folder trust question; the folder wr
 
 - `plan-tall-history.txt`: a plan of 80 lines. `plan-tall-fullscreen.txt`: the fullscreen renderer draws the plan in a
   box that scrolls on its own ("↓"), so the dialog's top stays on the screen.
+
+Captured from Claude Code 2.1.355 (haiku, hooks off, only the folder's own settings) in a throw-away folder, in a pane
+of 80 x 24; the folder is written as `~/projects/kettle`, the account as `Claude API`, the plan file's line as above.
+
+- `permission-websearch.txt`, `-allowed-domains`, `-blocked-domains`: the WebSearch dialog, without and with a domain
+  filter. `permission-webfetch.txt`: a fetch asked by an agent of the chat.
+- `permission-skill.txt`, `permission-skill-args.txt`: a project skill with `allowed-tools`, without and with arguments:
+  the dialog is the same, the arguments are not shown.
+- `permission-mcp*.txt`: one tool of an MCP server named `kettle`: short values, a long value (drawn behind "│ ", without
+  quotes), real booleans, lists and an object, and a value of 40 lines (`-tall-screen` the pane, `-tall-history` with
+  the history above it).
+- `plan-change-field-fullscreen.txt`: the plan dialog's "Tell Claude what to change" open and empty.
+- `plan-paste-*.txt`: after `tmux paste-buffer -p` into that field: one line, 600, 3,000 and 12,000 characters (`-history`:
+  with the history above the pane) and six lines. Claude Code 2.1.355 collapses none of them. `-fullscreen`: the
+  fullscreen renderer, where a very long change pushes the plan and the bottom of the dialog off the screen.
+- `question-tall-cut-1.txt`, `-2`, `-3` (all named `-2.1.355`): a question longer than the pane: "↑ N more lines" stands
+  above the footer; the top rule, then the title, then the empty line below it are gone. `question-tall-one-line`: a
+  question of one line has no "│ " frame. `question-tall-free-text`: the pointer on the free text option, whose footer
+  says "enter to submit" (a number would be typed as text there).
+- `question-options-hidden.txt`, `-narrow` (`-2.1.355`): options that do not fit are left out, "↓ N more" counts them and
+  the free text option. A number key chooses a left out option too.
+- `dialog-trust-folder-2.1.355.txt`, `-narrow`: the folder trust question of 2.1.355: "No, exit" is marked first, small
+  letters in the footer, and Claude Code has written no state file yet. The folder is written as in the older capture.

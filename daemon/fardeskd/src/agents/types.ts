@@ -226,19 +226,28 @@ export type AgentRuntime = {
   close(): Promise<void>;
 };
 
+/** One fact of `fardeskd status`: its line, whether it is as it should be, and what to do when it is not. */
+export type StatusItem = { area: string; line: string; ok: boolean; fix: string | null };
+
 /** The `fardeskd` commands that belong to one agent, and what `status` says about it. */
 export type AgentCli = {
   commands: Record<string, (context: CommandContext) => number | Promise<number>>;
   /** The usage lines of those commands, as in `fardeskd --help`. */
   usage: readonly string[];
-  /** Writes the lines this agent adds to `fardeskd status`. */
-  status?(context: CommandContext, config: Config): Promise<void>;
+  /** What this agent adds to `fardeskd status`. */
+  status?(context: CommandContext, config: Config): Promise<StatusItem[]>;
   /** `fardeskd uninstall`: what this agent changed outside Fardesk's own folders (hooks, settings), found and undone. */
   uninstall?(scope: UninstallScope): UninstallItem[];
 };
 
 export type AgentAdapter = {
   descriptor: AgentDescriptor;
+  /** The environment variable in which this agent names the running chat to every command it starts. */
+  sessionVariable: string;
+  /** The skills folders this agent reads on this computer, of the homes that exist; `config` null: it cannot be read (uninstall). */
+  skillFolders(config: Config | null, home: string): string[];
+  /** Why a command cannot reach the daemon from inside this agent's own sandbox, in plain words with the way out; null when nothing blocks it. */
+  blockedNetwork?(env: NodeJS.ProcessEnv): string | null;
   /** Commands of the command line that only make sense for this agent (its hooks, its homes). */
   cli?: AgentCli;
   /** `agents.<id>` in config.json; legacy keys are mapped by the adapter. */

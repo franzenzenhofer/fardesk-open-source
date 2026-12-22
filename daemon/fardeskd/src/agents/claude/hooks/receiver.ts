@@ -8,6 +8,8 @@ import { parseHookPayload } from "./payload.js";
 import type { HookEvent } from "./payload.js";
 
 export const MAX_BODY_BYTES = 5 * 1024 * 1024;
+/** The longest path `curl --unix-socket` connects to: `sun_path` without its closing zero byte. */
+export const MAX_SOCKET_PATH_BYTES = process.platform === "darwin" ? 103 : 107;
 const SOCKET_MODE = 0o600;
 const DIR_MODE = 0o700;
 const HOOK_PATH = "/hook";
@@ -102,8 +104,16 @@ async function listen(server: Server, socketPath: string): Promise<void> {
   });
 }
 
+/** Node 26.15 and newer listen on longer paths too; the hooks' curl does not, and a hook that cannot connect says nothing. */
+function assertReachable(socketPath: string): void {
+  const bytes = Buffer.byteLength(socketPath);
+  if (bytes <= MAX_SOCKET_PATH_BYTES) return;
+  throw new Error(`The path of the hook socket is too long (${bytes} bytes, at most ${MAX_SOCKET_PATH_BYTES}): ${socketPath}. Set "stateDir" to a folder with a shorter path.`);
+}
+
 export async function createHookReceiver(deps: HookReceiverDeps): Promise<HookReceiver> {
   const { socketPath } = deps;
+  assertReachable(socketPath);
   mkdirSync(dirname(socketPath), { recursive: true, mode: DIR_MODE });
   chmodSync(dirname(socketPath), DIR_MODE);
   rmSync(socketPath, { force: true });

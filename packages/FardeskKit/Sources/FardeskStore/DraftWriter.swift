@@ -33,10 +33,6 @@ public final class KeptFilesWriter<Index: KeptIndex>: Sendable {
         var frozen = false
         /// The last write failed: the next tries are not reported again until one works.
         var failing = false
-        /// Holds that are not released yet (`hold`): no write goes while there is one.
-        var holds = 0
-        /// Counts the wipes: a hold from before one ended with it.
-        var wipes = 0
     }
 
     /// A file the index names is neither on disk nor among the bytes handed over: the index is not written.
@@ -49,13 +45,19 @@ public final class KeptFilesWriter<Index: KeptIndex>: Sendable {
     /// What is kept, in the words of a failure report ("drafts", "outbox").
     private let noun: String
     private let onFailure: @Sendable (String, any Error) -> Void
+    private let onWritten: @Sendable (Index) -> Void
     private let queue: DispatchQueue
     private let state = Mutex(State())
 
-    public init(files: (any DraftFiles)?, noun: String, onFailure: @escaping @Sendable (String, any Error) -> Void = { _, _ in }) {
+    /// `onWritten`: told on the writer queue about every index that is on disk now, never about a failed write.
+    public init(
+        files: (any DraftFiles)?, noun: String, onFailure: @escaping @Sendable (String, any Error) -> Void = { _, _ in },
+        onWritten: @escaping @Sendable (Index) -> Void = { _ in }
+    ) {
         self.files = files
         self.noun = noun
         self.onFailure = onFailure
+        self.onWritten = onWritten
         queue = DispatchQueue(label: "fardesk.\(noun)-writer", qos: .utility)
     }
 
@@ -74,32 +76,10 @@ public final class KeptFilesWriter<Index: KeptIndex>: Sendable {
         queue.async { self.writePending() }
     }
 
-    /// Runs `then` on the writer queue once every save queued before this call was written (or its failure reported),
-    /// without blocking the caller: the drafts wait with a sent draft until its message is down (CXA-7).
-    func whenWritten(_ then: @escaping @Sendable () -> Void) {
-        queue.async {
-            self.writePending()
-            then()
-        }
-    }
-
-    /// Holds every write, the queued ones too, until `release` gets what this returns: a sent draft stays on disk until
-    /// its message is in the kept outbox (CXA-7).
-    func hold() -> Int {
-        state.withLock { state in
-            state.holds += 1
-            return state.wipes
-        }
-    }
-
-    /// Ends a hold from `hold`; when it was the last, what it held is written now. A hold from before a wipe ended with it.
-    func release(_ hold: Int) {
-        let resume = state.withLock { state -> Bool in
-            guard state.wipes == hold, state.holds > 0 else { return false }
-            state.holds -= 1
-            return state.holds == 0 && state.pending != nil
-        }
-        if resume { queue.async { self.writePending() } }
+    /// Returns, without blocking the caller's thread, once every save queued before this call was written or its failure
+    /// reported: what has to be on disk before a call that must not be repeated (#478).
+    func written() async {
+        await onQueue { self.writePending() }
     }
 
     /// Returns when every queued write is on disk. It blocks the caller: tests and the move to the background use it.
@@ -110,7 +90,7 @@ public final class KeptFilesWriter<Index: KeptIndex>: Sendable {
     /// Drops what is pending, then deletes every kept file and the index, on the writer queue: no write can come after it.
     func wipe() {
         queue.sync {
-            state.withLock { $0 = State(writes: $0.writes, wipes: $0.wipes + 1) }
+            state.withLock { $0 = State(writes: $0.writes) }
             do { try files?.removeAll() } catch { onFailure("clear the \(noun)", error) }
         }
     }
@@ -157,8 +137,7 @@ public final class KeptFilesWriter<Index: KeptIndex>: Sendable {
 
     private func writePending() {
         guard let files, let pending = state.withLock({ state in
-            // A held write stays pending: `release` writes it.
-            let blocked = state.frozen || state.holds > 0
+            let blocked = state.frozen
             defer { if !blocked { state.pending = nil } }
             return blocked ? nil : state.pending
         }) else { return }
@@ -169,6 +148,7 @@ public final class KeptFilesWriter<Index: KeptIndex>: Sendable {
                 $0.writes += 1
                 $0.failing = false
             }
+            onWritten(pending.index)
         } catch {
             if !keepAfterFailure(pending) { onFailure("keep the \(noun)", error) }
         }

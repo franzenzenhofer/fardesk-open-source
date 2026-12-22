@@ -27,14 +27,15 @@ function newestPerSession(refs: readonly TranscriptRef[]): Map<string, Transcrip
 }
 
 /** Where Claude Code writes the transcript of a session started in this folder. */
-function expectedDir({ process, home }: HomedProcess): string {
-  return join(projectsDirOf(home), encodeProjectDir(process.cwd));
+function expectedDir(home: string, cwd: string): string {
+  return join(projectsDirOf(home), encodeProjectDir(cwd));
 }
 
 /** Looks again at the file of one live session: the one already known, else where a new session writes it. */
 function lookAgain(state: State, sessionId: string, live: HomedProcess): void {
   const known = state.byId.get(sessionId);
-  const ref = describeTranscript(known?.home ?? live.home, known?.projectDir ?? expectedDir(live), `${sessionId}.jsonl`);
+  const home = known?.home ?? live.home;
+  const ref = home === null ? null : describeTranscript(home, known?.projectDir ?? expectedDir(home, live.process.cwd), `${sessionId}.jsonl`);
   if (ref === null) state.byId.delete(sessionId);
   else state.byId.set(sessionId, ref);
 }

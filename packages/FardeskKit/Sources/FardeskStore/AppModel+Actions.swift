@@ -53,8 +53,10 @@ extension AppModel {
     public func openSession(_ ref: SessionRef) async {
         let id = ref.sessionID
         let opened = Date()
+        // What this open reads is for this machine as it is now; forgotten meanwhile, nothing of it is applied (#483).
+        let askedFor = lifetime(of: ref.machineID)
         // A chat this app is creating has no rows to load until the machine has it; a failed one shows why in its feed.
-        guard await chatExists(ref) else { return }
+        guard await chatExists(ref), lifetime(of: ref.machineID) == askedFor else { return }
         trimFeeds(opening: ref)
         let readAt = feedGeneration(ref)
         let inMemory = feeds.showsHistory(ref)
@@ -65,12 +67,15 @@ extension AppModel {
             { try await $0.activity(sessionID: id, before: nil, limit: limit) }
         )
         await restored
+        guard lifetime(of: ref.machineID) == askedFor else { return }
         let hasCache = !feeds.feed(for: ref).activities.isEmpty
         if hasCache { recordEvent("session.open", "cache hit, content shown", machineID: ref.machineID, sessionID: id, since: opened) }
         // A chat this app just created is a normal, empty chat: no loading card ("Loaded 0 rows") in its feed.
         let quiet = hasCache || newChats[ref] != nil
         let step = quiet ? nil : beginStep(ref, "\(Self.loadingStepPrefix) \(limit) rows from \(machineName(ref.machineID))...")
-        guard let page = await fetched else {
+        let answer = await fetched
+        guard lifetime(of: ref.machineID) == askedFor else { return }
+        guard let page = answer else {
             // A cancelled open (the screen went away or opened again) is no failure: the next open says what happens.
             guard let step else { return }
             if Task.isCancelled { return dropStep(ref, step) }
@@ -117,18 +122,20 @@ extension AppModel {
     /// Uploads the attachments to the session's machine, then sends the text with their ids.
     @discardableResult
     public func send(_ message: OutgoingMessage, to ref: SessionRef) async -> Bool {
-        let id = ref.sessionID
         let action = message.attachments.isEmpty ? "send the message" : "send the message with its attachments"
-        return await perform(on: ref.machineID, action: action, notice: .failure(ref)) { [self] in try await upload(message, with: $0, to: id) } != nil
+        return await perform(on: ref.machineID, action: action, notice: .failure(ref)) { [self] in try await upload(message, with: $0, to: ref) } != nil
     }
 
     /// Uploads the attachments, then sends the text with their ids.
     /// `clientMessageId` is the outbox item's id: it stays the same on every resend. `progressOf`: the outbox message whose
     /// upload ring shows the bytes sent; it ends before the text goes, so a cancel never reaches the text.
     func upload(
-        _ message: OutgoingMessage, with api: any FardeskService, to sessionID: String, clientMessageId: String? = nil,
+        _ message: OutgoingMessage, with api: any FardeskService, to ref: SessionRef, clientMessageId: String? = nil,
         progressOf pendingID: UUID? = nil
     ) async throws -> MessageResult {
+        let sessionID = ref.sessionID
+        // `api` holds its token: only this stops the text of a machine or login forgotten during the upload (#480).
+        let askedFor = lifetime(of: ref.machineID)
         let files = try message.attachments.map { (attachment: $0, data: try $0.bytes()) }
         let ring = files.isEmpty ? nil : pendingID
         if let ring { uploads.begin(ring, total: files.reduce(0) { $0 + Int64($1.data.count) }) }
@@ -150,6 +157,7 @@ extension AppModel {
         if let ring { uploads.end(ring) }
         // Cancel came while the last file finished: the text stays here.
         try Task.checkCancellation()
+        guard lifetime(of: ref.machineID) == askedFor else { throw CancellationError() }
         if let ring { outbox.textGoes(ring) }
         return try await api.message(
             sessionID: sessionID, text: message.textToSend, attachments: ids.isEmpty ? nil : ids, clientMessageId: clientMessageId

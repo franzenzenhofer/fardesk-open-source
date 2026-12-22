@@ -126,6 +126,10 @@ export type Services = RequestAnswers & ScreenDialogServices & FailureServices &
   searchFolders(query: string, limit: number): FolderSearch;
   /** Pushes a "done" notification that opens `sessionId` to every registered device; resolves to how many accepted it. */
   notifyPhone(sessionId: string, title: string, body: string): Promise<number>;
+  /** The same for a note an agent sends (`fardeskd notify`): only to the phones that want to hear of finished chats. */
+  sendNote(sessionId: string, title: string, body: string): Promise<number>;
+  /** Whether a push of this machine shows its words: `push.content` "full", or the relay, whose texts are encrypted for the phone. */
+  pushShowsText(): boolean;
   /** A notice about a chat of another machine to every registered device (the hub: a kept message was refused, #261). */
   noticePhone(notice: MachineNotice): Promise<number>;
   /** `from`: who sent it, see `MessageFrom`. */

@@ -35,14 +35,7 @@ public struct SharedKeychainItem: Sendable {
     /// The stored data; nil when there is no item. Throws when there is one that cannot be read (the phone was not
     /// unlocked since it started, a keychain error): the caller decides what an unreadable item means.
     public func read() throws -> Data? {
-        var lookup = query
-        lookup[kSecReturnData as String] = true
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(lookup as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess else { throw KeychainStatusError(status: status) }
-        guard let data = result as? Data else { throw KeychainStatusError(status: errSecDecode) }
-        return data
+        try KeychainRead.data(query)
     }
 
     public func write(_ data: Data) throws {
@@ -52,6 +45,26 @@ public struct SharedKeychainItem: Sendable {
 
     public func remove() {
         SecItemDelete(query as CFDictionary)
+    }
+}
+
+/// The one way the app reads a single generic password.
+public enum KeychainRead {
+    /// The data of the item `match` names; nil only when there is no such item. Throws `KeychainStatusError`.
+    public static func data(_ match: [String: Any]) throws -> Data? {
+        var lookup = match
+        lookup[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(lookup as CFDictionary, &result)
+        return try decode(status: status, result: result)
+    }
+
+    /// What the keychain's answer means: a success without data is an error, never a missing item.
+    public static func decode(status: OSStatus, result: CFTypeRef?) throws -> Data? {
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw KeychainStatusError(status: status) }
+        guard let data = result as? Data else { throw KeychainStatusError(status: errSecDecode) }
+        return data
     }
 }
 

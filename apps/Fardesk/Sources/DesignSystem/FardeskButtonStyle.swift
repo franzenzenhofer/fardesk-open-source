@@ -72,28 +72,63 @@ private struct FardeskButtonBody: View {
     }
 }
 
-/// A button that floats over tappable content (New over the chat list, #215): the whole capsule is the button. Its
-/// padding, size, glass and tap shape are part of the button itself, never put around it from outside, and the tap
-/// area reaches `reach` beyond the capsule, so a thumb on the rim never opens the row behind it.
+/// A button that floats over tappable content (#215): New over the chat list, "3 new" over a chat. The whole capsule is
+/// the button. Its padding, size, fill, rim and tap shape are part of the button itself, never put around it from
+/// outside, and the tap area reaches `reach` beyond the capsule, so a thumb on the rim never opens the row behind it.
+///
+/// The fill is opaque, white on light and black on dark: coloured chat pictures scroll by underneath, and only an opaque
+/// fill keeps the words readable over all of them. The rim alone separates the button from the rows, so there is no
+/// shadow and no glass to draw on every frame of a scroll.
 struct FloatingButtonStyle: ButtonStyle {
-    static let minHeight: CGFloat = 56
-    static let minWidth: CGFloat = 112
     static let reach: CGFloat = 8
+
+    /// The two sizes of the family.
+    enum Prominence {
+        /// New: the one thing to start from this list.
+        case main
+        /// "3 new": a way to the end of the chat, quieter than what one reads.
+        case minor
+
+        var font: Font { self == .main ? .headline : .callout.weight(.semibold) }
+        var rim: CGFloat { self == .main ? 2 : 1.5 }
+        var minWidth: CGFloat? { self == .main ? 112 : nil }
+        var minHeight: CGFloat { self == .main ? 56 : 36 }
+        var padding: EdgeInsets {
+            self == .main ? EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20) : EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16)
+        }
+    }
+
+    let prominence: Prominence
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.headline)
-            .padding(.horizontal, 20)
-            .frame(minWidth: Self.minWidth, minHeight: Self.minHeight)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .pressLook(configuration.isPressed)
+            .font(prominence.font)
+            .padding(prominence.padding)
+            .frame(minWidth: prominence.minWidth, minHeight: prominence.minHeight)
+            .foregroundStyle(ink)
+            .background(fill(pressed: configuration.isPressed), in: .capsule)
+            .overlay { Capsule().strokeBorder(ink, lineWidth: prominence.rim).allowsHitTesting(false) }
+            // First the reach, then the tap shape: so the shape holds the rim and the space around it.
             .padding(Self.reach)
             .contentShape(.capsule)
+    }
+
+    private var ink: Color { (scheme == .dark ? Color.white : .black).opacity(isEnabled ? 1 : 0.55) }
+
+    /// Grey under the finger instead of a fade: the rows behind stay covered.
+    private func fill(pressed: Bool) -> Color {
+        switch scheme {
+        case .dark: pressed ? Color(white: 0.18) : .black
+        default: pressed ? Color(white: 0.85) : .white
+        }
     }
 }
 
 extension ButtonStyle where Self == FloatingButtonStyle {
-    static var fardeskFloating: FloatingButtonStyle { FloatingButtonStyle() }
+    static var fardeskFloating: FloatingButtonStyle { FloatingButtonStyle(prominence: .main) }
+    static var fardeskFloatingMinor: FloatingButtonStyle { FloatingButtonStyle(prominence: .minor) }
 }
 
 extension ButtonStyle where Self == FardeskButtonStyle {

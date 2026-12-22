@@ -242,6 +242,16 @@ struct CardFaceTests {
         #expect(face.notes == [CardWords.fixItAsksHere])
     }
 
+    /// Claude Code asks this before the chat exists: there is nothing to take over, its two choices are the way on.
+    @Test func theTrustQuestionOfAChatThatHasNotStartedOffersItsChoicesAndNoTakeOver() throws {
+        let starting = try session("waitingTerminal", replyMode: "takeover", ["capabilities": ["list", "read", "live"]])
+        let card = try #require(AttentionCard.resolve(session: starting, feedShowsRequest: false))
+        let face = CardFace.attention(card, session: starting, screen: try screen("trustFolder"))
+        #expect(face.buttons.map(\.title).prefix(2) == ["1. No, exit", "2. Yes, I trust this folder"])
+        #expect(face.notes.isEmpty)
+        #expect(ComposerMode(session: starting) == .readOnly(reason: "The chat starts once its question is answered"))
+    }
+
     @Test func aCutDialogSaysSo() throws {
         let face = try screenFace("cut")
         #expect(face.notes == [CardWords.shownCut, CardWords.fixItAsksHere])
@@ -288,7 +298,7 @@ struct CardFaceTests {
             for replyMode in ["composer", "takeover"] { faces.append(try attention("waitingPermission", replyMode: replyMode, ["waitingFor": reason])) }
         }
         faces.append(try attention("workingStalled"))
-        for name in ["choices", "wordsOnly", "cut", "none"] {
+        for name in ["choices", "trustFolder", "wordsOnly", "cut", "none"] {
             for replyMode in ["composer", "takeover"] { faces.append(try screenFace(name, replyMode: replyMode)) }
         }
         return faces

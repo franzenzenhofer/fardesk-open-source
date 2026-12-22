@@ -1,0 +1,24 @@
+   │ cup 29 waits on the tray for the meeting
+   │ cup 30 waits on the tray for the meeting
+   │ cup 31 waits on the tray for the meeting
+   │ cup 32 waits on the tray for the meeting
+   │ cup 33 waits on the tray for the meeting
+   │ cup 34 waits on the tray for the meeting
+   │ cup 35 waits on the tray for the meeting
+   │ cup 36 waits on the tray for the meeting
+   │ cup 37 waits on the tray for the meeting
+   │ cup 38 waits on the tray for the meeting
+   │ cup 39 waits on the tray for the meeting
+   │ cup 40 waits on the tray for the meeting
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ About the kettle — Boil Water Tool:
+ │ Boil water in the kettle.
+
+ │ This tool: kettle — Boil Water
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for this tool in this project
+   3. No
+ ↑ 34 more lines
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+

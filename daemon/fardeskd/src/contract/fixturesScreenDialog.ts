@@ -5,6 +5,7 @@ import type { FixtureCases } from "./fixtureTypes.js";
 // Ids are SHA-256 hex; written as repeats so no 64-sign key-like string stands in the source.
 const PICKER_ID = "3d9a5e1c".repeat(8);
 const NOTICE_ID = "7c1e4a90".repeat(8);
+const TRUST_ID = "5b2f8d06".repeat(8);
 
 export const screenDialogResultFixtures: FixtureCases<"ScreenDialogResult"> = {
   choices: {
@@ -28,15 +29,21 @@ export const screenDialogResultFixtures: FixtureCases<"ScreenDialogResult"> = {
       readAt: "2026-12-02T09:40:12.000Z",
     },
   },
-  wordsOnly: {
+  /** Options without numbers: counted from the top, chosen by moving the pointer. A chat that waits before it exists. */
+  trustFolder: {
     shown: true,
     dialog: {
-      id: NOTICE_ID,
-      text: "Accessing workspace:\n\n/Users/dev/projects/kettle\n\n❯ No, exit\n  Yes, I trust this folder\n\nEnter to confirm · Esc to cancel",
-      choices: [],
+      id: TRUST_ID,
+      text: "Trust this folder?\n\n/Users/dev/projects/kettle\n\nFiles here can run code without asking. Learn more\n\n❯ No, exit\n  Yes, I trust this folder\n\nenter to confirm · esc to cancel",
+      choices: [{ digit: "1", label: "No, exit" }, { digit: "2", label: "Yes, I trust this folder" }],
       cut: false,
-      readAt: "2026-12-02T09:41:00.000Z",
+      readAt: "2026-12-22T16:05:00.000Z",
     },
+  },
+  /** Nothing to choose between: its words, no choices. */
+  wordsOnly: {
+    shown: true,
+    dialog: { id: NOTICE_ID, text: "Setup notes\n\nThe tool server kettle needs a restart.\n\nEsc to cancel", choices: [], cut: false, readAt: "2026-12-02T09:41:00.000Z" },
   },
   /** Longer than the daemon shows whole: the start of its words, no choices. */
   cut: {

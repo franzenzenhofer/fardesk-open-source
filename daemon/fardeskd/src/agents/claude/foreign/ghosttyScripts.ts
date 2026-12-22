@@ -33,6 +33,17 @@ export const TYPE_SCRIPT = `on run argv
 end run
 `;
 
+/** argv: text, terminal id. Puts the text in as a paste, without Enter: it is sent only after the screen showed it. */
+export const PASTE_SCRIPT = `on run argv
+  set theText to item 1 of argv
+  set terminalId to item 2 of argv
+  tell application "Ghostty"
+    set theTerminal to first terminal whose id is terminalId
+    input text theText to theTerminal
+  end tell
+end run
+`;
+
 /** argv: terminal id. Presses Escape in that terminal: closes a Claude Code dialog without choosing an option. */
 export const ESCAPE_SCRIPT = `on run argv
   set terminalId to item 1 of argv
@@ -160,7 +171,7 @@ export const OPEN_SCRIPT = `on run argv
 end run
 `;
 
-export const SCRIPTS = { list: LIST_SCRIPT, type: TYPE_SCRIPT, escape: ESCAPE_SCRIPT, press: PRESS_SCRIPT, screen: SCREEN_SCRIPT, close: CLOSE_SCRIPT, open: OPEN_SCRIPT } as const;
+export const SCRIPTS = { list: LIST_SCRIPT, type: TYPE_SCRIPT, paste: PASTE_SCRIPT, escape: ESCAPE_SCRIPT, press: PRESS_SCRIPT, screen: SCREEN_SCRIPT, close: CLOSE_SCRIPT, open: OPEN_SCRIPT } as const;
 export type ScriptName = keyof typeof SCRIPTS;
 
 function sameContent(path: string, content: string): boolean {

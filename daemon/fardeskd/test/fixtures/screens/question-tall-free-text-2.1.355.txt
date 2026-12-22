@@ -1,0 +1,29 @@
+  Ask · Direction
+
+  Which compass direction do you want the climate described for?
+    1. North
+       The northern direction tends toward cold, long winters, short summers and frequent frost.
+       Snow often lingers for months, and sunshine swings widely between seasons. Winds from the
+       polar side bring chill even in spring, and precipitation falls mostly as snow. Vegetation
+       is sparse and hardy, mainly conifers, mosses and lichens, adapted to a brief growing
+       season.
+    2. East
+       The eastern direction usually has a continental climate, with hot summers and cold winters.
+       Temperatures change sharply from day to night and across the year. Sunrise comes first
+       here, so mornings are often bright and dry. Rainfall is moderate and tends to peak in late
+       spring or early summer, supporting broad forests, farmland and grasslands.
+    3. South
+       The southern direction is generally warmer, with long, hot summers and mild winters. Sun
+       exposure is strongest here in the northern hemisphere, so days are bright and temperatures
+       stay high. Dry spells can be lengthy in many regions, and rain arrives in short, heavy
+       bursts. Plants include drought-tolerant shrubs, palms and Mediterranean-style scrub,
+       adapted to intense sunlight.
+    4. West
+       The western direction is often shaped by maritime influence, bringing mild, damp
+       conditions. Winters are cool rather than severe, and summers stay comfortable with fewer
+       extremes. Coastal winds carry moisture, so cloud cover and steady drizzle are common,
+       especially in autumn and winter. Lush green landscapes, temperate rainforests and grassy
+       meadows typically thrive under these gentle, wet conditions.
+  ❯ 5. Type something else
+ ↑ 1 more line
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel

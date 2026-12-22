@@ -1,43 +1,40 @@
 /// A release number like `4.2.0`, compared number by number (`4.10.0` is newer than `4.9.0`). A pre-release after `-`
-/// is older than its release and ordered like SemVer, a build tag after `+` is ignored: the same order as the daemon's
-/// `compareVersions` (`update/releaseVersion.mjs`), so the app and the daemon agree on which machine is older.
+/// is older than its release and ordered like SemVer, a build tag after `+` is ignored. The same grammar and order as the
+/// daemon's `compareVersions` (`update/releaseVersion.mjs`), so the app and the daemon agree on which machine is older;
+/// both read the cases of `daemon/fardeskd/test/fixtures/version-cases.json`.
 public struct SemanticVersion: Comparable, Hashable, Sendable {
-    public let numbers: [Int]
-    /// The dot-separated parts after `-`; empty for a release.
-    public let preRelease: [String]
+    /// Major, minor and patch as digits without leading zeros: a number of any size compares exactly.
+    private let core: [String]
+    /// The dot-separated parts after `-`, numbers without leading zeros; empty for a release.
+    private let preRelease: [String]
 
-    /// Nil unless the text starts with dot-separated whole numbers.
+    /// Nil unless the text is exactly three whole numbers, with an optional pre-release and build tag.
     public init?(_ text: String) {
-        let withoutBuild = text.split(separator: "+", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
-        let halves = withoutBuild.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
-        let parts = (halves.first ?? "").split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
-        guard !parts.isEmpty, !parts.contains(nil) else { return nil }
-        numbers = parts.compactMap { $0 }
-        preRelease = halves.count > 1 ? halves[1].split(separator: ".", omittingEmptySubsequences: false).map(String.init) : []
+        let grammar = #/([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([0-9A-Za-z.\-]+))?(?:\+[0-9A-Za-z.\-]+)?/#
+        guard let match = text.wholeMatch(of: grammar.matchingSemantics(.unicodeScalar)) else { return nil }
+        core = [match.1, match.2, match.3].map { Self.normalised(String($0)) }
+        preRelease = match.4?.split(separator: ".", omittingEmptySubsequences: false).map { Self.normalised(String($0)) } ?? []
     }
 
     public static func < (lhs: SemanticVersion, rhs: SemanticVersion) -> Bool {
-        let count = max(lhs.numbers.count, rhs.numbers.count)
-        for index in 0..<count {
-            let (left, right) = (lhs.number(at: index), rhs.number(at: index))
-            if left != right { return left < right }
-        }
+        for (left, right) in zip(lhs.core, rhs.core) where left != right { return isSmaller(left, than: right) }
         return preReleaseOrder(lhs.preRelease, rhs.preRelease) < 0
     }
 
-    public static func == (lhs: SemanticVersion, rhs: SemanticVersion) -> Bool {
-        !(lhs < rhs) && !(rhs < lhs)
+    private static func isNumber(_ part: String) -> Bool {
+        !part.isEmpty && part.utf8.allSatisfy { (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }
     }
 
-    public func hash(into hasher: inout Hasher) {
-        var trimmed = numbers
-        while trimmed.last == 0 { trimmed.removeLast() }
-        hasher.combine(trimmed)
-        hasher.combine(preRelease)
+    /// One spelling per value, so equal versions are equal texts and hash alike.
+    private static func normalised(_ part: String) -> String {
+        guard isNumber(part) else { return part }
+        let digits = part.drop { $0 == "0" }
+        return digits.isEmpty ? "0" : String(digits)
     }
 
-    private func number(at index: Int) -> Int {
-        index < numbers.count ? numbers[index] : 0
+    /// Two numbers without leading zeros: the longer one is larger.
+    private static func isSmaller(_ left: String, than right: String) -> Bool {
+        left.count == right.count ? left < right : left.count < right.count
     }
 
     /// SemVer item 11: no pre-release is newer than any; parts compare numerically when both are numbers, a number is
@@ -45,11 +42,11 @@ public struct SemanticVersion: Comparable, Hashable, Sendable {
     private static func preReleaseOrder(_ lhs: [String], _ rhs: [String]) -> Int {
         if lhs.isEmpty || rhs.isEmpty { return (rhs.count - lhs.count).signum() }
         for (left, right) in zip(lhs, rhs) where left != right {
-            switch (Int(left), Int(right)) {
-            case let (.some(a), .some(b)): return a < b ? -1 : 1
-            case (.some, .none): return -1
-            case (.none, .some): return 1
-            case (.none, .none): return left < right ? -1 : 1
+            switch (isNumber(left), isNumber(right)) {
+            case (true, true): return isSmaller(left, than: right) ? -1 : 1
+            case (true, false): return -1
+            case (false, true): return 1
+            case (false, false): return left < right ? -1 : 1
             }
         }
         return (lhs.count - rhs.count).signum()

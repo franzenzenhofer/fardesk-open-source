@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { fixturePath } from "../../test/support/env.js";
-import { MAX_DIALOG_CHARS, screenDialogOf } from "./screenDialog.js";
+import { MAX_DIALOG_CHARS, pointedDialogOf, screenDialogOf, startQuestionOf } from "./screenDialog.js";
 
 const screen = (name: string): string => readFileSync(fixturePath("screens", `${name}.txt`), "utf8");
 
@@ -37,10 +37,19 @@ describe("screenDialogOf", () => {
     expect(other?.id).not.toBe(classic?.id);
   });
 
-  it.each(["dialog-bypass-warning-fullscreen", "dialog-trust-folder"])("%s: options without numbers are shown as words, without choices to type", (name) => {
+  it.each([
+    ["dialog-bypass-warning-fullscreen", "Yes, I accept"], ["dialog-trust-folder", "Yes, I trust this folder"],
+    ["dialog-trust-folder-2.1.355", "Yes, I trust this folder"], ["dialog-trust-folder-narrow-2.1.355", "Yes, I trust this folder"],
+  ])("%s: options without numbers are choices too, counted from the top", (name, yes) => {
     const dialog = screenDialogOf(screen(name));
-    expect(dialog?.choices).toEqual([]);
-    expect(dialog?.text).toMatch(/Yes, I (accept|trust this folder)/);
+    expect(dialog?.choices).toEqual([{ digit: "1", label: "No, exit" }, { digit: "2", label: yes }]);
+    expect(dialog?.text).toContain(yes);
+  });
+
+  it("offers no choices without numbers when Enter does not confirm one of them, or no option is pointed at", () => {
+    const text = screen("dialog-trust-folder-2.1.355");
+    expect(screenDialogOf(text.replace("enter to confirm · ", "space to toggle · "))?.choices).toEqual([]);
+    expect(screenDialogOf(text.replace("❯ No, exit", "  No, exit"))?.choices).toEqual([]);
   });
 
   it("reads a footer in lower case that names only Enter (#571)", () => {
@@ -81,5 +90,35 @@ describe("screenDialogOf", () => {
     expect(dialog?.choices).toEqual([]);
     expect(dialog?.text.length).toBeLessThanOrEqual(MAX_DIALOG_CHARS);
     expect(dialog?.cut).toBe(true);
+  });
+});
+
+describe("pointedDialogOf: a dialog answered by moving its pointer", () => {
+  const text = screen("dialog-trust-folder-2.1.355");
+  const moved = text.replace("❯ No, exit", "  No, exit").replace("  Yes, I trust", "❯ Yes, I trust");
+
+  it("says where the pointer stands, and gives the same frame wherever it stands", () => {
+    expect(pointedDialogOf(text)).toMatchObject({ labels: ["No, exit", "Yes, I trust this folder"], pointed: 0 });
+    expect(pointedDialogOf(moved)).toMatchObject({ pointed: 1 });
+    expect(pointedDialogOf(moved)?.frame).toBe(pointedDialogOf(text)?.frame);
+    expect(pointedDialogOf(text.replace("kettle", "teapot"))?.frame).not.toBe(pointedDialogOf(text)?.frame);
+  });
+
+  it("is null for a dialog with numbers and for a screen without a dialog", () => {
+    expect(pointedDialogOf(screen("dialog-model-picker"))).toBeNull();
+    expect(pointedDialogOf("")).toBeNull();
+  });
+});
+
+describe("startQuestionOf: what Claude Code asks before a chat exists", () => {
+  it.each([
+    ["dialog-trust-folder", "trust this folder"], ["dialog-trust-folder-2.1.355", "trust this folder"], ["dialog-trust-folder-narrow-2.1.355", "trust this folder"],
+    ["dialog-bypass-warning-fullscreen", "accept Bypass Permissions mode"],
+  ])("%s: %s", (name, asks) => {
+    expect(startQuestionOf(screen(name))).toBe(asks);
+  });
+
+  it.each(["dialog-model-picker", "permission-websearch", "question-answered"])("%s: nothing", (name) => {
+    expect(startQuestionOf(screen(name))).toBeNull();
   });
 });

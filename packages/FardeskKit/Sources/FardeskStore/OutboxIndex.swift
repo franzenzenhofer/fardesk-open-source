@@ -35,6 +35,11 @@ struct OutboxRecord: Codable, Equatable, Sendable {
     let notSentOnAnswer: Bool
     let coordinatorAsked: Bool
     let attempts: Int
+    /// Only for a message at one check (`OutboxIndex.watched`): when the computer took it, and whether it watches it.
+    var tookItAt: Date?
+    var computerWatches: Bool?
+    /// Only while the chat of the message is not confirmed by its computer (#478). An older build skips the key.
+    var start: NewChatStart?
 
     var bytes: Int { text.utf8.count + files.reduce(0) { $0 + $1.size } }
 }
@@ -42,30 +47,39 @@ struct OutboxRecord: Codable, Equatable, Sendable {
 /// The kept outbox (pure: no disk, no clock), oldest message first.
 public struct OutboxIndex: KeptIndex, Equatable {
     var records: [OutboxRecord] = []
+    /// The computer has these (one check) and they are only watched, never sent from this file (#477). A key of its own:
+    /// a build before it reads `messages` and skips it. Their `state` says nothing.
+    var watched: [OutboxRecord] = []
 
     public init() {}
 
-    init(records: [OutboxRecord]) {
+    init(records: [OutboxRecord], watched: [OutboxRecord] = []) {
         self.records = records
+        self.watched = watched
     }
 
-    public var fileIDs: Set<UUID> { Set(records.flatMap { $0.files.map(\.id) }) }
+    var all: [OutboxRecord] { records + watched }
 
-    public var isEmpty: Bool { records.isEmpty }
+    public var fileIDs: Set<UUID> { Set(all.flatMap { $0.files.map(\.id) }) }
+
+    public var isEmpty: Bool { all.isEmpty }
 
     /// The size of every file the index names.
     var fileSizes: [UUID: Int] {
-        Dictionary(records.flatMap { record in record.files.map { ($0.id, $0.size) } }, uniquingKeysWith: { first, _ in first })
+        Dictionary(all.flatMap { record in record.files.map { ($0.id, $0.size) } }, uniquingKeysWith: { first, _ in first })
     }
 
-    private enum CodingKeys: String, CodingKey { case messages }
+    private enum CodingKeys: String, CodingKey { case messages, watched }
 
     public init(from decoder: any Decoder) throws {
-        records = try decoder.container(keyedBy: CodingKeys.self).decode([OutboxRecord].self, forKey: .messages)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        records = try container.decode([OutboxRecord].self, forKey: .messages)
+        watched = try container.decodeIfPresent([OutboxRecord].self, forKey: .watched) ?? []
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(records, forKey: .messages)
+        if !watched.isEmpty { try container.encode(watched, forKey: .watched) }
     }
 }

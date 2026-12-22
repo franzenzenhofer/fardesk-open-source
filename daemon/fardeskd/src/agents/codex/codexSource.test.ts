@@ -1,5 +1,6 @@
-import { writeFileSync } from "node:fs";
+import { utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { codexLine, createCodexHome } from "../../../test/support/codexHome.js";
 import type { CodexTestHome } from "../../../test/support/codexHome.js";
@@ -183,5 +184,89 @@ describe("codex source listing and feed", () => {
     for (let index = 0; index < 5; index += 1) home.addThread({ id: `c${index}`, updatedAtMs: NOW - 3_600_000 - index * 1000 });
     home.lock("c4");
     expect(source.refresh().map((view) => view.id).toSorted()).toEqual(["c0", "c1", "c4"]);
+  });
+});
+
+/** Runs one statement on the home's thread index, as a Codex that rewrites a row would. */
+function sql(home: CodexTestHome, statement: string, ...values: string[]): void {
+  const database = new DatabaseSync(join(home.dir, "state_5.sqlite"));
+  database.prepare(statement).run(...values);
+  database.close();
+}
+
+describe("codex source when a thread moves to another rollout file (#507)", () => {
+  const said = (text: string): string[] => [codexLine.item({ type: "UserMessage", content: [{ text }] }, T(3))];
+  const texts = (source: CodexSource, id: string): string[] => source.activities(id).flatMap((row) => (row.kind === "user" ? [row.text] : []));
+
+  it.each([["a followed", true], ["an old", false]])("reads the second file of %s chat, and nothing more from the first", (_name, locked) => {
+    const { home, source } = rig();
+    const writtenMs = NOW - 3_600_000;
+    home.addThread({ id: "m", rollout: said("first"), updatedAtMs: writtenMs, locked });
+    home.addThread({ id: "donor", rollout: said("other"), updatedAtMs: writtenMs, archived: true });
+    for (const id of ["m", "donor"]) utimesSync(home.rolloutPath(id), writtenMs / 1000, writtenMs / 1000);
+    source.refresh();
+    expect(texts(source, "m")).toEqual(["first"]);
+    sql(home, "UPDATE threads SET rollout_path = ? WHERE id = 'm'", home.rolloutPath("donor"));
+    source.refresh();
+    expect(texts(source, "m")).toEqual(["other"]);
+    home.append("m", said("late"));
+    source.refresh();
+    expect(texts(source, "m")).toEqual(["other"]);
+  });
+});
+
+describe("codex source when a row of the index cannot be read (#508)", () => {
+  const hour = NOW - 3_600_000;
+  const listed = (source: CodexSource): Record<string, boolean> => Object.fromEntries(source.refresh().map((view) => [view.id, view.stale]));
+
+  function two(limit = 50, lines: string[] = []): Rig {
+    const home = createCodexHome();
+    const source = createCodexSource({ homes: () => [{ path: home.dir, name: "codex-test" }], limit, recentMs: RECENT_MS, scanMs: 0, now: () => NOW, log: createLogger((line) => lines.push(line), () => new Date(NOW)) });
+    home.addThread({ id: "odd", updatedAtMs: hour, title: "Secret title" });
+    home.addThread({ id: "fine", updatedAtMs: hour - 1000 });
+    return { home, source, clock: { now: NOW } };
+  }
+
+  it("keeps the chat as stale while its siblings advance, lets a repaired row recover and drops a removed one", () => {
+    const lines: string[] = [];
+    const { home, source } = two(50, lines);
+    expect(listed(source)).toEqual({ odd: false, fine: false });
+    sql(home, "UPDATE threads SET created_at_ms = ?, updated_at_ms = ? WHERE id = ?", "soon", String(NOW), "odd");
+    sql(home, "UPDATE threads SET updated_at_ms = ? WHERE id = ?", String(hour + 5000), "fine");
+    expect(listed(source)).toEqual({ odd: true, fine: false });
+    expect(viewOf(source, "fine")?.updatedAtMs).toBe(hour + 5000);
+    expect(viewOf(source, "odd")?.thread.title).toBe("Secret title");
+    const told = lines.filter((line) => line.includes("codex_rows_unreadable"));
+    expect(told).toEqual([expect.stringContaining("created_at_ms")]);
+    expect(told[0]).not.toMatch(/Secret title|soon/);
+    sql(home, "UPDATE threads SET created_at_ms = ? WHERE id = ?", String(hour), "odd");
+    expect(listed(source)).toEqual({ odd: false, fine: false });
+    sql(home, "DELETE FROM threads WHERE id = ?", "odd");
+    expect(listed(source)).toEqual({ fine: false });
+  });
+
+  it("finds a known chat whose row fell behind the newest ones with a time that is missing", () => {
+    const { home, source } = two(1);
+    expect(listed(source)).toEqual({ odd: false });
+    sql(home, "ALTER TABLE threads DROP COLUMN updated_at_ms");
+    sql(home, "ALTER TABLE threads ADD COLUMN updated_at_ms INTEGER");
+    sql(home, "UPDATE threads SET updated_at_ms = ? WHERE id = ?", String(hour), "fine");
+    expect(listed(source)).toEqual({ odd: true, fine: false });
+  });
+
+  it("drops a known chat that is only past the limit, and one that was archived", () => {
+    const { home, source } = two(1);
+    expect(listed(source)).toEqual({ odd: false });
+    sql(home, "UPDATE threads SET updated_at_ms = ? WHERE id = ?", String(NOW), "fine");
+    expect(listed(source)).toEqual({ fine: false });
+    sql(home, "UPDATE threads SET archived = 1 WHERE id = ?", "fine");
+    expect(listed(source)).toEqual({ odd: false });
+  });
+
+  it.each([["source", "UPDATE threads SET source = X'01' WHERE id = ?"], ["id", "UPDATE threads SET id = NULL WHERE id = ?"]])("keeps the chat when its %s no longer says which chat it is", (_column, statement) => {
+    const { home, source } = two();
+    source.refresh();
+    sql(home, statement, "odd");
+    expect(listed(source)).toEqual({ odd: true, fine: false });
   });
 });

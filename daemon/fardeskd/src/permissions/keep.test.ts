@@ -1,5 +1,5 @@
 // #240: the open requests are kept in a state file, so a new broker (a restarted daemon) shows them again.
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../test/support/env.js";
@@ -7,11 +7,13 @@ import { ask, bash } from "../../test/support/brokerSetup.js";
 import { createBus } from "../core/bus.js";
 import { createLogger } from "../core/log.js";
 import { createBroker } from "./broker.js";
+import { EXIT_PLAN_MODE } from "./describe.js";
 import type { Broker } from "./broker.js";
 import { createRequestStore, REQUESTS_FILE } from "./requestStore.js";
 import type { RequestStore } from "./requestStore.js";
 
 const SHORT_TIMEOUT_MS = 20;
+const NOTHING_KEPT = { requests: [], confirming: [] };
 const QUESTION = { questions: [{ question: "Tea or coffee?", header: "Drink", options: [{ label: "Tea" }, { label: "Coffee" }] }] };
 
 function brokerOn(store?: RequestStore): Broker {
@@ -115,10 +117,133 @@ describe("open requests across a restart", () => {
     const dir = makeTempDir();
     const logged: string[] = [];
     const storeAt = (path: string): RequestStore => createRequestStore(path, createLogger((line) => logged.push(line), () => new Date()));
-    expect(storeAt(join(dir, REQUESTS_FILE)).load()).toEqual([]);
+    expect(storeAt(join(dir, REQUESTS_FILE)).load()).toEqual(NOTHING_KEPT);
     writeFileSync(join(dir, REQUESTS_FILE), "{ not json");
-    expect(storeAt(join(dir, REQUESTS_FILE)).load()).toEqual([]);
-    storeAt(join(dir, REQUESTS_FILE, "inside-a-file.json")).save([]);
+    expect(storeAt(join(dir, REQUESTS_FILE)).load()).toEqual(NOTHING_KEPT);
+    writeFileSync(join(dir, "plain-file"), "");
+    storeAt(join(dir, "plain-file", "inside-a-file.json")).save(NOTHING_KEPT);
     expect(logged.map((line) => (JSON.parse(line) as { msg: string }).msg)).toEqual(["requests_file_unreadable", "requests_file_not_written"]);
+  });
+});
+
+/** The files set aside next to the request file. */
+const setAside = (dir: string): string[] => readdirSync(dir).filter((name) => name.startsWith(`${REQUESTS_FILE}.damaged-`));
+
+/** A daemon start on what is kept in `dir`, then one new request that is saved. */
+function startThenSave(dir: string): { logged: string[] } {
+  const logged: string[] = [];
+  const store = createRequestStore(join(dir, REQUESTS_FILE), createLogger((line) => logged.push(line), () => new Date()));
+  const broker = brokerOn(store);
+  broker.restore(() => true);
+  void broker.ask(bash("npm run next")).answer;
+  broker.close();
+  return { logged };
+}
+
+describe("a request file that cannot be read or parsed is never overwritten (#472)", () => {
+  it.each([
+    ["cut off", '{ "requests": [ { "toolInput": { "command": "echo private words" }'],
+    ["of another shape", '{ "requests": "echo private words" }'],
+  ])("sets a file that is %s aside, byte for byte, logs it once without its text, and starts empty", (_name, bytes) => {
+    const dir = makeTempDir();
+    writeFileSync(join(dir, REQUESTS_FILE), bytes);
+    const { logged } = startThenSave(dir);
+    startThenSave(dir);
+    const [name = ""] = setAside(dir);
+    expect(setAside(dir)).toHaveLength(1);
+    expect(readFileSync(join(dir, name), "utf8")).toBe(bytes);
+    expect(logged.map((line) => (JSON.parse(line) as { msg: string }).msg)).toEqual(["requests_file_unreadable"]);
+    expect(logged.join("")).not.toContain("private words");
+  });
+
+  it("sets a file that cannot be read aside", () => {
+    const dir = makeTempDir();
+    writeFileSync(join(dir, REQUESTS_FILE), '{ "requests": [] }', { mode: 0o000 });
+    startThenSave(dir);
+    const [name = ""] = setAside(dir);
+    chmodSync(join(dir, name), 0o600);
+    expect(readFileSync(join(dir, name), "utf8")).toBe('{ "requests": [] }');
+  });
+
+  it("writes nothing over a damaged file it could not set aside", () => {
+    const dir = makeTempDir();
+    const path = join(dir, REQUESTS_FILE);
+    writeFileSync(path, "{ not json");
+    const store = createRequestStore(path, createLogger(() => undefined, () => new Date()));
+    chmodSync(dir, 0o500);
+    const broker = brokerOn(store);
+    broker.restore(() => true);
+    chmodSync(dir, 0o700);
+    void broker.ask(bash("npm run next")).answer;
+    broker.close();
+    expect(readFileSync(path, "utf8")).toBe("{ not json");
+  });
+
+  it("keeps the valid requests of a file with a damaged one, and the whole file aside", async () => {
+    const dir = makeTempDir();
+    const { store, path } = keptIn(dir);
+    const first = brokerOn(store);
+    first.restore(() => true);
+    const permission = first.ask(bash("npm test"));
+    await permission.answer;
+    first.close();
+    const file = JSON.parse(readFileSync(path, "utf8")) as { requests: unknown[] };
+    const bytes = JSON.stringify({ requests: [{ sessionId: "" }, ...file.requests] });
+    writeFileSync(path, bytes);
+    const second = brokerOn(store);
+    second.restore(() => true);
+    expect(second.handedOff("s1", permission.requestId)).not.toBeNull();
+    const [name = ""] = setAside(dir);
+    expect(readFileSync(join(dir, name), "utf8")).toBe(bytes);
+  });
+});
+
+const PLAN_ASK = { sessionId: "s1", toolName: EXIT_PLAN_MODE, toolInput: { plan: "# Make tea\n\n1. Boil water." }, cwd: "/work" };
+const PLAN_CALL = { id: "toolu_1", tool: EXIT_PLAN_MODE, input: PLAN_ASK.toolInput, startedAt: "2026-11-15T10:00:00.000Z" };
+
+/** A plan approved from the phone and not yet seen to be taken, by a daemon that then stops. */
+function approvedThenStopped(store: RequestStore, then: (broker: Broker) => void = () => undefined): string {
+  const broker = createBroker({ timeoutMs: 60_000, bus: createBus(), now: () => new Date("2026-11-15T10:00:00.000Z"), newId: () => "plan-1", allowBypass: false, store });
+  broker.restore(() => true);
+  const { requestId } = broker.ask(PLAN_ASK);
+  broker.decide("s1", requestId, "approve_manual");
+  then(broker);
+  broker.close();
+  return requestId;
+}
+
+describe("a plan answered but not confirmed across a restart (#525)", () => {
+  it("comes back as waiting at the computer, not typable, and stays so over another restart", () => {
+    const { store, path, count } = keptIn(makeTempDir());
+    const requestId = approvedThenStopped(store);
+    // A key of its own: a daemon from before this one does not read it, so it cannot revive an answered plan.
+    expect(count()).toBe(0);
+    expect((JSON.parse(readFileSync(path, "utf8")) as { confirming: unknown[] }).confirming).toHaveLength(1);
+    for (let start = 0; start < 2; start += 1) {
+      const next = brokerOn(store);
+      next.restore(() => true);
+      expect(next.handedOff("s1", requestId)).toMatchObject({ typable: false, shape: { kind: "plan" }, activity: { state: "terminal", plan: PLAN_ASK.toolInput.plan } });
+      next.close();
+    }
+  });
+
+  it.each<[string, (broker: Broker) => void, boolean]>([
+    ["a tool result confirmed it", (broker: Broker): void => { broker.toolFinished("s1", PLAN_CALL); }, true],
+    ["its chat left the wait", (broker: Broker): void => { broker.cancelSession("s1"); }, true],
+    ["its chat ended before the start", (): void => undefined, false],
+  ])("does not come back when %s", (_name, then, waits) => {
+    const { store } = keptIn(makeTempDir());
+    approvedThenStopped(store, then);
+    const next = brokerOn(store);
+    next.restore(() => waits);
+    expect(next.activities("s1")).toEqual([]);
+  });
+
+  it("does not come back beside another dialog its chat waits with", () => {
+    const { store } = keptIn(makeTempDir());
+    approvedThenStopped(store, (broker) => { void broker.ask(bash("npm test")).answer; });
+    const next = brokerOn(store);
+    next.restore(() => true);
+    expect(next.activities("s1")).toEqual([expect.objectContaining({ summary: "npm test" })]);
   });
 });

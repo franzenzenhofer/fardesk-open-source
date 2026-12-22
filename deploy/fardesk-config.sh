@@ -89,19 +89,47 @@ fardesk_status_answers() {
   [[ "$1" == *"daemon: answers"* ]]
 }
 
-# fardesk_wait_answers SECONDS COMMAND [ARGS...]: runs COMMAND (a `fardeskd status`, local or over ssh) until its output
-# says "daemon: answers", by the clock, for at most SECONDS. The last output is in FARDESK_LAST_STATUS and the time it
+# fardesk_status_version TEXT: the version the RUNNING daemon answered with (the "daemon version:" line of a status),
+# empty when the status names none.
+fardesk_status_version() {
+  local line
+  while IFS= read -r line; do
+    [[ "$line" != "daemon version: "* ]] || { printf '%s\n' "${line#daemon version: }"; return 0; }
+  done <<< "$1"
+}
+
+# fardesk_status_is_wanted TEXT: the daemon answers, and it is FARDESK_WANTED_VERSION when that is set.
+fardesk_status_is_wanted() {
+  fardesk_status_answers "$1" || return 1
+  [ -z "$FARDESK_WANTED_VERSION" ] || [ "$(fardesk_status_version "$1")" = "$FARDESK_WANTED_VERSION" ]
+}
+
+# fardesk_wait_status SECONDS COMMAND [ARGS...]: runs COMMAND (a `fardeskd status`, local or over ssh) until
+# fardesk_status_is_wanted, by the clock, for at most SECONDS. The last output is in FARDESK_LAST_STATUS and the time it
 # took in FARDESK_WAITED. On a loaded machine one status call takes seconds, so a count of tries is no deadline (#247).
-fardesk_wait_answers() {
+fardesk_wait_status() {
   local seconds="$1" started=$SECONDS
   shift
   while :; do
     FARDESK_LAST_STATUS="$("$@" 2>&1 || true)"
     FARDESK_WAITED=$((SECONDS - started))
-    fardesk_status_answers "$FARDESK_LAST_STATUS" && return 0
+    fardesk_status_is_wanted "$FARDESK_LAST_STATUS" && return 0
     [ "$FARDESK_WAITED" -lt "$seconds" ] || return 1
     sleep 1
   done
+}
+
+# fardesk_wait_answers SECONDS COMMAND [ARGS...]: waits for any daemon that answers (liveness).
+fardesk_wait_answers() {
+  FARDESK_WANTED_VERSION="" fardesk_wait_status "$@"
+}
+
+# fardesk_wait_version SECONDS VERSION COMMAND [ARGS...]: waits for the daemon of that version (an install: whatever
+# answered before may still be the old one, #493).
+fardesk_wait_version() {
+  local seconds="$1" version="$2"
+  shift 2
+  FARDESK_WANTED_VERSION="$version" fardesk_wait_status "$seconds" "$@"
 }
 
 # fardesk_config_apply FILTER SHOW_FILTER [jq options...]: backup (when asked), rewrite, restart, print SHOW_FILTER of the new config.

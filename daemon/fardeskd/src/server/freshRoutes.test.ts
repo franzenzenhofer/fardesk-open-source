@@ -5,7 +5,7 @@ import { startTestDaemon } from "../../test/support/daemon.js";
 import { createLogger } from "../core/log.js";
 import { registerMemberPairRoutes } from "../hub/memberPair.js";
 import { registerUpdateAllRoute } from "../hub/updateRoute.js";
-import { isMemberPairPath } from "./context.js";
+import { isMemberPath } from "./context.js";
 import type { AppEnv } from "./context.js";
 import { FRESH_ROUTES, asksTailscaleAfresh } from "./freshRoutes.js";
 import { registerRoutes } from "./routes.js";
@@ -35,7 +35,7 @@ describe("asksTailscaleAfresh (F14)", () => {
       expect(FRESH_ROUTES.filter((path) => !posts.has(path))).toEqual([]);
       const memberPair = app.routes.filter((route) => route.path.startsWith("/v1/hub/member-pair")).map((route) => route.path);
       expect(memberPair.length).toBeGreaterThan(0);
-      expect(memberPair.filter((path) => !isMemberPairPath(path))).toEqual([]);
+      expect(memberPair.filter((path) => !isMemberPath(path))).toEqual([]);
     } finally {
       await daemon.close();
     }

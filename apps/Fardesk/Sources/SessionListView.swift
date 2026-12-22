@@ -110,7 +110,7 @@ struct SessionListView: View {
         }
         // The system search field in the navigation bar's drawer: it hides as the list scrolls, a pull back to the top
         // shows it, and a further pull reloads (the refresh below). No pull gesture of our own (round 13, decision 6).
-        .chatSearchField(searchField, hidesWhenScrolled: true)
+        .chatSearchField(searchField, place: .drawer)
         .refreshable { await model.refresh() }
         .overlay { if let search { ChatSearchResults(search: search, selection: selection, rowValues: rowValues) } }
         .safeAreaInset(edge: .bottom) { NewSessionButton() }
@@ -184,9 +184,11 @@ private struct NewSessionButton: View {
         }
         // The style's own reach is part of the margin: the capsule keeps its place at the edge of the screen.
         .padding(.horizontal, 16 - FloatingButtonStyle.reach)
-        // The strip New floats in takes a tap that misses New: it never reaches the chat row behind the strip.
-        .contentShape(.rect)
-        .onTapGesture {}
+        // The strip New floats in takes a tap that misses New: it never reaches the chat row behind the strip. A layer of its
+        // own, hidden from accessibility: with a tap handler on the row itself, New was reported as wide as the whole strip.
+        .background {
+            Color.clear.contentShape(.rect).onTapGesture {}.accessibilityHidden(true)
+        }
     }
 }
 

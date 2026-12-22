@@ -16,12 +16,14 @@
 // Claude Code 2.1.354 draws it anew (#571, question-*-2.1.354.txt): below the rule the title "Ask · Kettle" (several
 // questions: "Ask  Kettle   Snacks   Submit"), no "Chat about this", and the footer in lower case: "enter to select", for
 // a multiple choice "space to toggle". With the cursor in the free text option it says "enter to submit": a number key
-// would be text there, so that state is never the open dialog.
+// would be text there, so that state is never the open dialog. Claude Code 2.1.355 leaves out the last options when the
+// terminal has no room for them ("↓ 2 more", question-options-hidden-*.txt).
 // A number key alone answers and closes it. Escape declines the questions ("Declined to answer Claude's questions"), which
 // also prints the question's words above the prompt: words alone never count, only the dialog's own frame.
 
 import type { Activity } from "../contract/schema.js";
 import { CANCEL_FOOTER, CHAT_LINE } from "./dialogScreen.js";
+import { hiddenOptions, offersWithHidden } from "./questionOptions.js";
 
 type QuestionActivity = Extract<Activity, { kind: "question" }>;
 
@@ -30,7 +32,7 @@ export type QuestionMark = { header: string; question: string };
 
 const FOOTER_SELECT = /enter to select|space to toggle/i;
 /** The title line of the dialog: an open, answered or submit box before each header, or "Ask" and the headers. */
-const TITLE = /[☐☒✔]|^\s*Ask(?: · |\s{2,})\S/;
+export const QUESTION_TITLE = /[☐☒✔]|^\s*Ask(?: · |\s{2,})\S/;
 const RULE = /^\s*─{8,}\s*$/;
 const FIRST_OPTION = /^\W*1\.\s/;
 const PROMPT = "❯";
@@ -67,7 +69,7 @@ function openDialog(screen: string): Dialog | null {
   const lines = screen.split("\n");
   const footer = lines.findLastIndex((line) => FOOTER_SELECT.test(line) && CANCEL_FOOTER.test(line));
   if (footer < 0 || !onlyStatusBelow(lines.slice(footer + 1))) return null;
-  const tab = lines.slice(0, footer).findLastIndex((line, index) => TITLE.test(line) && RULE.test(lines[index - 1] ?? ""));
+  const tab = lines.slice(0, footer).findLastIndex((line, index) => QUESTION_TITLE.test(line) && RULE.test(lines[index - 1] ?? ""));
   if (tab < 0) return null;
   const firstOption = lines.findIndex((line, index) => index > tab && index < footer && FIRST_OPTION.test(line));
   return firstOption < 0 ? null : { lines, tab, firstOption, footer };
@@ -81,7 +83,10 @@ function asksThis(dialog: Dialog, mark: QuestionMark): boolean {
 
 /** True when the options below the question are `labels`, numbered in order from 1. */
 function offers(dialog: Dialog, labels: readonly string[]): boolean {
-  const options = plain(dialog.lines.slice(dialog.firstOption, dialog.footer).join(""));
+  const rows = dialog.lines.slice(dialog.firstOption, dialog.footer);
+  const hidden = hiddenOptions(rows);
+  if (hidden > 0) return offersWithHidden(rows, labels, hidden);
+  const options = plain(rows.join(""));
   let from = 0;
   for (const [index, label] of labels.entries()) {
     const at = options.indexOf(plain(`${index + 1}.${label}`), from);

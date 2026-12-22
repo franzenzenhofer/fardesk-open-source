@@ -106,12 +106,11 @@ struct SentWatchdogTests {
         #expect(future.state == .unknown)
     }
 
-    /// A message the app kept on disk is only waiting or failed: one the computer took is not kept (OutboxKeeper), so
-    /// there is no one-check message after a restart to watch.
-    @MainActor @Test func aSentMessageIsNotKeptOnDisk() {
-        let (outbox, _) = outbox()
+    /// #477: a message at one check is written down to be watched, apart from the ones still to be sent.
+    @MainActor @Test func aSentMessageIsKeptToBeWatchedAndNotToBeSent() {
+        let (outbox, id) = outbox()
         let (index, _) = OutboxKeeper.index(of: outbox.messages, limit: OutboxKeeper.byteLimit, onDisk: [:])
-        #expect(index.records.isEmpty)
+        #expect(index.records.isEmpty && index.watched.map(\.id) == [id])
     }
 }
 

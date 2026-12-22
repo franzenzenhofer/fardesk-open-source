@@ -1,16 +1,12 @@
 // A member's request for a pairing window on this hub (additive routes, 4.44): the phone then gets the hub's payload
 // (`hub: true`) and every machine from one scan. The hub refuses `/v1/auth/pair` through itself on purpose (a code is
 // redeemed on the machine that issued it); this is how a member asks for a code on the hub instead.
-// Who may ask: a configured peer, seen by its source address, that also sends the master token this hub holds for it.
-// The member's token is not the hub's, so these paths skip the bearer check of the app (server/context.ts) and judge it here.
-import { timingSafeEqual } from "node:crypto";
+// Who may ask: memberAdmission.ts.
 import type { Context } from "hono";
 import { MASTER_DEVICE_ID } from "../auth/deviceRegistry.js";
 import { MEMBER_OPENER_PREFIX } from "../auth/pairOps.js";
 import { MEMBER_PAIR_CODE_PATH, MEMBER_PAIR_WINDOW_PATH } from "../auth/hubPairing.js";
-import { plainAddress } from "../auth/nodeIdentity.js";
 import { windowIdOf } from "../auth/pairCodes.js";
-import { sha256 } from "../auth/tokenCrypto.js";
 import type { Config } from "../config/config.js";
 import { FardeskError } from "../core/errors.js";
 import type { Logger } from "../core/log.js";
@@ -18,24 +14,7 @@ import type { Services } from "../service/types.js";
 import { windowParam } from "../server/authRoutes.js";
 import { clientIp, localAddress } from "../server/context.js";
 import type { App, AppEnv } from "../server/context.js";
-
-const BEARER = /^Bearer (.+)$/;
-const REFUSED = "this computer is not a member of this hub, or the token it sent is not the one this hub holds for it";
-
-const sameSecret = (given: string, wanted: string): boolean => timingSafeEqual(sha256(given), sha256(wanted));
-
-/** The member behind this request; throws 403 (one message for every reason, so nothing is learned from it). */
-function admitMember(config: Config, c: Context<AppEnv>, log: Logger): string {
-  const address = plainAddress(clientIp(c));
-  const peer = config.peers.find((candidate) => new URL(candidate.url).hostname === address);
-  const given = BEARER.exec(c.req.header("authorization") ?? "")?.[1];
-  const wanted = peer === undefined ? undefined : config.coordinator.peerTokens[peer.name];
-  if (peer === undefined || wanted === undefined || given === undefined || !sameSecret(given, wanted)) {
-    log.warn("member_pair_refused", { address });
-    throw new FardeskError("forbidden", REFUSED);
-  }
-  return peer.name;
-}
+import { admitMember } from "./memberAdmission.js";
 
 /**
  * The ids of the windows this hub opened for members. An id goes when its window is closed, and when the pairing window
