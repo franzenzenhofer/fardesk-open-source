@@ -237,6 +237,14 @@ public final class FeedStore {
         return true
     }
 
+    /// A chat that goes on on another computer keeps its rows there, unless that one already shows the chat's history.
+    func goOn(with ref: SessionRef) {
+        guard !showsHistory(ref) else { return }
+        let same = boxes.keys.filter { $0.sessionID == ref.sessionID && $0.machineID != ref.machineID && showsHistory($0) }
+        guard let old = openedOrder.last(where: same.contains) ?? same.first else { return }
+        box(for: ref).feed = feed(for: old)
+    }
+
     /// Folds the newest page into the rows already shown. `load`: a chat opened (`.open`) or the newest page read again.
     @discardableResult
     public func refresh(with page: ActivityPage, for ref: SessionRef, as load: FeedLoadRequest = .newest) -> Bool {

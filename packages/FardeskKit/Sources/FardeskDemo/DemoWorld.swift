@@ -29,6 +29,8 @@ struct DemoState {
     var startRefused = false
     /// How many starts answered as a computer that is not there (`DemoTrouble.offlineStarts`).
     var offlineStartsDone = 0
+    /// What the demo's Coordinator remembers.
+    var notes: [CoordinatorMemory.Note]
 }
 
 /// Three pretend machines with their sessions, all in memory: the app's demo mode. It answers exactly what the real client's
@@ -73,7 +75,7 @@ public final class DemoWorld: Sendable {
             }
             return DemoMachine(key: record.key, id: id, name: record.machine.name, url: url)
         }
-        state = Mutex(DemoState(sessions: Dictionary(uniqueKeysWithValues: fixture.sessions.map { ($0.summary.id, $0) })))
+        state = Mutex(DemoState(sessions: Dictionary(uniqueKeysWithValues: fixture.sessions.map { ($0.summary.id, $0) }), notes: fixture.notes))
         (events, continuation) = AsyncStream.makeStream(of: DemoEvent.self)
     }
 
@@ -124,6 +126,12 @@ public final class DemoWorld: Sendable {
             throw DemoWorld.notFound("session \(sessionID)")
         }
         return found
+    }
+
+    var coordinatorMemory: CoordinatorMemory { CoordinatorMemory(notes: state.withLock(\.notes)) }
+
+    func forgetCoordinatorNotes(_ matches: (CoordinatorMemory.Note) -> Bool) {
+        state.withLock { $0.notes.removeAll(where: matches) }
     }
 
     static func notFound(_ what: String) -> FardeskAPIError {

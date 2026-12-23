@@ -45,6 +45,9 @@ extension AppModel {
 
     public var isUpdating: Bool { machineUpdates.values.contains(where: \.isRunning) }
 
+    /// The hub hands the package on. Without a hub, and while another computer stands in for it, the app does it itself.
+    var updatesOnHub: Bool { isHubMode && access.standIn == nil }
+
     /// Updates every machine that is older than the newest one; returns when each is updated, failed or given up.
     public func updateAll() async {
         guard isAvailable(.machineUpdate), !isUpdating else { return }
@@ -54,7 +57,7 @@ extension AppModel {
         updateIntents = Dictionary(uniqueKeysWithValues: plan.targets.map { ($0.id, source.versionText) })
         // Held in `updateRun` so a wipe can stop it: a result that comes later belongs to the old login.
         let run = Task {
-            let started = isHubMode ? await startOnHub(plan.targets) : await startByRelay(plan.targets, from: source)
+            let started = updatesOnHub ? await startOnHub(plan.targets) : await startByRelay(plan.targets, from: source)
             await follow(started)
             guard !Task.isCancelled else { return }
             await refreshAll()

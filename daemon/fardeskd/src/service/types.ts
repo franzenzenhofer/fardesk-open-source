@@ -22,6 +22,7 @@ import type {
   NotificationState,
   TelemetryReport,
   ActivityPage,
+  CoordinatorMemory,
   CoordinatorState,
   DeviceRequest,
   PushRelayRequest,
@@ -37,6 +38,8 @@ import type {
 } from "../contract/schema.js";
 import type { AuditLog } from "../audit/store.js";
 import type { AuthService } from "../auth/service.js";
+import type { CoordinatorShift } from "./coordinatorShift.js";
+import type { StandInPost } from "../standIn/post.js";
 import type { Bus } from "../core/bus.js";
 import type { Logger } from "../core/log.js";
 import type { FailureServices } from "../failures/service.js";
@@ -160,9 +163,17 @@ export type Services = RequestAnswers & ScreenDialogServices & FailureServices &
   /** Switches the model of the running chat's following turns (null: the default model). Only a chat Fardesk runs itself can; a terminal chat answers `unsupported`, a name outside the machine's `models` `invalid_request`. */
   setModel(sessionId: string, model: string | null): Promise<ActionResult>;
   newSession(request: NewSessionRequest): Promise<ActionResult>;
-  /** Starts the coordinator session, or sends the prompt to the one that is running. */
+  /** Sends a prompt to the Coordinator's chat (service/coordinate.ts): one chat with one id that always takes messages. */
   coordinator(prompt: string): Promise<ActionResult>;
   coordinatorState(): CoordinatorState;
+  /** What the Coordinator keeps in mind over every cut, restart and Clear; the owner deletes single lines, or everything it knows. */
+  coordinatorMemory(): CoordinatorMemory;
+  forgetCoordinatorNote(noteId: string): void;
+  forgetCoordinator(): Promise<void>;
+  /** Whether the Coordinator runs on this computer, and what the computers hand each other of its chat. */
+  shift: CoordinatorShift;
+  /** This computer as the stand-in of its hub. */
+  standIn: StandInPost;
   /** Lists Ghostty terminals once so macOS asks for the Automation consent; answers the resulting status. */
   ghosttyProbe(): Promise<GhosttyAutomation>;
   /** Stopped sessions the user removed from the list, so Settings can bring them back. */

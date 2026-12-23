@@ -34,6 +34,18 @@ public enum FardeskAPIError: Error, Sendable, LocalizedError {
     /// The token is bound to the Tailscale node the device paired from, and this call came from another one: pair again.
     public var isDeviceMoved: Bool { code == .deviceMoved }
 
+    /// The daemon does not take this device's token: unknown, revoked, or bound to another Tailscale node.
+    public var refusesLogin: Bool {
+        [.tokenRevoked, .unauthorized, .deviceMoved, .masterTokenWrongNode].contains(code)
+    }
+
+    /// "Not now": nothing answered, or the daemon is busy, or something it needs is away for the moment. The same call can
+    /// work a little later; every other refusal stays until something changes.
+    public var isPassing: Bool {
+        if case .transport = self { return true }
+        return [.internal, .machineOffline, .rateLimited, .tailscaleUnavailable].contains(code)
+    }
+
     /// What the app says when the daemon could not ask its Tailscale who is calling.
     public static let tailscaleUnavailableNotice = "Tailscale on that computer is not running"
     static let deviceMovedFallback = "This device was paired from another Tailscale device. Pair again."
@@ -55,4 +67,13 @@ extension Error {
         guard case .server(_, let response)? = self as? FardeskAPIError else { return nil }
         return response.error.failureId
     }
+}
+
+extension URLError {
+    static func refused(byStandIn name: String) -> URLError {
+        URLError(.userAuthenticationRequired, userInfo: [NSLocalizedDescriptionKey: "\(name) stands in for the hub and does not take this device's key"])
+    }
+
+    /// A stand-in did not take this device's key.
+    public var isRefusedByStandIn: Bool { code == .userAuthenticationRequired }
 }

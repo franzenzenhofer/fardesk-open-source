@@ -45,14 +45,18 @@ async function startBrokenPeer(): Promise<{ url: string; close(): Promise<void> 
   return { url: `http://127.0.0.1:${port}`, close };
 }
 
-// Calls one coordinator MCP tool by name and returns the text the model would read.
-export async function runTool(backend: CoordinatorBackend, name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
-  const found = coordinatorTools(backend).find((candidate) => candidate.name === name);
+export type ToolText = { text: string; isError: boolean };
+
+// Calls one MCP tool by name and returns the text the model would read.
+export async function runOf(tools: ReturnType<typeof coordinatorTools>, name: string, args: Record<string, unknown>): Promise<ToolText> {
+  const found = tools.find((candidate) => candidate.name === name);
   if (found === undefined) throw new Error(`no tool ${name}`);
   const result = await found.handler(args, undefined);
   const [first] = result.content;
   return { text: first?.type === "text" ? first.text : "", isError: result.isError === true };
 }
+
+export const runTool = async (backend: CoordinatorBackend, name: string, args: Record<string, unknown>): Promise<ToolText> => runOf(coordinatorTools(backend), name, args);
 
 async function startLinkedPair(): Promise<LinkedPair> {
   const peer = await startTestDaemon({ name: PEER_NAME });

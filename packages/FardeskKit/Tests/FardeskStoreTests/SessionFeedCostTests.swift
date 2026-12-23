@@ -5,7 +5,7 @@ import Foundation
 import Testing
 
 /// The cost of changing a long feed: one new row, or a refresh with the newest page, must not grow with the feed.
-/// Ratios of medians, never absolute milliseconds, so a loaded machine does not fail them.
+/// Ratios, never absolute milliseconds, so a loaded machine does not fail them.
 struct SessionFeedCostTests {
     static let start = Date(timeIntervalSince1970: 1_800_000_000)
     static let samples = 15
@@ -38,35 +38,46 @@ struct SessionFeedCostTests {
         return Double(took.components.seconds) + Double(took.components.attoseconds) / 1e18
     }
 
-    /// Median seconds to apply one new newest row to a feed of `count` rows.
-    private static func oneNewRow(onFeedOf count: Int) throws -> Double {
-        var feed = try feed(of: count)
-        let fresh = try (0..<samples).map { try rows(1, from: count + $0)[0] }
-        var times: [Double] = []
-        for row in fresh { times.append(seconds { feed.upsert(row) }) }
-        return median(times)
+    /// The fastest of `samples` changes to a feed of 200 rows and to one of 2,000, in seconds. They are measured in turns:
+    /// load that comes in the middle of the test slows both (on 2026-12-22 it slowed only the long half and failed the
+    /// gate), and the fastest run is the least disturbed one.
+    private static func cost<Input>(
+        prepare: (_ count: Int, _ sample: Int) throws -> Input, change: (inout SessionFeed, Input) -> Void
+    ) throws -> (short: Double, long: Double) {
+        let counts = [200, 2000]
+        var feeds = try counts.map { try feed(of: $0) }
+        let inputs = try counts.map { count in try (0..<samples).map { try prepare(count, $0) } }
+        var fastest = counts.map { _ in Double.infinity }
+        for sample in 0..<samples {
+            for index in counts.indices {
+                fastest[index] = min(fastest[index], seconds { change(&feeds[index], inputs[index][sample]) })
+            }
+        }
+        return (fastest[0], fastest[1])
     }
 
-    /// Median seconds to refresh a feed of `count` rows (it grows by one row per sample) with a page of its newest
-    /// 50 rows plus one new row, as an opened chat is refreshed when the machine answers.
-    private static func refreshWithAPage(onFeedOf count: Int) throws -> Double {
-        var feed = try feed(of: count)
-        let pages = try (0..<samples).map { try Fixtures.page(items: try rows(51, from: count - 50 + $0), nextBefore: "older") }
-        var times: [Double] = []
-        for page in pages { times.append(seconds { feed.refresh(with: page) }) }
-        return median(times)
+    /// One new newest row.
+    private static func oneNewRow() throws -> (short: Double, long: Double) {
+        try cost(prepare: { count, sample in try rows(1, from: count + sample)[0] }, change: { feed, row in feed.upsert(row) })
+    }
+
+    /// A page of the newest 50 rows plus one new row, as an opened chat is refreshed when the machine answers (the feed
+    /// grows by one row per sample).
+    private static func refreshWithAPage() throws -> (short: Double, long: Double) {
+        try cost(
+            prepare: { count, sample in try Fixtures.page(items: try rows(51, from: count - 50 + sample), nextBefore: "older") },
+            change: { feed, page in feed.refresh(with: page) }
+        )
     }
 
     @Test func oneNewRowCostsTheSameOnALongFeedAsOnAShortOne() throws {
-        let short = try Self.oneNewRow(onFeedOf: 200)
-        let long = try Self.oneNewRow(onFeedOf: 2000)
+        let (short, long) = try Self.oneNewRow()
         print("FEED-MEASURE one new row: 200 rows \(short * 1e6) us, 2000 rows \(long * 1e6) us, ratio \(long / short)")
         #expect(long < short * 4, "10 times the rows must not cost more than 4 times as much")
     }
 
     @Test func refreshingWithTheNewestPageCostsTheSameOnALongFeedAsOnAShortOne() throws {
-        let short = try Self.refreshWithAPage(onFeedOf: 200)
-        let long = try Self.refreshWithAPage(onFeedOf: 2000)
+        let (short, long) = try Self.refreshWithAPage()
         print("FEED-MEASURE refresh with 50: 200 rows \(short * 1e6) us, 2000 rows \(long * 1e6) us, ratio \(long / short)")
         #expect(long < short * 4)
     }

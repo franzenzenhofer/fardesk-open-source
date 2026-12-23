@@ -40,6 +40,17 @@ export const coordinatorStateFixtures: FixtureCases<"CoordinatorState"> = {
   waiting: { sessionId: "6f1c2b7e-3d4a-4c1e-9b0a-2f8e5d7c1a90", status: "waiting" },
   idle: { sessionId: "6f1c2b7e-3d4a-4c1e-9b0a-2f8e5d7c1a90", status: "idle" },
   ended: { sessionId: "6f1c2b7e-3d4a-4c1e-9b0a-2f8e5d7c1a90", status: "ended" },
+  oneChat: { sessionId: "coordinator", status: "idle" },
+};
+
+export const coordinatorMemoryFixtures: FixtureCases<"CoordinatorMemory"> = {
+  empty: { notes: [] },
+  twoLines: {
+    notes: [
+      { id: "3f9a1c07", text: "Answer in short sentences.", at: "2026-12-20T09:14:00.000Z" },
+      { id: "b81e44d2", text: "The shop redesign runs in the shop folder on Studio.", at: "2026-12-22T18:02:11.000Z" },
+    ],
+  },
 };
 
 export const messageRequestFixtures: FixtureCases<"MessageRequest"> = {

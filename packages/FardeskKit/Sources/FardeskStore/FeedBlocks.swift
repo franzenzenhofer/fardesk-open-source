@@ -147,7 +147,8 @@ public struct SessionHeaderLine: Equatable, Sendable {
     public init(session: SessionSummary, machineName: String, homeTag: String?) {
         modeLabel = session.permissionMode?.label
         let presentation = SessionPresentation(session: session, now: .now)
-        leadText = presentation.headerLeadParts(machineName: machineName, homeTag: homeTag).joined(separator: FeedSymbol.separator)
+        // The Coordinator's folder is Fardesk's own and says nothing: its computer is enough.
+        leadText = session.isCoordinatorSession ? machineName : presentation.headerLeadParts(machineName: machineName, homeTag: homeTag).joined(separator: FeedSymbol.separator)
         statusLabel = presentation.statusLabel
         shortStatusLabel = SessionPresentation.shortStatusLabel(for: session)
         tone = SessionRowGlyph(session: session).tint

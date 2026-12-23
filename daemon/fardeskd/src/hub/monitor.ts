@@ -45,7 +45,7 @@ export type MonitorOptions = {
   log: Logger;
   /** The hub's own Tailscale view of its peers; without it a peer that does not answer stays "not-reachable". */
   tailnet?: TailnetPeers;
-  /** Called each time the peer turns from offline to online (also at the first successful probe). */
+  /** Called each time the peer came back: at its first answer, after it was offline, and after its stream broke (a daemon starts again faster than the probe looks). */
   onOnline?: () => void;
 };
 
@@ -62,7 +62,8 @@ export function ingest(cache: PeerCache, listeners: Listeners, log: Logger, name
   };
 }
 
-type Shared = { status: PeerStatus; live: boolean };
+/** `broken`: the stream ended since the peer last counted as back. */
+type Shared = { status: PeerStatus; live: boolean; broken: boolean };
 
 function tell(listeners: Listeners, event: unknown): void {
   const raw = JSON.stringify(event);
@@ -133,7 +134,10 @@ function statusKeeper({ link, cache, shared, log, onOnline }: ProbeDeps): (resul
     shared.status = nextStatus(shared.status, result, slowInARow);
     if (!shared.status.online) presence.away(shared.status);
     else if (result.online) presence.answered();
-    if (!wasOnline && shared.status.online) onOnline?.();
+    const isBack = shared.status.online && (!wasOnline || (shared.broken && shared.live));
+    if (!isBack) return;
+    shared.broken = false;
+    onOnline?.();
   };
 }
 
@@ -200,9 +204,9 @@ export function createPeerMonitor(options: MonitorOptions): PeerMonitor {
   const link = token === null ? null : { name, baseUrl: options.url.replace(/\/+$/, ""), token };
   const cache = createPeerCache();
   const listeners = new Set<(raw: string) => void>();
-  const shared: Shared = { status: { online: false, lastSeen: null, latencyMs: null, ...(link === null ? NOT_LINKED : { problem: "not checked yet", detail: null, reason: "unknown" as const }) }, live: false };
+  const shared: Shared = { status: { online: false, lastSeen: null, latencyMs: null, ...(link === null ? NOT_LINKED : { problem: "not checked yet", detail: null, reason: "unknown" as const }) }, live: false, broken: false };
   const onMessage = ingest(cache, listeners, options.log, name);
-  const upstream = link === null ? null : openUpstream({ baseUrl: link.baseUrl, token: link.token, onMessage, onLive: (isLive) => { shared.live = isLive; } });
+  const upstream = link === null ? null : openUpstream({ baseUrl: link.baseUrl, token: link.token, onMessage, onLive: (isLive) => { shared.live = isLive; shared.broken ||= !isLive; } });
   const watch = link === null ? null : watchProbe({ link, cache, shared, listeners, log: options.log, tailnet: options.tailnet, onOnline: options.onOnline }, options.probeMs);
   return {
     name,

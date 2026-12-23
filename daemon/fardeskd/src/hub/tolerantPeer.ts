@@ -15,6 +15,7 @@ export const peerMachineSchema = z.looseObject({
   os: z.string().optional(),
   distro: z.string().optional(),
   displayName: z.string().optional(),
+  coordinatorEnabled: z.boolean().optional().catch(undefined),
 });
 export type PeerMachine = z.infer<typeof peerMachineSchema>;
 

@@ -80,6 +80,9 @@ public enum MachineFeature: String, Sendable, Hashable, CaseIterable {
     /// `GET /v1/sessions/:id/messages/:clientMessageId` says whether a message answered `queued` is still waiting, in the
     /// chat or lost (`QueuedMessageStatus`); the computer types a queued message once more when the chat goes idle without it.
     case queuedWatch = "queued-watch"
+    /// The Coordinator is one chat with the fixed id `SessionSummary.coordinatorID`, whatever happens inside it, listed where
+    /// it runs from its first message on; its memory can be read and deleted (`GET`/`DELETE /v1/coordinator/memory`).
+    case coordinatorChat = "coordinator-chat"
 }
 
 extension Machine {

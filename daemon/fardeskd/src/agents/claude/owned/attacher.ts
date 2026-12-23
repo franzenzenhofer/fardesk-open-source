@@ -4,7 +4,7 @@ import { withTimeout } from "../foreign/timing.js";
 import { resumeMode } from "./mode.js";
 import { liveHolders } from "./lock.js";
 import type { Opener } from "./opener.js";
-import type { OwnedSet } from "./ownedSet.js";
+import type { Owned, OwnedSet } from "./ownedSet.js";
 import type { OwnedRunnerDeps } from "./runner.js";
 import type { RunningSession } from "./session.js";
 import type { OwnedEntry } from "./stateFile.js";
@@ -16,7 +16,7 @@ export type ResumeTarget = { sessionId: string; cwd: string; model: string | nul
 
 export type Attacher = {
   /** Registers a freshly opened session under the id Claude Code reported. */
-  track: (session: RunningSession, target: Omit<ResumeTarget, "sessionId">) => Promise<string>;
+  track: (session: RunningSession, target: Omit<Owned, "session">) => Promise<string>;
   /** Resumes an existing session unless a live process holds it, in the last mode of `modeSource` (default: the session itself). */
   attach: (target: ResumeTarget, modeSource?: string) => Promise<string>;
   /** Resumes one persisted entry or drops it with a warning. `homeOf`: session id to the configured home holding its transcript (read once per restore). */
@@ -39,10 +39,10 @@ async function readyWithin(session: RunningSession, timeoutMs: number): Promise<
   }
 }
 
-const trackIn = (owned: OwnedSet, timeoutMs: number): Attacher["track"] => async (session, { cwd, model, home }) => {
+const trackIn = (owned: OwnedSet, timeoutMs: number): Attacher["track"] => async (session, target) => {
   const id = await readyWithin(session, timeoutMs);
   try {
-    owned.add(id, { session, cwd, model, home });
+    owned.add(id, { session, ...target });
   } catch (error) {
     await session.close();
     throw error;
@@ -84,7 +84,7 @@ export function createAttacher(deps: OwnedRunnerDeps, owned: OwnedSet, open: Ope
     if (liveHolders(home, sessionId).length > 0) throw new FardeskError("conflict", TERMINAL_CONFLICT);
     const extra: Options = { resume: sessionId };
     const permissionMode = resumeMode(deps, deps.findMode(modeSource));
-    return track(await open({ cwd, home, model, permissionMode, extra, knownId: sessionId }), { cwd, model, home });
+    return track(await open({ cwd, home, model, permissionMode, extra, knownId: sessionId }), { cwd, model, home, restorable: true });
   };
   const attach = onceInFlight(owned, attachNow);
   return { track, attach, restoreEntry: async (entry, homeOf) => restoreOne(deps, attach, entry, homeOf) };

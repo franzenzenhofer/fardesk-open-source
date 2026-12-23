@@ -32,6 +32,7 @@ const CASES: Case[] = [
   ["WebSearch", { query: "swift concurrency" }, OK, "Searched the web for swift concurrency"],
   ["mcp__claude-in-chrome__navigate", {}, OK, "navigate (claude-in-chrome)"],
   ["mcp__plugin_x__tool__with__parts", {}, OK, "tool__with__parts (plugin_x)"],
+  ["mcp__fardesk__give_work", {}, OK, "Give work"],
   ["ToolSearch", { query: "select:Read" }, OK, "Loaded tools"],
   ["TaskCreate", {}, OK, "Used TaskCreate"],
   ["TaskCreate", { subject: "Fix the header" }, OK, "Added a task: Fix the header"],

@@ -4,6 +4,7 @@ import { testSummarySuffix } from "./testSummary.js";
 import { baseName, cleanForTitle, firstLine, truncate } from "../../../feed/text.js";
 import { EXIT_PLAN_TOOL, isPlanDraft } from "./plans.js";
 import { field } from "./toolCalls.js";
+import { OWN_SERVER_NAME } from "../../ownServer.js";
 
 export const COMMAND_TITLE_MAX = 48;
 export const SUBJECT_TITLE_MAX = 60;
@@ -30,9 +31,11 @@ function hostOf(url: string): string {
   return URL.canParse(url) ? new URL(url).host : subject(url);
 }
 
+/** Fardesk's own tools read as words, without the server's name. */
 function mcpTitle(name: string): string {
-  const parts = name.slice(MCP_PREFIX.length).split(MCP_SEPARATOR);
-  return `${parts.slice(1).join(MCP_SEPARATOR)} (${parts.slice(0, 1).join("")})`;
+  const [server = "", ...parts] = name.slice(MCP_PREFIX.length).split(MCP_SEPARATOR);
+  const tool = parts.join(MCP_SEPARATOR);
+  return server === OWN_SERVER_NAME ? `${tool.slice(0, 1).toUpperCase()}${tool.slice(1).replaceAll("_", " ")}` : `${tool} (${server})`;
 }
 
 function bashTitle(input: Record<string, unknown>, context: TitleContext): string {

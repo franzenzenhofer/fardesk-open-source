@@ -22,10 +22,12 @@ function relay(peer: PeerMonitor, socket: WebSocket): void {
   socket.once("close", unsubscribe);
 }
 
-export function createStreamRouter(hub: Hub): StreamRouter {
+/** `current`: the hub at this moment; null on a computer that is none, or no longer. */
+export function createStreamRouter(current: () => Hub | null): StreamRouter {
   return (pathname) => {
     const raw = STREAM_ROUTE.exec(pathname)?.[1];
-    if (raw === undefined) return null;
+    const hub = current();
+    if (raw === undefined || hub === null) return null;
     const name = decodeMachine(raw);
     if (name === hub.name) return "local";
     const peer = knownPeer(hub, name);

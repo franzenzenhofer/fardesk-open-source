@@ -17,11 +17,13 @@ FARDESK_REMOTE_HELPER_DIR=".config/fardesk/deploy"
 FARDESK_HELPER_FILES=(fardesk-config.sh detach.sh detach.mjs with-result.sh restart-service.sh)
 # The config keys the hub link writes with set-config.sh (scripts/setup/20-link-hub.sh): the peer list on the hub (a
 # JSON array of {name,url}, every url http on a tailnet address) and, on a member, the hub's tailnet address, from
-# which alone (and from the member itself) its master token counts.
+# which alone (and from the member itself) its master token counts. And the names of the hub's stand-ins.
 # shellcheck disable=SC2016
 FARDESK_PEERS_FILTER='.peers = $peers'
 # shellcheck disable=SC2016
 FARDESK_HUB_ADDRESS_FILTER='.hubAddress = $address'
+# shellcheck disable=SC2016
+FARDESK_STAND_INS_FILTER='.hub.standIns = $names'
 
 # fardesk_config_path: the daemon config of this user; FARDESK_CONFIG overrides it everywhere.
 fardesk_config_path() {

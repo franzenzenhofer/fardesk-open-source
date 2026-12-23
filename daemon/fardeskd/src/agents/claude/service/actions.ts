@@ -183,6 +183,11 @@ async function retypeQueued(deps: MessageDeps, sessionId: string, text: string):
   return postAndConfirm(deps, deps.store.get(sessionId), text);
 }
 
+/** A message of the owner into a chat the daemon runs itself. */
+export function sendOwned(owned: Pick<OwnedRunner, "send">, sessionId: string, text: string, attached: readonly StoredAttachment[]): void {
+  owned.send(sessionId, composeText(text, attached), imageBlocks(attached));
+}
+
 type Outgoing = { text: string; attached: readonly StoredAttachment[]; settle: MessageSettle | undefined };
 
 async function sendMessage(deps: MessageDeps, sessionId: string, { text, attached, settle }: Outgoing): Promise<MessageOutcome> {
@@ -190,11 +195,11 @@ async function sendMessage(deps: MessageDeps, sessionId: string, { text, attache
   rejectCompactMessage(text);
   const owned = deps.owned.isOwned(sessionId);
   const record = owned ? null : deps.store.get(sessionId);
-  const composed = composeText(text, attached);
   if (record === null) {
-    deps.owned.send(sessionId, composed, imageBlocks(attached));
+    sendOwned(deps.owned, sessionId, text, attached);
     return "delivered";
   }
+  const composed = composeText(text, attached);
   const sent = await postAndConfirm(deps, record, composed);
   // "queued" is not final: Claude Code holds a mid-turn message in its process only. Watch it until it shows or the chat idles.
   if (sent.outcome === "queued") deps.queue.watch({ sessionId, text: composed, readLines: sent.readLines, settle: settle ?? ((): void => undefined) });

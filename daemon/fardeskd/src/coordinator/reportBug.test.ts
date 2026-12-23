@@ -14,7 +14,7 @@ import { DO_NOT_SEND, MAX_ROUNDS, SEND, addTo } from "../bugReport/flow.js";
 import type { BugReportDesk, OwnerQuestion } from "../bugReport/flow.js";
 import type { IssueMatch } from "../bugReport/search.js";
 import { askThroughBroker } from "./reportDesk.js";
-import { coordinatorSystemPrompt } from "./session.js";
+import { coordinatorSystemPrompt } from "./prompt.js";
 import { reportBug } from "./toolsBugReport.js";
 import type { CoordinatorBackend } from "./types.js";
 

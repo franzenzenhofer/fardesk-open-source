@@ -1,4 +1,5 @@
 import type { FixtureCases } from "./fixtureTypes.js";
+import { FAKE_DEVICE_TOKEN } from "./fixturesAuth.js";
 
 const onlinePeer = {
   name: "Studio",
@@ -75,6 +76,12 @@ export const hubStateFixtures: FixtureCases<"HubState"> = {
     ],
   },
   aloneHub: { hub: "Linux", checkedAt: "2026-11-16T09:30:05.000Z", machines: [hubSelf] },
+  withStandIn: { hub: "Linux", checkedAt: "2026-11-16T09:30:05.000Z", machines: [hubSelf, onlinePeer], standIns: [{ name: "Studio", url: "http://100.64.0.8:4780" }] },
+};
+
+export const standInKeysFixtures: FixtureCases<"StandInKeys"> = {
+  none: { standIns: [], refused: [] },
+  oneStandIn: { standIns: [{ name: "Studio", url: "http://100.64.0.8:4780", token: FAKE_DEVICE_TOKEN }], refused: ["Laptop"] },
 };
 
 export const hubMessageListFixtures: FixtureCases<"HubMessageList"> = {

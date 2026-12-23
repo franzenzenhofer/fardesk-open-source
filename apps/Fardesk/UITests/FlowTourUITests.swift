@@ -118,13 +118,13 @@ final class FlowTourUITests: XCTestCase {
         if needs.exists, needs.isHittable { needs.tap(); shot("F19-01 first that needs me"); close() } else { missing("need you button") }
     }
 
-    /// The owner's phone is 320 pt wide (Display Zoom): the header must show its four icons and no "..." there, New
+    /// The owner's phone is 320 pt wide (Display Zoom): the header must show its three icons and no "..." there, New
     /// floats at the bottom right, and a long-pressed bubble stays in sight under its menu.
     func testN01NarrowScreenHeaderAndBubbles() {
         let narrow = ["-FardeskWidth", "320"]
         launchDemo(narrow)
         shot("N01-01 list header at 320 pt")
-        for id in ["home-filter-menu", "coordinator-button", "settings-button", "new-session-button"] where !element(id).isHittable {
+        for id in ["home-filter-menu", "coordinator-row", "settings-button", "new-session-button"] where !element(id).isHittable {
             missing("at 320 pt: \(id)")
         }
         if !app.buttons["Notifications"].firstMatch.isHittable { missing("at 320 pt: Notifications") }
@@ -187,9 +187,14 @@ final class FlowTourUITests: XCTestCase {
 
     func testF33CoordinatorAndOlderChats() {
         launchDemo()
+        if tap(id: "coordinator-row") {
+            shot("F34-01 coordinator")
+            app.navigationBars["Coordinator"].staticTexts.firstMatch.tap()
+            shot("F34-02 what the Coordinator remembers")
+            close(); close()
+        }
         for _ in 0..<8 { app.swipeUp() }
         shot("F33-01 end of the list")
-        if tap(id: "coordinator-row") { shot("F34-01 coordinator"); close() }
         if tap(label: "Older chats") { shot("F35-01 older chats"); close() }
     }
 

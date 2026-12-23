@@ -2,14 +2,13 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, expect } from "vitest";
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Activity } from "../../src/contract/schema.js";
 import { createBus, type Bus } from "../../src/core/bus.js";
 import { FardeskError } from "../../src/core/errors.js";
 import { createLogger } from "../../src/core/log.js";
-import { CLAUDE_CONFIG_ENV } from "../../src/agents/claude/owned/claudeEnv.js";
 import { claudeProgram } from "../../src/agents/claude/program.js";
 import { canRunFile, lookUp } from "../../src/agents/program.js";
 import { createOwnedRunner, type OwnedRunnerDeps } from "../../src/agents/claude/owned/runner.js";
@@ -18,9 +17,8 @@ import { createBroker, type Broker } from "../../src/permissions/broker.js";
 import { readClaudeRegistry } from "../../src/agents/claude/sessions/claudeRegistry.js";
 import { findTranscripts } from "../../src/agents/claude/sessions/transcriptFiles.js";
 import { makeTempDir, sleep, waitUntil } from "./env.js";
+import { CLAUDE_HOME, removeProjectFolders } from "./projectFolders.js";
 
-/** The home whose login the person running the tests uses: the one Claude Code itself picks (CLAUDE_CONFIG_DIR, else ~/.claude). */
-export const CLAUDE_HOME = process.env[CLAUDE_CONFIG_ENV] ?? join(homedir(), ".claude");
 export const TEST_MODEL = "haiku";
 export const TURN_TIMEOUT_MS = 90_000;
 const BROKER_TIMEOUT_MS = 120_000;
@@ -37,10 +35,6 @@ export type OwnedEnv = {
   runner: OwnedRunner;
   makeRunner(overrides?: Partial<OwnedRunnerDeps>): OwnedRunner;
 };
-
-export function encodeCwd(cwd: string): string {
-  return cwd.replace(/[^a-zA-Z0-9]/g, "-");
-}
 
 function collectPending(bus: Bus): PendingRequest[] {
   const pending: PendingRequest[] = [];
@@ -189,26 +183,4 @@ export async function startIdleSession(env: OwnedEnv): Promise<string> {
 
 export function registryEntriesIn(cwd: string): number {
   return readClaudeRegistry(CLAUDE_HOME).processes.filter((process) => process.cwd.startsWith(cwd)).length;
-}
-
-/** True when `path` (or the folder it resolves to) lies inside the test run's temp folder. */
-function insideTestTemp(path: string): boolean {
-  const roots = [tmpdir(), realpathSync(tmpdir())];
-  const forms = existsSync(path) ? [path, realpathSync(path)] : [path];
-  return forms.some((form) => roots.some((root) => form.startsWith(`${root}/`)));
-}
-
-/**
- * Deletes the Claude project folders a test project left in the Claude home (#440): the transcripts of its test
- * sessions. Only for a `cwd` inside the test temp folder, so the folder of a real project can never match; anything
- * else throws and deletes nothing.
- */
-export function removeProjectFolders(cwd: string, claudeHome: string = CLAUDE_HOME): void {
-  if (!insideTestTemp(cwd)) throw new Error(`not a test project inside the temp folder: ${cwd}`);
-  const prefix = encodeCwd(cwd);
-  const projects = join(claudeHome, "projects");
-  if (!existsSync(projects)) return;
-  for (const name of readdirSync(projects).filter((entry) => entry.startsWith(prefix))) {
-    rmSync(join(projects, name), { recursive: true, force: true, maxRetries: 3 });
-  }
 }

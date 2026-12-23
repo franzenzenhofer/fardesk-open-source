@@ -9,7 +9,7 @@ import { MASTER_ONLY_ROUTES, MASTER_ROUTE, requireMasterCaller } from "./masterR
 import type { MasterRoute } from "./masterRoutes.js";
 
 const SRC = join(import.meta.dirname, "..");
-const SOURCE_FOLDERS = ["server", "auth", "hub", "service"];
+const SOURCE_FOLDERS = ["server", "auth", "hub", "service", "standIn"];
 const CALL = /requireMasterCaller\(\s*([^,]+),/g;
 
 let daemon: TestDaemon | undefined;
@@ -39,7 +39,7 @@ describe("master-only routes", () => {
 
   it("is the only way a handler checks the master token: every call names MASTER_ROUTE, nothing compares the caller to the master id inline", () => {
     const calls = sourceFiles().filter((file) => !file.endsWith("masterRoutes.ts")).flatMap((file) => [...readFileSync(file, "utf8").matchAll(CALL)].map((match) => (match[1] ?? "").trim()));
-    expect(calls.length).toBe(Object.keys(MASTER_ROUTE).length);
+    expect(new Set(calls).size).toBe(Object.keys(MASTER_ROUTE).length);
     for (const argument of calls) expect(argument).toMatch(/^MASTER_ROUTE\./);
     const inline = sourceFiles().filter((file) => !file.endsWith("masterRoutes.ts") && /deviceId"\) !== MASTER_DEVICE_ID/.test(readFileSync(file, "utf8")));
     expect(inline).toEqual([]);

@@ -36,12 +36,15 @@ public struct FardeskAPI: Sendable {
     public let baseURL: URL
     public let token: String?
     public let timeout: TimeInterval
+    /// The computer that stands in for the hub, when the calls go there.
+    public let standIn: String?
     private let session: URLSession
 
-    public init(baseURL: URL, token: String?, timeout: TimeInterval = defaultTimeout) {
+    public init(baseURL: URL, token: String?, timeout: TimeInterval = defaultTimeout, standIn: String? = nil) {
         self.baseURL = baseURL
         self.token = token
         self.timeout = timeout
+        self.standIn = standIn
         session = FardeskSessions.http
     }
 
@@ -97,7 +100,11 @@ public struct FardeskAPI: Sendable {
         guard let response = try? FardeskJSON.makeDecoder().decode(ErrorResponse.self, from: data) else {
             return .decoding("HTTP \(status) without a contract error body")
         }
-        return .server(status: status, response: response)
+        let error = FardeskAPIError.server(status: status, response: response)
+        // Only the hub decides whether this device is logged in: for a stand-in that refuses its key, this device does
+        // not get through to it, and nothing else follows from that.
+        if let standIn, error.refusesLogin { return .transport(.refused(byStandIn: standIn)) }
+        return error
     }
 
     func urlRequest(for request: APIRequest) throws -> URLRequest {

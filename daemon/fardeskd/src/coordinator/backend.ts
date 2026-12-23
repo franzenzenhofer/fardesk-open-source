@@ -1,8 +1,10 @@
 // The coordinator's view of all machines: this daemon plus the linked peers.
 import { FardeskError, errorMessage } from "../core/errors.js";
-import type { Activity, PermissionDecision, SessionSummary } from "../contract/schema.js";
+import type { PermissionDecision, SessionSummary } from "../contract/schema.js";
 import { updateAll } from "../update/updateAll.js";
+import { withoutCoordinator } from "./chatId.js";
 import { activityLine } from "./lines.js";
+import { PENDING_SCAN_ROWS, openRequests } from "./openRequest.js";
 import { createReportDesk } from "./reportDesk.js";
 import type { ReportWiring } from "./reportDesk.js";
 import { knownMachines, machinesOf, requireEndpoint, resolveMachine, resolveKnown } from "./local.js";
@@ -14,9 +16,6 @@ import type { CoordinatorBackend, FailureReading, ListQuery, MachineEndpoint, Ma
 
 export { createLocalEndpoint } from "./local.js";
 export type { LocalServices } from "./local.js";
-
-/** How far back pending_requests looks in a session's feed for open requests. */
-const PENDING_SCAN_ROWS = 100;
 
 /** The chat's family (#242), its own name and its emoji pair, each only when it has one: chats of one family share a look. */
 const familyLook = ({ family, label }: SessionSummary): Pick<SessionRow, "family" | "name" | "emoji"> => ({
@@ -39,7 +38,7 @@ async function report<R>(machine: Machine, read: Read, pick: (session: SessionSu
   const base = { machine: machine.name, count: 0, agents: [] };
   if (machine.endpoint === null) return { report: { ...base, state: "not linked", detail: null }, rows: [] };
   try {
-    const sessions = await read(machine);
+    const sessions = withoutCoordinator(await read(machine));
     const rows = sessions.map(pick).filter((row): row is R => row !== null);
     return { report: { ...base, state: "ok", count: sessions.length, detail: null }, rows };
   } catch (error) {
@@ -55,26 +54,8 @@ async function across<R>(machines: Machine[], only: string | null, read: Read, p
 const visibleRead: Read = async (machine) => (machine.endpoint === null ? [] : machine.endpoint.sessions());
 const fullRead: Read = async (machine) => (machine.endpoint === null ? [] : machine.endpoint.allSessions());
 
-function openRequest(machine: string, session: { id: string; title: string }, activity: Activity): PendingRequest | null {
-  const base = { machine, sessionId: session.id, title: session.title, requestId: "" };
-  if (activity.kind === "permission" && activity.state === "pending" && activity.plan !== undefined) {
-    return { ...base, requestId: activity.requestId, kind: "permission", what: `${activity.title}\n${activity.plan}`, options: [...(activity.planChoices ?? [])], plan: activity.plan };
-  }
-  if (activity.kind === "permission" && activity.state === "pending") {
-    return { ...base, requestId: activity.requestId, kind: "permission", what: `${activity.title}: ${activity.summary}`, options: ["allow", "deny", "allow_always"] };
-  }
-  if (activity.kind === "question" && activity.state === "pending") {
-    return { ...base, requestId: activity.requestId, kind: "question", what: activity.text, options: activity.options, ...(activity.questions === undefined ? {} : { questions: activity.questions }) };
-  }
-  if (activity.kind === "dialog" && activity.state === "pending") {
-    return { ...base, requestId: activity.requestId, kind: "dialog", what: `${activity.dialogKind}: ${JSON.stringify(activity.payload)}`, options: activity.choices };
-  }
-  return null;
-}
-
 async function requestsOf(machines: Machine[], machine: string, session: { id: string; title: string }): Promise<PendingRequest[]> {
-  const page = await requireEndpoint(machines, machine).activity(session.id, PENDING_SCAN_ROWS);
-  return page.items.map((activity) => openRequest(machine, session, activity)).filter((row): row is PendingRequest => row !== null);
+  return openRequests(machine, session, (await requireEndpoint(machines, machine).activity(session.id, PENDING_SCAN_ROWS)).items);
 }
 
 /** One waiting session whose requests could not be read: said in the answer, so the requests of every other session still show. */
@@ -186,13 +167,23 @@ function guardDialog(mayApprove: boolean): void {
   if (!mayApprove) refuseApproval("dialogs (a dialog answer can spend quota or approve something)");
 }
 
+/** What one machine says about itself and about one of its chats. */
+function lookups(on: On): Pick<Actions, "readActivity" | "activities" | "machineFacts" | "findFolders"> {
+  const activities: Actions["activities"] = async (machine, sessionId, limit) => (await (await on(machine)).activity(sessionId, limit)).items;
+  return {
+    activities,
+    readActivity: async (machine, sessionId, limit) => (await activities(machine, sessionId, limit)).map(activityLine),
+    machineFacts: async (machine) => (await on(machine)).machine(),
+    findFolders: async (machine, query, limit) => (await on(machine)).folders(query, limit),
+  };
+}
+
 function actions(on: On, mayApprove: boolean): Actions {
   return {
-    readActivity: async (machine, sessionId, limit) => (await (await on(machine)).activity(sessionId, limit)).items.map(activityLine),
+    ...lookups(on),
     sendMessage: async (machine, sessionId, text) => (await on(machine)).message(sessionId, text),
     spawnSession: async (machine, request) => (await on(machine)).spawn(request),
     stopSession: async (machine, sessionId) => (await on(machine)).stop(sessionId),
-    findFolders: async (machine, query, limit) => (await on(machine)).folders(query, limit),
     decidePermission: async (machine, sessionId, requestId, { decision, message }): Promise<void> => {
       guardApproval(mayApprove, decision);
       await (await on(machine)).decide(sessionId, requestId, decision, message);

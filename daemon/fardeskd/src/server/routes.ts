@@ -18,6 +18,7 @@ import {
   screenDialogAnswerRequestSchema,
 } from "../contract/schema.js";
 import { MASTER_ROUTE, requireMasterCaller } from "../auth/masterRoutes.js";
+import { registerStandInRoutes } from "../standIn/routes.js";
 import { dropUnknownNotifications } from "../contract/notificationType.js";
 import { failureIssueRequestSchema } from "../failures/record.js";
 import { DEFAULT_FOLDER_LIMIT, MAX_FOLDER_LIMIT } from "../folders/search.js";
@@ -79,7 +80,6 @@ function readRoutes(app: App, services: Services, hooks: RouteHooks): void {
     const query = parseWith(folderSearchQuerySchema, c.req.query(), "query");
     return c.json(services.searchFolders(query.q, query.limit));
   });
-  app.get("/v1/coordinator", (c) => c.json(services.coordinatorState()));
   // Feature "failure-records": one record of this computer, for the Coordinator's read_failure; 404 for an id it does not keep.
   app.get("/v1/failures/:id", (c) => c.json(services.failure(c.req.param("id"))));
   app.get("/v1/sessions/:id/activity", (c) => {
@@ -200,8 +200,18 @@ function screenDialogRoutes(app: App, services: Services): void {
 }
 
 /** The app asks the Coordinator again when the answer was lost (#325): the same `clientMessageId` runs the prompt once. */
-function coordinatorRoute(app: App, services: Services, log: Logger): void {
+function coordinatorRoutes(app: App, services: Services, log: Logger): void {
   const dedupe = createMessageDedupe<ActionResult>();
+  app.get("/v1/coordinator", (c) => c.json(services.coordinatorState()));
+  app.get("/v1/coordinator/memory", (c) => c.json(services.coordinatorMemory()));
+  app.delete("/v1/coordinator/memory/:note", (c) => {
+    services.forgetCoordinatorNote(c.req.param("note"));
+    return c.json(OK);
+  });
+  app.delete("/v1/coordinator/memory", async (c) => {
+    await services.forgetCoordinator();
+    return c.json(OK);
+  });
   app.post("/v1/coordinator", async (c) => {
     const { prompt, clientMessageId } = await parseBody(c, coordinatorRequestSchema);
     const ask = (): Promise<ActionResult> => services.coordinator(prompt);
@@ -230,7 +240,7 @@ export function registerRoutes(app: App, services: Services, hooks: RouteHooks, 
   decisionRoutes(app, services, hooks);
   screenDialogRoutes(app, services);
   sessionActionRoutes(app, services);
-  coordinatorRoute(app, services, log);
+  coordinatorRoutes(app, services, log);
   registerIntakeRoutes(app, services);
   registerImageRoutes(app, services);
   registerUpdateRoutes(app, services);
@@ -238,6 +248,7 @@ export function registerRoutes(app: App, services: Services, hooks: RouteHooks, 
   registerPushRelayRoutes(app, services);
   registerNotifyRoute(app, services);
   registerAuthRoutes(app, services);
+  registerStandInRoutes(app, services);
   app.post("/v1/machine/hooks/repair", (c) => c.json(services.repairHooks()));
   // Feature "bug-reports": the Coordinator notes the issue a record was reported in, so it is not reported twice.
   app.post("/v1/failures/:id/issue", async (c) => {

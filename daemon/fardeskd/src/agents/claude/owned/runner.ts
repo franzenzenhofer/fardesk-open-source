@@ -70,7 +70,6 @@ export function createOwnedRunner(deps: OwnedRunnerDeps): OwnedRunner {
     compact: async (sessionId): Promise<void> => owned.require(sessionId).session.compact(deps.compactTimeoutMs),
     setModel: modelSetter(deps, owned),
     isOwned: (sessionId): boolean => owned.has(sessionId),
-    follow: (sessionId): string => owned.follow(sessionId),
     isBusy: (sessionId): boolean => owned.has(sessionId) && owned.require(sessionId).session.busy(),
     async close(): Promise<void> {
       owned.freeze();

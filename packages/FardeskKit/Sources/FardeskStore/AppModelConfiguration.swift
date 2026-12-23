@@ -28,6 +28,10 @@ public struct AppModelConfiguration: Sendable {
     /// mobile link most failures end within seconds, and the last known state is the better answer meanwhile.
     public static let defaultHubFailureGrace: TimeInterval = 30
     public let hubFailureGrace: TimeInterval
+    /// A hub that does not answer for this long is asked about at its stand-ins. Sooner than the grace: they look for the
+    /// hub themselves, so a weak link of this device changes nothing.
+    public static let defaultStandInAfter: TimeInterval = 10
+    public let standInAfter: TimeInterval
     /// How long a machine that is already offline is given to answer a refresh: it comes back or it does not.
     public static let defaultOfflineProbeTimeout: TimeInterval = 6
     public let offlineProbeTimeout: TimeInterval
@@ -71,6 +75,7 @@ public struct AppModelConfiguration: Sendable {
         hubPollInterval: TimeInterval = 5,
         hubPollTimeout: TimeInterval = AppModelConfiguration.defaultHubPollTimeout,
         hubFailureGrace: TimeInterval = AppModelConfiguration.defaultHubFailureGrace,
+        standInAfter: TimeInterval = AppModelConfiguration.defaultStandInAfter,
         offlineProbeTimeout: TimeInterval = AppModelConfiguration.defaultOfflineProbeTimeout,
         hubTransport: URL? = nil,
         cacheWriteDelay: TimeInterval = CacheWriter.delay,
@@ -97,6 +102,7 @@ public struct AppModelConfiguration: Sendable {
         self.hubTransport = hubTransport
         self.hubPollTimeout = hubPollTimeout
         self.hubFailureGrace = hubFailureGrace
+        self.standInAfter = standInAfter
         self.offlineProbeTimeout = offlineProbeTimeout
         self.hub = hub
         self.hubPollInterval = hubPollInterval

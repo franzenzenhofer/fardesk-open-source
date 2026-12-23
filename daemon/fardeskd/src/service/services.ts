@@ -11,23 +11,24 @@ import type { RunCommand } from "../config/bind.js";
 import { runCommand } from "../config/bind.js";
 import type { Config } from "../config/config.js";
 import { MAC_APP_CLI, tailscaleCommandsFor } from "../config/tailscale.js";
-import type { ActivityPage, HiddenSession, Machine, MachineHealth } from "../contract/schema.js";
+import type { HiddenSession, Machine, MachineHealth } from "../contract/schema.js";
 import { FardeskError } from "../core/errors.js";
 import { errorFields } from "../core/errorFields.js";
 import { createLogger, stderrSink } from "../core/log.js";
 import type { Logger } from "../core/log.js";
-import { createSessionDetail, pagedFeed } from "../sessions/feed.js";
+import { createSessionDetail, sessionFeed } from "../sessions/feed.js";
 import { isInsideOrEqual } from "../core/paths.js";
-import type { LocalServices as CoordinatorServices } from "../coordinator/backend.js";
-import { createCoordinator } from "../coordinator/session.js";
-import { coordinatorPlace, coordinatorRefusal, type CoordinatorPlace } from "../coordinator/placement.js";
+import { inOneChat } from "../coordinator/chatId.js";
 import { createFolderSearcher } from "../folders/search.js";
 import { createAttachmentStore, type AttachmentStore } from "../attachments/store.js";
-import { picturesBus, withPictures, type PictureLookup } from "../attachments/userPictures.js";
+import { picturesBus } from "../attachments/userPictures.js";
 import { createTelemetryStore } from "../telemetry/store.js";
 import { createFailureServices } from "../failures/service.js";
 import { startTailscaleWatch } from "./tailscaleWatch.js";
 import type { TailscaleWatch } from "./tailscaleWatch.js";
+import { createActivityPager, type ActivityPager } from "./activityPager.js";
+import { coordinate } from "./coordinatorShift.js";
+import { createStandInPost } from "../standIn/post.js";
 import { createCore } from "./core.js";
 import { drawAutoImage } from "./autoImage.js";
 import { checkImage, createImageStore } from "./imageStore.js";
@@ -48,9 +49,8 @@ import type { MachineFacts } from "./machine.js";
 import { createVisibleList, forgetRevived, hiddenRootsOf } from "./visibleList.js";
 import type { VisibleList } from "./visibleList.js";
 import { currentWaitOf } from "./attentionDismissals.js";
-import type { CoordinatorState, SessionSummary } from "../contract/schema.js";
-import type { MessageOutcome } from "../feed/messageOutcome.js";
-import type { ActionResult, ServiceOptions, Services } from "./types.js";
+import { machineLoad } from "./machineLoad.js";
+import type { ServiceOptions, Services } from "./types.js";
 
 type Reads = Pick<Services, "machine" | "sessions" | "allSessions" | "hiddenSessions" | "activity" | "detail" | "recentFolders">;
 type Writes = Pick<Services, "answerDialog" | "mute" | "dismissAttention" | "hide" | "registerDevice">;
@@ -83,47 +83,6 @@ export async function closeAfter(closers: Closer[], work: () => Promise<void>, l
   await runClosers(closers);
 }
 
-const refuseCoordinator = (place: Exclude<CoordinatorPlace, "here">) => (): Promise<ActionResult> =>
-  Promise.reject(new FardeskError("unsupported", coordinatorRefusal(place)));
-
-/**
- * A text message to the Coordinator's own chat after that chat ended is a prompt for the Coordinator: it resumes the
- * conversation with its tools. The list hides the coordinator folder, so the app never learns the chat ended, keeps its
- * last state ("Your turn") and sends a plain message, which an ended chat refuses. Pictures still take the plain way.
- */
-export function goesToCoordinator(sessionId: string, attachmentIds: readonly string[] | undefined, coordinatorId: string | null, sessions: readonly SessionSummary[]): boolean {
-  if (coordinatorId !== sessionId || (attachmentIds?.length ?? 0) > 0) return false;
-  return sessions.find((session) => session.id === sessionId)?.status === "ended";
-}
-
-/** The coordinator's session and its status, also once it ended and the list hides it, so an app never shows a stopped Coordinator as "Your turn". */
-export function coordinatorStateOf(sessionId: string | null, sessions: readonly SessionSummary[]): CoordinatorState {
-  const status = sessionId === null ? undefined : sessions.find((session) => session.id === sessionId)?.status;
-  return status === undefined ? { sessionId } : { sessionId, status };
-}
-
-/** `deviceNames`: the paired devices, which report_bug's scrubber must know (feature "bug-reports"). */
-function coordinate(config: Config, { agents, store, broker }: Core, services: CoordinatorServices, deviceNames: () => string[]): Pick<Services, "coordinator" | "coordinatorState" | "message"> {
-  const host = agents.host();
-  const place = coordinatorPlace(config);
-  if (place !== "here" || host === undefined) return { coordinator: refuseCoordinator(place === "here" ? "off" : place), coordinatorState: () => ({ sessionId: null }), message: services.message };
-  const coordinator = createCoordinator({ config, owned: host, services, reports: { broker, deviceNames } });
-  const ask = async (prompt: string): Promise<ActionResult> => {
-    const started = await coordinator.start(prompt);
-    store.refresh();
-    return started;
-  };
-  return {
-    coordinator: ask,
-    coordinatorState: () => coordinatorStateOf(coordinator.current(), services.allSessions()),
-    message: async (sessionId, text, attachmentIds, from): Promise<MessageOutcome> => {
-      if (!goesToCoordinator(sessionId, attachmentIds, coordinator.current(), services.allSessions())) return services.message(sessionId, text, attachmentIds, from);
-      await ask(text);
-      return "delivered";
-    },
-  };
-}
-
 function reach(config: Config, { store, notifier, pushMode }: Core): Pick<Services, "searchFolders" | "notifyPhone" | "sendNote" | "noticePhone" | "pushShowsText"> {
   const searcher = createFolderSearcher({ recent: () => store.recentFolders(), roots: config.folders.scanRoots, now: Date.now });
   return {
@@ -144,10 +103,10 @@ const healthOf = (core: Core): MachineHealth => ({ homesWithoutHooks: homesWitho
 /** What `GET /v1/machine` says: the daemon's facts, what its agents report, and the live state of the services. */
 function machineOf(core: Core, machine: MachineParts, sessionsCount: number): Machine {
   const { claudeVersion, homes, ghosttyAutomation, features, agents } = machineAgentFacts(core.agents.started);
-  return { ...machine.facts, features: [...machine.facts.features, ...features], claudeVersion, health: healthOf(core), homes, agents, sessionsCount, ghosttyAutomation, tailscale: machine.tailscale.current(), update: machine.updater.status(), pushMode: core.pushMode, ...displayNameField(core.machineLabelStore) };
+  return { ...machine.facts, features: [...machine.facts.features, ...features], claudeVersion, health: healthOf(core), homes, agents, sessionsCount, ghosttyAutomation, tailscale: machine.tailscale.current(), update: machine.updater.status(), pushMode: core.pushMode, load: machineLoad(), ...displayNameField(core.machineLabelStore) };
 }
 
-function reads(config: Config, core: Core, machine: MachineParts, pictures: PictureLookup): Reads {
+function reads(config: Config, core: Core, machine: MachineParts, page: ActivityPager): Reads {
   const { broker, store, hiddenStore } = core;
   const hiddenRoots = hiddenRootsOf(config);
   const { visible } = machine;
@@ -159,11 +118,7 @@ function reads(config: Config, core: Core, machine: MachineParts, pictures: Pict
       forgetRevived(core);
       return store.list().filter((session) => hiddenStore.isHidden(session.id)).map(({ id, title, cwd, updatedAt, label }) => ({ id, title: label.name ?? title, cwd, updatedAt }));
     },
-    activity(sessionId, query): ActivityPage {
-      const limit = Math.min(query.limit ?? config.activityPageLimit.default, config.activityPageLimit.max);
-      const page = pagedFeed(store, broker, sessionId, query.before === undefined ? { limit } : { before: query.before, limit });
-      return { ...page, items: page.items.map((activity) => withPictures(activity, sessionId, pictures)) };
-    },
+    activity: (sessionId, query) => page(sessionFeed(store, broker, sessionId), sessionId, query),
     detail: createSessionDetail(store, config.detail),
     // The coordinator's own folder and temp folders are no place to start a session: never offered.
     recentFolders: () => ({ folders: store.recentFolders().folders.filter((folder) => !hiddenRoots.some((root) => isInsideOrEqual(folder.path, root))) }),
@@ -312,6 +267,23 @@ function reloadVisibleHomes({ config, options, core, visible }: { config: Config
   return reloadHomes(config, options.configPath, core.store);
 }
 
+/** A device revoked or signed out here, or on the hub (its forget call), takes its held messages with it (L-6). */
+function goneWith(auth: AuthService): ReturnType<typeof sendersGone> {
+  const gone = sendersGone();
+  auth.onRetired((retired) => { gone.tell(retired.map((device) => device.id)); });
+  return gone;
+}
+
+type LastParts = { config: Config; log: Logger; closers: Closer[]; all: Omit<Services, "standIn" | "close"> };
+
+/** The services with the post of a stand-in, which works on all of them, and the end of everything. */
+function complete({ config, log, closers, all }: LastParts): Services {
+  const standIn = createStandInPost({ config, services: () => services, log });
+  const services: Services = { ...all, standIn, close: async (): Promise<void> => runClosers(closers) };
+  closers.push(() => { standIn.close(); });
+  return services;
+}
+
 export async function createServices(config: Config, options: ServiceOptions): Promise<Services> {
   const log = options.log ?? createLogger(stderrSink, () => new Date());
   const run: RunCommand = options.run ?? runCommand;
@@ -320,11 +292,11 @@ export async function createServices(config: Config, options: ServiceOptions): P
     const facts = factsFor(config, options);
     const core = await createCore(config, options, log, closers);
     const visible = createVisibleList(config, core, closers);
-    const attachments = createAttachmentStore({ stateDir: config.stateDir, log });
+    const attachments = createAttachmentStore({ stateDir: config.stateDir, log, inOneChat: (a, b) => inOneChat(core.diary, a, b) });
     const tailscale = startTailscaleWatch({ commands: tailscaleCommandsOf(options), run, log, pollMs: options.tailscalePollMs });
     closers.push(() => { tailscale.close(); });
     const updater = createUpdater({ stateDir: config.stateDir, machineName: config.name, ownVersion: facts.version, trustedKeys: trustedKeysAtStart(config.update.trustedKeys, log, options.publisherKeys), ...options.update });
-    const read = reads(config, core, { facts, visible, tailscale, updater }, attachments.picture);
+    const read = reads(config, core, { facts, visible, tailscale, updater }, createActivityPager(config, attachments.picture));
     const ask = core.agents.ask();
     closers.push(startHousekeeping({ config, core, sessions: read.sessions, log, ask }));
     const audit = createAuditLog({ stateDir: config.stateDir });
@@ -332,12 +304,11 @@ export async function createServices(config: Config, options: ServiceOptions): P
     const announce = announceListOf(core, read);
     core.store.onVanished(announce);
     const failures = createFailureServices({ stateDir: config.stateDir, machine: read.machine, log });
-    // A device revoked or signed out here, or on the hub (its forget call), takes its held messages with it (L-6).
-    const gone = sendersGone();
-    auth.onRetired((retired) => { gone.tell(retired.map((device) => device.id)); });
+    const gone = goneWith(auth);
     const cold = { ...coldWiringOf(config, core.store, log, (close) => { closers.push(close); }), onSendersGone: (forget: (deviceIds: readonly string[]) => void): void => { gone.listen(forget); } };
     const base = core.agents.gate({ ...read, ...failures, ...agentServices(core.agents, core.broker, attachments, { cold, log, derived: derivedInto(core) }), ...agentChecks(core.agents, () => healthOf(core)), ...intake(config, core, attachments), ...images(config, core), ...reach(config, core), ...writes(core, visible, announce), ...updates(updater), ...pushRelayServices(core, gone), renameMachine: createMachineRename({ config, store: core.machineLabelStore, read: read.machine, announce }), generateName: createNameOnRequest({ core, log, ask }), reloadHomes: (): { homes: string[] } => reloadVisibleHomes({ config, options, core, visible }) });
-    return { bus: picturesBus(core.bus, attachments.picture), auth, audit, ...base, ...coordinate(config, core, base, () => auth.devices("").devices.map((device) => device.name)), close: async (): Promise<void> => runClosers(closers) };
+    const all = coordinate(base, { config, core, attachments, deviceNames: () => auth.devices("").devices.map((device) => device.name), log, closers });
+    return complete({ config, log, closers, all: { ...all, bus: picturesBus(all.bus, attachments.picture), auth, audit } });
   } catch (error) {
     // The start-up error is the one to report: a closer that fails on the way out is logged, never allowed to replace it.
     await runClosers(closers).catch((closeError: unknown) => { log.warn("close_after_failed_start", { error: String(closeError) }); });

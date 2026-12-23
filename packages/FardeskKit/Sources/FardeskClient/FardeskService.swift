@@ -73,6 +73,11 @@ public protocol FardeskService: Sendable {
     func coordinatorState() async throws -> CoordinatorState
     /// `clientMessageId`: the outbox id of the prompt, the same on a resend (#325); nil for a prompt no outbox keeps.
     func askCoordinator(prompt: String, clientMessageId: String?) async throws -> ActionResult
+    /// What the Coordinator keeps about its owner (feature "coordinator-chat"), and the two ways to take it back: one line,
+    /// or everything, its history included.
+    func coordinatorMemory() async throws -> CoordinatorMemory
+    func forgetCoordinatorNote(id: String) async throws
+    func forgetCoordinator() async throws
     /// Asks macOS (once) whether the daemon may drive Ghostty, and answers what it found.
     func probeGhostty() async throws -> GhosttyProbeResult
 }

@@ -1,8 +1,12 @@
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import type { NewSessionRequest } from "../../../contract/schema.js";
 
-/** What a caller may add to a new session: extra MCP servers, pre-approved tools, the set of built-in tools, an appended system prompt, a fixed title, a session to resume (the same conversation, but with these extras). */
-export type SessionExtras = Pick<Options, "mcpServers" | "allowedTools" | "tools" | "systemPrompt" | "title" | "resume">;
+/**
+ * What a caller may add to a new session: extra MCP servers, pre-approved tools, the set of built-in tools, an appended
+ * system prompt, a fixed title, hooks of its own. No restart can give them back, so a session with extras is never restored:
+ * its caller starts the next one.
+ */
+export type SessionExtras = Pick<Options, "mcpServers" | "allowedTools" | "tools" | "systemPrompt" | "title" | "hooks">;
 
 /** An image sent along with a prompt as a content block (base64 data, no data: prefix). */
 export type OwnedImage = { mediaType: "image/png" | "image/jpeg"; data: string };
@@ -30,8 +34,6 @@ export type OwnedRunner = {
   /** Ends the owned process. The session stays resumable. */
   stop(sessionId: string): Promise<void>;
   isOwned(sessionId: string): boolean;
-  /** The id the session's conversation goes on under now: itself, or the newest id after a /clear (#246). */
-  follow(sessionId: string): string;
   /** True while a turn of that owned session is running. */
   isBusy(sessionId: string): boolean;
   /** Resumes every session that was owned when fardeskd last stopped. */

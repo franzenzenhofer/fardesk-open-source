@@ -1,6 +1,7 @@
 // POST /v1/push/relay: a paired phone hands this daemon its relay registration and the key for the end-to-end encrypted pushes.
 // DELETE /v1/push/relay/:relayId: the phone ends that registration (it turned the relay off, or forgot this computer).
-// POST /v1/push/forget: the hub tells a member that devices were revoked (master only; the hub fans a revoke out).
+// POST /v1/push/forget: the hub tells a member that devices were revoked (master only; the hub fans a revoke out): their
+// registrations go, and the keys the hub ordered here for them (auth/nodeKeys.ts).
 import { z } from "zod";
 import { MASTER_DEVICE_ID } from "../auth/deviceRegistry.js";
 import { MASTER_ROUTE, requireMasterCaller } from "../auth/masterRoutes.js";
@@ -26,6 +27,7 @@ export function registerPushRelayRoutes(app: App, services: Services): void {
   app.post("/v1/push/forget", async (c) => {
     requireMasterCaller(MASTER_ROUTE.pushForget, c.get("deviceId"), "forget the push registrations of devices");
     const { deviceIds, apnsTokens } = await parseBody(c, forgetPushRequestSchema);
+    services.auth.dropNodeKeys(deviceIds);
     await services.forgetPushOf(deviceIds, apnsTokens);
     return c.json({ ok: true });
   });

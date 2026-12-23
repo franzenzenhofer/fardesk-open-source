@@ -19,7 +19,7 @@ import { homesWithoutHooks, repairHooks } from "./hooks/state.js";
 import { HOOK_SOCKET_FILE } from "./hooks/socket.js";
 import { createClaudeSessionSource } from "./sessions/claudeSource.js";
 import { createClaudeProcessCheck } from "./sessions/processFit.js";
-import { createActions } from "./service/actions.js";
+import { createActions, sendOwned } from "./service/actions.js";
 import { watchClaudeVersion } from "./service/claudeVersion.js";
 import { createHookHandler } from "./service/hooks.js";
 import { createModelAsk } from "./service/modelAsk.js";
@@ -193,9 +193,9 @@ function machineOf(host: AgentHost, version: () => string | null, ghostty: Ghost
 function hostRuntimeOf(owned: Wiring["owned"], ask: ModelAsk | null): AgentHostRuntime {
   return {
     start: async (request, extras) => owned.start(request, extras),
-    send: (sessionId, text): void => { owned.send(sessionId, text); },
+    send: (sessionId, text, attached): void => { sendOwned(owned, sessionId, text, attached); },
     isOwned: (sessionId) => owned.isOwned(sessionId),
-    follow: (sessionId) => owned.follow(sessionId),
+    isBusy: (sessionId) => owned.isBusy(sessionId),
     stop: async (sessionId) => owned.stop(sessionId),
     ask,
   };

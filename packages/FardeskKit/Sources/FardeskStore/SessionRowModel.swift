@@ -98,18 +98,21 @@ public enum PreviewLead: Equatable, Sendable {
 /// ("Working · After that I'll fix the tasks file..."), the time, the badge, the pin.
 public struct SessionRowModel: Equatable, Sendable {
     public let title: String
-    public let preview: String
-    public let time: String?
-    public let badge: SessionBadge
+    public private(set) var preview: String
+    public private(set) var time: String?
+    public private(set) var badge: SessionBadge
     public let agent: AgentKind
     /// The agent's own id (its avatar picture is named after it) and the SF Symbol its machine gave it, for an agent the app has no picture for.
     public let agentID: String
     public let agentSymbol: String?
     public let pinned: Bool
     /// The highlighted words the preview starts with, if any; the rest of the line is `previewAfterLead`.
-    public let lead: PreviewLead?
+    public private(set) var lead: PreviewLead?
+    private let agentName: String
     /// One sentence for VoiceOver: the row is one button, the avatar, badge and pin are decorative.
-    public let accessibilityLabel: String
+    public var accessibilityLabel: String {
+        [title, agentName, preview, time, pinned ? "Pinned" : nil].compactMap { $0 }.joined(separator: ", ")
+    }
     /// A Dismiss button stands under the line (#260): the chat waits at the computer for a wait the computer can name.
     public let offersDismiss: Bool
 
@@ -150,14 +153,22 @@ public struct SessionRowModel: Equatable, Sendable {
         let presentation = AgentPresentation(session: session, agents: agents)
         agentID = presentation.id
         agentSymbol = presentation.symbol
+        agentName = presentation.displayName
         pinned = session.label.pinned
         preview = ending ? Self.endingPreview : newChat?.preview ?? Self.preview(subtitleParts)
         // A chat that starts is "now": like a working row, it shows no time.
         time = newChat == nil || newChat?.failed == true ? clock.time : nil
         lead = ending || stalled != nil || newChat != nil ? nil : PreviewLead(status: session.status, background: session.background, first: subtitleParts.first)
-        accessibilityLabel = [title, presentation.displayName, preview, time, pinned ? "Pinned" : nil]
-            .compactMap { $0 }
-            .joined(separator: ", ")
+    }
+
+    /// The row with `words` in place of its state, its last line and its time.
+    func saying(_ words: String, badge: SessionBadge) -> SessionRowModel {
+        var row = self
+        row.preview = words
+        row.badge = badge
+        row.lead = nil
+        row.time = nil
+        return row
     }
 
     /// Minutes without progress of a working session the daemon marks stalled; nil for every other session.

@@ -24,10 +24,10 @@ type Serving = { config: Config; literal: string | null; services: Services; clo
 async function serveAll(context: CommandContext, { config, literal, services, closers, log }: Serving): Promise<void> {
   const hub = startHub(config, services, createTailnetPeers({ commands: context.tailscaleCommands, run: context.run, log }));
   if (hub !== null) closers.push(() => { hub.close(); });
-  const streamRouter = hub === null ? {} : { streamRouter: createStreamRouter(hub) };
+  const streamRouter = createStreamRouter(() => hub ?? services.standIn.wiring()?.hub ?? null);
   const wiring = hub === null ? null : { hub, config };
   await serveOnAddresses(context, literal, async (address) => {
-    const listen = { address, port: config.bind.port, pingMs: config.intervals.pingMs, ...streamRouter };
+    const listen = { address, port: config.bind.port, pingMs: config.intervals.pingMs, streamRouter };
     const running = await startServer(createApp(services, undefined, wiring), listen, services.bus, services);
     context.io.stdout(`fardeskd listening on ${daemonUrl(config, running.address)}`);
     return running;

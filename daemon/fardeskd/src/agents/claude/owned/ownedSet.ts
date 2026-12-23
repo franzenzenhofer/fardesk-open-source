@@ -2,8 +2,11 @@ import { FardeskError } from "../../../core/errors.js";
 import type { RunningSession } from "./session.js";
 import type { OwnedEntry, StateFile } from "./stateFile.js";
 
-/** `home`: the Claude home folder the session runs in; resuming, stopping and restoring all use it. */
-export type Owned = { session: RunningSession; cwd: string; model: string | null; home: string };
+/**
+ * `home`: the Claude home folder the session runs in; resuming, stopping and restoring all use it. `restorable`: a daemon
+ * restart brings it back; false for one started with extras (types.ts).
+ */
+export type Owned = { session: RunningSession; cwd: string; model: string | null; home: string; restorable: boolean };
 
 export type OwnedSet = {
   /** Registers a running session; `conflict` when another live session already holds the id (the caller closes its own). */
@@ -12,8 +15,6 @@ export type OwnedSet = {
   remove(sessionId: string, session: RunningSession): void;
   /** Moves an owned entry to the id its conversation continues under (after /clear). */
   rekey(previousId: string, newId: string): void;
-  /** The id a session's conversation goes on under now: itself, or after one or more /clear the newest id (#246). */
-  follow(sessionId: string): string;
   /** The model the session runs on from now on (kept in the state file, so a resume or a restart continues on it). */
   setModel(sessionId: string, model: string | null): void;
   has(sessionId: string): boolean;
@@ -51,7 +52,7 @@ type Registry ={ owned: Map<string, Owned>; restoring: Map<string, OwnedEntry> }
 
 // What is running now plus what a restore has not brought back yet: a write in between never loses the latter.
 function entriesToWrite({ owned, restoring }: Registry): OwnedEntry[] {
-  const running = [...owned].map(([sessionId, entry]): OwnedEntry => ({ sessionId, cwd: entry.cwd, model: entry.model }));
+  const running = [...owned].filter(([, entry]) => entry.restorable).map(([sessionId, entry]): OwnedEntry => ({ sessionId, cwd: entry.cwd, model: entry.model }));
   const waiting = [...restoring.values()].filter((entry) => !owned.has(entry.sessionId));
   return [...running, ...waiting];
 }
@@ -76,30 +77,6 @@ const restoreBook = (restoring: Map<string, OwnedEntry>): Pick<OwnedSet, "beginR
   settleRestore: (sessionId): void => { restoring.delete(sessionId); },
 });
 
-/** The newest id over every clear since `sessionId`; a loop (never expected) stops at the id seen twice. */
-function followClears(continued: ReadonlyMap<string, string>, sessionId: string): string {
-  const seen = new Set<string>();
-  let at = sessionId;
-  for (let next = continued.get(at); next !== undefined && !seen.has(next); next = continued.get(at)) {
-    seen.add(at);
-    at = next;
-  }
-  return at;
-}
-
-/** /clear: the entry moves to the new id, and the old id keeps leading there (one small entry per clear while the daemon runs). */
-function clearBook(owned: Map<string, Owned>, persist: () => void): Pick<OwnedSet, "rekey" | "follow"> {
-  const continued = new Map<string, string>();
-  return {
-    rekey(previousId, newId): void {
-      moveEntry(owned, previousId, newId);
-      if (previousId !== newId) continued.set(previousId, newId);
-      persist();
-    },
-    follow: (sessionId): string => followClears(continued, sessionId),
-  };
-}
-
 export function createOwnedSet(stateFile: StateFile): OwnedSet {
   const registry: Registry = { owned: new Map<string, Owned>(), restoring: new Map<string, OwnedEntry>() };
   const { owned } = registry;
@@ -110,7 +87,6 @@ export function createOwnedSet(stateFile: StateFile): OwnedSet {
   return {
     ...lookups(owned),
     ...restoreBook(registry.restoring),
-    ...clearBook(owned, persist),
     add(sessionId, entry): void {
       refuseOtherLiveSession(owned, sessionId, entry);
       owned.set(sessionId, entry);
@@ -121,6 +97,7 @@ export function createOwnedSet(stateFile: StateFile): OwnedSet {
       owned.delete(sessionId);
       persist();
     },
+    rekey: (previousId, newId): void => { moveEntry(owned, previousId, newId); persist(); },
     setModel: (sessionId, model): void => { replaceModel(owned, sessionId, model); persist(); },
     freeze: (): void => { frozen = true; },
     persist,

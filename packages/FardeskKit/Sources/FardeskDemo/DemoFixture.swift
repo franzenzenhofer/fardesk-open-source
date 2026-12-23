@@ -21,6 +21,8 @@ struct DemoFixture {
 
     let machines: [MachineRecord]
     let sessions: [SessionRecord]
+    /// What the demo's Coordinator remembers.
+    let notes: [CoordinatorMemory.Note]
 
     static let fileName = "world"
     /// The one demo machine that reports a Coordinator (there is always one, owner 2026-12-02).
@@ -28,7 +30,7 @@ struct DemoFixture {
 
     /// Only this machine and its chats: the demo of a single computer without a hub.
     func withOnly(machine key: String) -> DemoFixture {
-        DemoFixture(machines: machines.filter { $0.key == key }, sessions: sessions.filter { $0.machine == key })
+        DemoFixture(machines: machines.filter { $0.key == key }, sessions: sessions.filter { $0.machine == key }, notes: notes)
     }
 
     /// Only these machines, in this order, and their chats (the chip row tests of #262); an unknown key is an error.
@@ -37,7 +39,7 @@ struct DemoFixture {
             guard let record = machines.first(where: { $0.key == key }) else { throw DemoError.fixtureInvalid("no demo computer \(key)") }
             return record
         }
-        return DemoFixture(machines: chosen, sessions: sessions.filter { keys.contains($0.machine) })
+        return DemoFixture(machines: chosen, sessions: sessions.filter { keys.contains($0.machine) }, notes: notes)
     }
     static let imageName = "hero"
 
@@ -50,10 +52,14 @@ struct DemoFixture {
 
     static func load(now: Date) throws -> DemoFixture {
         let root = try DemoJSON.object(resource(fileName, "json"))
-        guard let machines = root["machines"] as? [[String: Any]], let sessions = root["sessions"] as? [[String: Any]] else {
-            throw DemoError.fixtureInvalid("machines or sessions are missing")
+        guard let machines = root["machines"] as? [[String: Any]], let sessions = root["sessions"] as? [[String: Any]],
+              let notes = root["coordinatorNotes"] as? [String] else {
+            throw DemoError.fixtureInvalid("machines, sessions or the Coordinator's notes are missing")
         }
-        return DemoFixture(machines: try machines.map { try machine($0, now: now) }, sessions: try sessions.map { try session($0, now: now) })
+        return DemoFixture(
+            machines: try machines.map { try machine($0, now: now) }, sessions: try sessions.map { try session($0, now: now) },
+            notes: notes.enumerated().map { CoordinatorMemory.Note(id: "demo-note-\($0.offset)", text: $0.element, at: now) }
+        )
     }
 
     private static func machine(_ raw: [String: Any], now: Date) throws -> MachineRecord {

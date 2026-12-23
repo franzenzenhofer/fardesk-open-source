@@ -27,14 +27,13 @@ struct ForgetLoginTests {
             _ = await model.submit(OutgoingMessage(text: "queued of the old login"), to: ref)
             model.tell("something was said", failed: false)
             _ = model.createChat(NewSessionRequest(cwd: "/work", prompt: "x", worktree: false, model: nil), on: machines[0].id)
-            model.coordinatorSeenAt = Date()
             #expect(!model.outbox.messages.isEmpty && !model.notices.isEmpty && !model.newChats.isEmpty)
 
             model.wipe()
 
             #expect(model.outbox.messages.isEmpty, "the old login's message must not reach a machine paired later under the same name")
             #expect(model.notices.isEmpty && model.newChats.isEmpty && model.browsed.isEmpty && model.stepLogs.isEmpty)
-            #expect(model.startedSessions.isEmpty && model.repairs.runs.isEmpty && model.coordinatorSessionID == nil && model.coordinatorSeenAt == nil)
+            #expect(model.startedSessions.isEmpty && model.repairs.runs.isEmpty && model.coordinatorSessionID == nil)
             #expect(model.needsYou.isEmpty && model.onlineMachines.isEmpty)
             #expect(seen.last?.machines.isEmpty == true, "the widget snapshot and the Live Activity are told the state is empty")
             model.stop()

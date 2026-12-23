@@ -4,7 +4,7 @@ import { FardeskError } from "../core/errors.js";
 import { MASTER_DEVICE_ID } from "./deviceRegistry.js";
 
 /** The one list: the hub reads it to keep a device from these routes on a member, and every handler that demands the master token names its route from here. */
-export const MASTER_ROUTE = { homesReload: "/v1/homes/reload", pushForget: "/v1/push/forget", rotateToken: "/v1/auth/rotate-token", forceUpdate: "/v1/machine/update/force", notify: "/v1/notify" } as const;
+export const MASTER_ROUTE = { homesReload: "/v1/homes/reload", pushForget: "/v1/push/forget", rotateToken: "/v1/auth/rotate-token", forceUpdate: "/v1/machine/update/force", notify: "/v1/notify", nodeKey: "/v1/auth/node-key", standIn: "/v1/stand-in", standInChat: "/v1/stand-in/chat" } as const;
 export type MasterRoute = (typeof MASTER_ROUTE)[keyof typeof MASTER_ROUTE];
 export const MASTER_ONLY_ROUTES: readonly string[] = Object.values(MASTER_ROUTE);
 

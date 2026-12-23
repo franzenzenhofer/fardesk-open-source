@@ -205,7 +205,9 @@ struct HubResponsivenessTests {
             let steps = try #require(model.stepLogs[pending]?.steps)
             #expect(steps.count == 1 && (steps[0].text.hasPrefix("Chat started") || steps[0].state != .done))
             if let real = model.startedSessions[pending] {
-                #expect(model.outbox.pending(for: real).first?.kind == .reply, "the first message moved to the session it started")
+                // Claude Code may have written the message down by now: then its row stands in the feed in place of the waiting one.
+                let hasArrived = model.feeds.feed(for: real).activities.contains { if case .user(let row) = $0 { row.text == "What needs me?" } else { false } }
+                #expect(hasArrived || model.outbox.pending(for: real).first?.kind == .reply, "the first message moved to the session it started")
                 #expect(model.stepLogs[real]?.steps.last?.text == "Waiting for the first answer...")
             }
         }

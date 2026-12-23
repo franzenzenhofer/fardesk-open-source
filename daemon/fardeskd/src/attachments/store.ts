@@ -107,8 +107,12 @@ function checkQuota(index: Index, sessionId: string, incoming: number, quota: nu
   }
 }
 
-/** `log`: where a file that could not go into the chat's folder says why; absent: standard error. */
-export type AttachmentStoreOptions = { stateDir: string; now?: () => Date; sessionQuotaBytes?: number; log?: Logger };
+/** Whether two session ids are one chat, which then finds the files of both (the Coordinator's chat runs in several sessions). */
+export type InOneChat = (a: string, b: string) => boolean;
+const sameId: InOneChat = (a, b) => a === b;
+
+/** `log`: where a file that could not go into the chat's folder says why; absent: standard error. `inOneChat`: absent: each session is a chat of its own. */
+export type AttachmentStoreOptions = { stateDir: string; now?: () => Date; sessionQuotaBytes?: number; log?: Logger; inOneChat?: InOneChat };
 
 function checkUpload(mediaType: string, bytes: Uint8Array): MediaInfo {
   const info = mediaInfo(mediaType);
@@ -161,8 +165,10 @@ export function createAttachmentStore(options: AttachmentStoreOptions): Attachme
   const now = options.now ?? ((): Date => new Date());
   const log = options.log ?? createLogger(stderrSink, now);
   const index: Index = readJsonState(indexPath, indexSchema, "attachment index", { attachments: {} });
+  const inOneChat = options.inOneChat ?? sameId;
+  const find: FindStored = (sessionId, path) => Object.values(index.attachments).find((entry) => entry.path === path && inOneChat(entry.sessionId, sessionId));
   const pictures = createPictureIndex(options.stateDir);
-  const late = createLateMeasure(pictures, (stored) => readStored(index, stored.sessionId, stored.path).bytes);
+  const late = createLateMeasure(pictures, (stored) => readStored(find, stored.sessionId, stored.path).bytes);
   return {
     save({ sessionId, cwd, mediaType, filename, bytes }): AttachmentResult {
       const info = checkUpload(mediaType, bytes);
@@ -174,15 +180,13 @@ export function createAttachmentStore(options: AttachmentStoreOptions): Attachme
       if (info.kind === "image") keepPictureFacts(pictures, result, bytes, log);
       return result;
     },
-    resolve(sessionId, ids): StoredAttachment[] {
-      return ids.map((id) => {
-        const found = index.attachments[id];
-        if (found?.sessionId !== sessionId) throw new FardeskError("not_found", `attachment ${id} was not uploaded to session ${sessionId}`);
-        return found;
-      });
-    },
-    readByPath: (sessionId, path) => readStored(index, sessionId, path),
-    picture: (sessionId, path) => pictureOf(index, { index: pictures, late }, sessionId, path),
+    resolve: (sessionId, ids) => ids.map((id) => {
+      const found = index.attachments[id];
+      if (found === undefined || !inOneChat(found.sessionId, sessionId)) throw new FardeskError("not_found", `attachment ${id} was not uploaded to session ${sessionId}`);
+      return found;
+    }),
+    readByPath: (sessionId, path) => readStored(find, sessionId, path),
+    picture: (sessionId, path) => pictureOf(find(sessionId, path), { index: pictures, late }),
   };
 }
 
@@ -208,20 +212,18 @@ function keepPictureFacts(pictures: PictureIndex, stored: AttachmentResult, byte
   }
 }
 
-const findStored = (index: Index, sessionId: string, path: string): StoredAttachment | undefined =>
-  Object.values(index.attachments).find((entry) => entry.sessionId === sessionId && entry.path === path);
+type FindStored = (sessionId: string, path: string) => StoredAttachment | undefined;
 
 /** The kept facts of a picture; a picture stored before the daemon measured pictures is measured soon after this first ask. */
-function pictureOf(index: Index, pictures: { index: PictureIndex; late: LateMeasure }, sessionId: string, path: string): MeasuredPicture | null {
-  const found = findStored(index, sessionId, path);
+function pictureOf(found: StoredAttachment | undefined, pictures: { index: PictureIndex; late: LateMeasure }): MeasuredPicture | null {
   if (found === undefined || mediaInfo(found.mediaType).kind !== "image") return null;
   const known = pictures.index.get(found.attachmentId);
   if (known === undefined) pictures.late.ask(found);
   return known ?? null;
 }
 
-function readStored(index: Index, sessionId: string, path: string): { mediaType: string; bytes: Uint8Array<ArrayBuffer> } {
-  const found = findStored(index, sessionId, path);
+function readStored(find: FindStored, sessionId: string, path: string): { mediaType: string; bytes: Uint8Array<ArrayBuffer> } {
+  const found = find(sessionId, path);
   if (found === undefined) throw new FardeskError("not_found", `no attachment ${path} in session ${sessionId}`);
   try {
     if (!lstatSync(found.path).isFile()) throw new Error("not a regular file");

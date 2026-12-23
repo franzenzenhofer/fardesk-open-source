@@ -21,10 +21,6 @@ struct SessionLookTests {
         #expect(SessionRowGlyph(session: working).pulses && SessionRowGlyph(session: working).tint == .ok)
     }
 
-    @Test func aStalledCoordinatorGetsTheNeedsYouBadge() throws {
-        #expect(CoordinatorUnread.badge(session: try stalled(), seenAt: nil) == .needsYou)
-    }
-
     @Test func aStalledChatSortsWithTheWaitingOnes() throws {
         let working = try Fixtures.session("working", overriding: ["id": "w1", "updatedAt": "2020-01-15T09:00:00.000Z"])
         let late = try Fixtures.session("working", overriding: ["id": "s1", "updatedAt": "2020-01-15T07:00:00.000Z", "stalledSince": "2020-01-15T06:50:00.000Z"])

@@ -47,6 +47,20 @@ describe("the probe loop", () => {
     await waitUntil(() => monitor.status().lastSeen !== first);
     expect(lines.join("")).toContain("a listener failed");
   });
+
+  it("tells once that a computer is back when only its stream broke: a daemon starts again faster than the probe looks", async () => {
+    const member = await fakeMember({ status: 200 });
+    const streams = member.streams();
+    const told: string[] = [];
+    const monitor = watchMember("Member", member.url, undefined, () => { told.push("back"); });
+    await waitUntil(() => told.length === 1 && monitor.streamLive());
+    for (const client of streams.clients) client.terminate();
+    await waitUntil(() => told.length === 2);
+    expect(monitor.status().online).toBe(true);
+    const looks = new Set<string | null>();
+    await waitUntil(() => looks.add(monitor.status().lastSeen).size > 3);
+    expect(told).toHaveLength(2);
+  });
 });
 
 describe("ingest", () => {

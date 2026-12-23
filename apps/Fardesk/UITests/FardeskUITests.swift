@@ -236,14 +236,16 @@ final class FardeskUITests: XCTestCase {
         shot("trailing swipe")
     }
 
-    /// Ticket #104: in the demo the Coordinator row is disabled, and Settings greys out Add Machine, Log Out and the
-    /// notification switches.
+    /// Ticket #104: in the demo the Coordinator's chat is read like every chat, its composer is greyed out, and Settings
+    /// greys out Add Machine, Log Out and the notification switches.
     func testDemoDisablesWhatNeedsARealMachine() throws {
         let app = startDemo()
         let row = element(app, "coordinator-row")
-        for _ in 0..<6 where !row.exists { app.swipeUp() }   // the row is at the end of the list (owner, 2026-11-25)
-        XCTAssertFalse(row.isEnabled, "the Coordinator is not part of the demo")
-        app.swipeDown(); app.swipeDown(); app.swipeDown()
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "the first chat of the list, without scrolling")
+        row.tap()
+        XCTAssertTrue(app.navigationBars["Coordinator"].waitForExistence(timeout: 5))
+        XCTAssertFalse(element(app, "composer-field").isEnabled, "the demo never talks to an AI")
+        app.navigationBars.buttons.firstMatch.tap()
         app.buttons["Settings"].tap()
         XCTAssertTrue(app.buttons["Add Machine"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Add Machine"].isEnabled)
@@ -254,11 +256,11 @@ final class FardeskUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Leave demo"].isEnabled, "what works in the demo stays enabled")
     }
 
-    func testCoordinatorButtonOpensTheScreenAtOnce() throws {
+    func testTheCoordinatorsRowOpensItsChatAtOnce() throws {
         let app = try launch()
-        let row = element(app, "coordinator-button")
+        let row = element(app, "coordinator-row")
         XCTAssertTrue(row.waitForExistence(timeout: 30))
-        tapAndMeasure("coordinator button", app, row, key: "coordinator.open", until: app.navigationBars["Coordinator"])
+        tapAndMeasure("coordinator row", app, row, key: "coordinator.open", until: app.navigationBars["Coordinator"])
         XCTAssertTrue(element(app, "composer-field").waitForExistence(timeout: 2), "the composer is there before any answer")
         sleep(2)
         XCTAssertEqual(app.state, .runningForeground, "the app is still running 2 s after opening the Coordinator")
@@ -268,7 +270,7 @@ final class FardeskUITests: XCTestCase {
     /// Logs in once with the pairing link, quits, and starts again with the hub unreachable (same identity).
     private func relaunchWithHubDown() throws -> XCUIApplication {
         let first = try launch()
-        XCTAssertTrue(element(first, "coordinator-button").waitForExistence(timeout: 30))
+        XCTAssertTrue(element(first, "coordinator-row").waitForExistence(timeout: 30))
         first.terminate()
         let app = XCUIApplication()
         app.launchArguments = ["-FardeskHubDown", "YES", "-FardeskUITest", "YES", "-FardeskTailscale", "on"]
@@ -307,9 +309,9 @@ final class FardeskUITests: XCTestCase {
     func testALoggedInLaunchShowsTheListFastAndNeverAPasswordField() throws {
         let app = try launch()
         let start = ProcessInfo.processInfo.systemUptime
-        let row = element(app, "coordinator-button")
-        XCTAssertTrue(row.waitForExistence(timeout: 3), "the Coordinator button within 3 s of launch")
-        note("coordinator button after \(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) ms")
+        let row = element(app, "coordinator-row")
+        XCTAssertTrue(row.waitForExistence(timeout: 3), "the Coordinator's row within 3 s of launch")
+        note("coordinator row after \(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) ms")
         XCTAssertFalse(app.secureTextFields["Password"].exists, "no login field in a logged-in launch")
         let banner = element(app, "hub-status")
         let gone = NSPredicate(format: "exists == false")
@@ -320,8 +322,8 @@ final class FardeskUITests: XCTestCase {
 
     func testEveryScreenOpensOnceWithoutCrashing() throws {
         let app = try launch()
-        XCTAssertTrue(element(app, "coordinator-button").waitForExistence(timeout: 30))
-        element(app, "coordinator-button").tap()
+        XCTAssertTrue(element(app, "coordinator-row").waitForExistence(timeout: 30))
+        element(app, "coordinator-row").tap()
         XCTAssertTrue(app.navigationBars["Coordinator"].waitForExistence(timeout: 2))
         app.navigationBars.buttons.firstMatch.tap()
         element(app, "new-session-button").tap()
@@ -362,7 +364,7 @@ final class FardeskUITests: XCTestCase {
 
     func testNoSpinnerStaysWithoutWordsAfterOneSecond() throws {
         let app = try launch()
-        XCTAssertTrue(element(app, "coordinator-button").waitForExistence(timeout: 30))
+        XCTAssertTrue(element(app, "coordinator-row").waitForExistence(timeout: 30))
         sleep(1)
         let words = element(app, "hub-status").exists || element(app, "step-log").exists || element(app, "feedback-toast").exists
         if app.activityIndicators.count > 0 {

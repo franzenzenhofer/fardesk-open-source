@@ -1,12 +1,12 @@
 // Test runs leave nothing behind (#436): every run has a temp folder of its own that teardown deletes (#439), and the
-// real-Claude tests delete the Claude project folders of their test projects (#440).
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+// real-Claude tests delete the Claude project folders of their test projects (#440) and the plans of their chats (#581).
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../test/support/env.js";
-import { RUN_FOLDER_PREFIX } from "../../test/support/globalSetup.js";
-import { encodeCwd, removeProjectFolders } from "../../test/support/owned.js";
+import { encodeCwd, removeProjectFolders, removeProjectFoldersOfRun, RUN_FOLDER_PREFIX } from "../../test/support/projectFolders.js";
 import { SANDBOX_ENV } from "./sandbox.js";
 
 const MKDTEMP_SUFFIX = /^[A-Za-z0-9]{6}$/;
@@ -51,6 +51,18 @@ describe("removeProjectFolders", () => {
     expect(existsSync(join(home, "projects", other))).toBe(true);
   });
 
+  it("deletes the plan files of the test project's own chats, and no other plan (#581)", () => {
+    const cwd = makeTempDir("fd-owned-");
+    const home = claudeHomeWith([encodeCwd(cwd)]);
+    const [own, other] = [randomUUID(), randomUUID()];
+    writeFileSync(join(home, "projects", encodeCwd(cwd), `${own}.jsonl`), "{}\n");
+    mkdirSync(join(home, "plans"));
+    const kept = [`make-a-plan-calm-river-of-${other}.md`, "older-plan-without-a-chat.md"];
+    for (const name of [`make-a-plan-green-kettle-of-${own}.md`, ...kept]) writeFileSync(join(home, "plans", name), "# Plan\n");
+    removeProjectFolders(cwd, home);
+    expect(readdirSync(join(home, "plans")).sort()).toEqual([...kept].sort());
+  });
+
   it("refuses a project outside the temp folder and deletes nothing", () => {
     const real = join(homedir(), "fardesk-not-a-test-project");
     const home = claudeHomeWith([encodeCwd(real)]);
@@ -60,5 +72,19 @@ describe("removeProjectFolders", () => {
 
   it("does nothing when the Claude home has no projects folder yet", () => {
     expect(() => { removeProjectFolders(makeTempDir("fd-owned-"), makeTempDir("fd-claude-home-")); }).not.toThrow();
+  });
+});
+
+describe("removeProjectFoldersOfRun", () => {
+  it("deletes what this run's test projects left, and nothing of another run or of a person", () => {
+    const home = makeTempDir("fd-claude-home-");
+    const kept = ["-Users-somebody-dev-project", "-private-tmp-fdv-Other1-fds-one-coordinator"];
+    for (const name of [encodeCwd(makeTempDir("fd-owned-")), ...kept]) mkdirSync(join(home, "projects", name), { recursive: true });
+    removeProjectFoldersOfRun(home);
+    expect(readdirSync(join(home, "projects")).sort()).toEqual([...kept].sort());
+  });
+
+  it.each(["", "/", "/private/tmp", homedir()])("refuses %j, which is no run's folder", (folder) => {
+    expect(() => { removeProjectFoldersOfRun(makeTempDir("fd-claude-home-"), folder); }).toThrow("not the temp folder of a test run");
   });
 });

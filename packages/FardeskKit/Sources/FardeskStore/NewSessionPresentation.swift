@@ -191,7 +191,7 @@ public enum NewSessionPresentation {
         guard onlineCount == 0 else { return nil }
         switch hubStatus {
         case .unreachable?: return "No machine online. The hub does not answer. Retrying..."
-        case .connecting?, .reachable?: return "No machine online yet. Connecting to the hub..."
+        case .connecting?, .reachable?, .standIn?: return "No machine online yet. Connecting to the hub..."
         case nil: return "No machine online yet. Connecting..."
         }
     }

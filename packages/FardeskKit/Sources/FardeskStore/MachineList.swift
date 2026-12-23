@@ -27,6 +27,9 @@ public struct MachineList: Codable, Equatable, Sendable {
     /// The hub every call goes through; nil = talk to each machine itself. With a hub the
     /// endpoints are its machines, kept here only so a restart shows them before the hub answers.
     public private(set) var hub: HubLink?
+    /// The computers that take over while the hub is away, as the hub last named them; this device's keys for them are in
+    /// the token store. Nil: none.
+    public private(set) var standIns: [HubStandIn]?
 
     public init(endpoints: [MachineEndpoint] = [], hub: HubLink? = nil) {
         self.endpoints = endpoints
@@ -35,8 +38,15 @@ public struct MachineList: Codable, Equatable, Sendable {
 
     /// Switches hub mode on (or off with nil). The endpoints stay only while the hub stays the same.
     public mutating func setHub(_ link: HubLink?) {
-        if link != hub { endpoints = [] }
+        if link != hub {
+            endpoints = []
+            standIns = nil
+        }
         hub = link
+    }
+
+    public mutating func setStandIns(_ list: [HubStandIn]?) {
+        standIns = list
     }
 
     /// Replaces the endpoints with the hub's machines.

@@ -1,0 +1,12 @@
+{
+  "standIns": [
+    {
+      "name": "Studio",
+      "url": "http://100.64.0.8:4780",
+      "token": "d0e1f2a3d0e1f2a3d0e1f2a3d0e1f2a3d0e1f2a3d0e1f2a3d0e1f2a3d0e1f2a3"
+    }
+  ],
+  "refused": [
+    "Laptop"
+  ]
+}

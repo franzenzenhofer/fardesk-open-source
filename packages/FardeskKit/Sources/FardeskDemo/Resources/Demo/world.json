@@ -8,9 +8,9 @@
     "name": "Studio",
     "hostname": "studio.demo.invalid",
     "os": "macos",
-    "version": "4.10.0",
+    "version": "4.48.1",
     "claudeVersion": "2.1.325",
-    "sessionsCount": 6,
+    "sessionsCount": 7,
     "models": [
      "claude-opus-5-5",
      "claude-sonnet-5-5"
@@ -37,7 +37,8 @@
      "chat-emoji",
      "machine-display-name",
      "screen-dialogs",
-     "dismiss-attention"
+     "dismiss-attention",
+     "coordinator-chat"
     ],
     "update": {
      "state": "idle",
@@ -72,7 +73,7 @@
     "name": "Laptop",
     "hostname": "laptop.demo.invalid",
     "os": "macos",
-    "version": "4.10.0",
+    "version": "4.48.1",
     "claudeVersion": "2.1.325",
     "sessionsCount": 5,
     "models": [
@@ -133,7 +134,7 @@
     "name": "Build server",
     "hostname": "build-server.demo.invalid",
     "os": "macos",
-    "version": "4.10.0",
+    "version": "4.48.1",
     "claudeVersion": "2.1.325",
     "sessionsCount": 3,
     "models": [
@@ -190,7 +191,7 @@
     "name": "Busy Mini",
     "hostname": "slow.demo.invalid",
     "os": "macos",
-    "version": "4.10.0",
+    "version": "4.48.1",
     "claudeVersion": "2.1.325",
     "sessionsCount": 0,
     "models": [
@@ -252,7 +253,7 @@
     "name": "Sleepy iMac",
     "hostname": "notontailscale.demo.invalid",
     "os": "macos",
-    "version": "4.10.0",
+    "version": "4.48.1",
     "claudeVersion": "2.1.325",
     "sessionsCount": 0,
     "models": [
@@ -314,7 +315,7 @@
     "name": "Travel Laptop",
     "hostname": "notreachable.demo.invalid",
     "os": "macos",
-    "version": "4.10.0",
+    "version": "4.48.1",
     "claudeVersion": "2.1.325",
     "sessionsCount": 0,
     "models": [
@@ -376,7 +377,7 @@
     "name": "Home server",
     "hostname": "daemondown.demo.invalid",
     "os": "macos",
-    "version": "4.10.0",
+    "version": "4.48.1",
     "claudeVersion": "2.1.325",
     "sessionsCount": 0,
     "models": [
@@ -438,7 +439,7 @@
     "name": "Old Laptop",
     "hostname": "refused.demo.invalid",
     "os": "macos",
-    "version": "4.10.0",
+    "version": "4.48.1",
     "claudeVersion": "2.1.325",
     "sessionsCount": 0,
     "models": [
@@ -500,7 +501,7 @@
     "name": "New Studio",
     "hostname": "unknown.demo.invalid",
     "os": "macos",
-    "version": "4.10.0",
+    "version": "4.48.1",
     "claudeVersion": "2.1.325",
     "sessionsCount": 0,
     "models": [
@@ -557,6 +558,105 @@
   }
  ],
  "sessions": [
+  {
+   "machine": "studio",
+   "activities": [
+    {
+     "kind": "user",
+     "id": "17cb4b59-5707-419d-88f2-0c1e0df23690",
+     "text": "What needs me?",
+     "ts": 385
+    },
+    {
+     "kind": "assistant",
+     "id": "2992bafe-cfcc-4ec8-8d37-09f1b8930174",
+     "text": "Two chats wait for you. [Per-key rate limits](fardesk://chat/Build%20server/77777777-7777-4777-8777-777777777777) on Build server asks whether the announcement may go out as shown. [Hero section redesign](fardesk://chat/Laptop/55555555-5555-4555-8555-555555555555) on Laptop wants to deploy a preview.\n\n[Faster Lanczos resize](fardesk://chat/Laptop/44444444-4444-4444-8444-444444444444) on Laptop is still benchmarking.",
+     "ts": 368
+    },
+    {
+     "kind": "user",
+     "id": "d854d54d-e7cc-4c36-8fc4-62e4a8cf3519",
+     "text": "Ask the resize chat to try a 4K picture too, and tell me when it is done.",
+     "ts": 351
+    },
+    {
+     "kind": "tool",
+     "id": "toolu_20522919daf84f488a3781ce",
+     "tool": "mcp__fardesk__give_work",
+     "title": "Give work",
+     "status": "ok",
+     "hasDetail": true,
+     "durationMs": 17000,
+     "ts": 334
+    },
+    {
+     "kind": "assistant",
+     "id": "d9ff2d62-4a6e-4eb9-83dd-8bab156a0dc2",
+     "text": "Done: [Faster Lanczos resize](fardesk://chat/Laptop/44444444-4444-4444-8444-444444444444) on Laptop takes the 4K picture next. I'll tell you when it is finished.",
+     "ts": 300
+    }
+   ],
+   "details": {
+    "toolu_20522919daf84f488a3781ce": {
+     "activityId": "toolu_20522919daf84f488a3781ce",
+     "kind": "output",
+     "truncated": false,
+     "sections": [
+      {
+       "title": "Give work",
+       "subtitle": "",
+       "added": 0,
+       "removed": 0,
+       "lines": [
+        {
+         "number": null,
+         "sign": " ",
+         "text": "Given to the open chat Faster Lanczos resize on Laptop. It reads the message after its current step."
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "summary": {
+    "id": "coordinator",
+    "title": "Coordinator",
+    "cwd": "/tmp/fardesk-demo/studio/fardesk/coordinator",
+    "status": "idle",
+    "waitingFor": null,
+    "owned": true,
+    "replyMode": "composer",
+    "canStop": false,
+    "summary": "I'll tell you when it is finished.",
+    "model": "claude-opus-5-5",
+    "pid": null,
+    "muted": false,
+    "permissionMode": "default",
+    "contextTokens": null,
+    "label": {
+     "name": null,
+     "color": null,
+     "pinned": false
+    },
+    "autoColor": null,
+    "agent": "claude",
+    "background": 0,
+    "home": null,
+    "startedAgoSec": 385,
+    "updatedAgoSec": 300,
+    "cacheExpiresInSec": null,
+    "capabilities": [
+     "read",
+     "detail",
+     "live",
+     "message",
+     "attach",
+     "clear",
+     "compact",
+     "model"
+    ]
+   }
+  },
   {
    "machine": "studio",
    "summary": {
@@ -630,7 +730,7 @@
      "kind": "tool",
      "id": "toolu_6b07d38e70aa4b99886b56d6",
      "tool": "TaskCreate",
-     "title": "Used TaskCreate",
+     "title": "Added a task: Find where the chart builds its labels",
      "status": "ok",
      "hasDetail": true,
      "durationMs": 17000,
@@ -640,7 +740,7 @@
      "kind": "tool",
      "id": "toolu_8ed4064516044c738e7e5c63",
      "tool": "TaskCreate",
-     "title": "Used TaskCreate",
+     "title": "Added a task: Pass the city's time zone to formatHour",
      "status": "ok",
      "hasDetail": true,
      "durationMs": 17000,
@@ -650,7 +750,7 @@
      "kind": "tool",
      "id": "toolu_7d65b6feed7e430b8ddb4e34",
      "tool": "TaskCreate",
-     "title": "Used TaskCreate",
+     "title": "Added a task: Show a sun icon between sunrise and sunset",
      "status": "ok",
      "hasDetail": true,
      "durationMs": 17000,
@@ -660,7 +760,7 @@
      "kind": "tool",
      "id": "toolu_2f719a27b2ba43668a3ce741",
      "tool": "TaskCreate",
-     "title": "Used TaskCreate",
+     "title": "Added a task: Update the chart tests",
      "status": "ok",
      "hasDetail": true,
      "durationMs": 17000,
@@ -670,7 +770,7 @@
      "kind": "tool",
      "id": "toolu_006a9a3fee0b4a8288badb74",
      "tool": "TaskUpdate",
-     "title": "Used TaskUpdate",
+     "title": "Updated task 1",
      "status": "ok",
      "hasDetail": true,
      "durationMs": 17000,
@@ -690,7 +790,7 @@
      "kind": "tool",
      "id": "toolu_2332165b968f46738a029580",
      "tool": "TaskUpdate",
-     "title": "Used TaskUpdate",
+     "title": "Updated task 1",
      "status": "ok",
      "hasDetail": true,
      "durationMs": 17000,
@@ -700,7 +800,7 @@
      "kind": "tool",
      "id": "toolu_a5310ed7772f4d678f0c50be",
      "tool": "TaskUpdate",
-     "title": "Used TaskUpdate",
+     "title": "Updated task 2",
      "status": "ok",
      "hasDetail": true,
      "durationMs": 17000,
@@ -742,7 +842,7 @@
      "kind": "tool",
      "id": "toolu_2db6823f90eb414e803bd7f5",
      "tool": "TaskUpdate",
-     "title": "Used TaskUpdate",
+     "title": "Updated task 2",
      "status": "ok",
      "hasDetail": true,
      "durationMs": 17000,
@@ -758,7 +858,7 @@
      "kind": "tool",
      "id": "toolu_bf34ca3f0d854b2a87844887",
      "tool": "TaskUpdate",
-     "title": "Used TaskUpdate",
+     "title": "Updated task 3",
      "status": "ok",
      "hasDetail": true,
      "durationMs": 17000,
@@ -778,7 +878,7 @@
      "truncated": false,
      "sections": [
       {
-       "title": "Used TaskCreate",
+       "title": "Added a task: Find where the chart builds its labels",
        "subtitle": "",
        "added": 0,
        "removed": 0,
@@ -798,7 +898,7 @@
      "truncated": false,
      "sections": [
       {
-       "title": "Used TaskCreate",
+       "title": "Added a task: Pass the city's time zone to formatHour",
        "subtitle": "",
        "added": 0,
        "removed": 0,
@@ -818,7 +918,7 @@
      "truncated": false,
      "sections": [
       {
-       "title": "Used TaskCreate",
+       "title": "Added a task: Show a sun icon between sunrise and sunset",
        "subtitle": "",
        "added": 0,
        "removed": 0,
@@ -838,7 +938,7 @@
      "truncated": false,
      "sections": [
       {
-       "title": "Used TaskCreate",
+       "title": "Added a task: Update the chart tests",
        "subtitle": "",
        "added": 0,
        "removed": 0,
@@ -858,7 +958,7 @@
      "truncated": false,
      "sections": [
       {
-       "title": "Used TaskUpdate",
+       "title": "Updated task 1",
        "subtitle": "",
        "added": 0,
        "removed": 0,
@@ -903,7 +1003,7 @@
      "truncated": false,
      "sections": [
       {
-       "title": "Used TaskUpdate",
+       "title": "Updated task 1",
        "subtitle": "",
        "added": 0,
        "removed": 0,
@@ -923,7 +1023,7 @@
      "truncated": false,
      "sections": [
       {
-       "title": "Used TaskUpdate",
+       "title": "Updated task 2",
        "subtitle": "",
        "added": 0,
        "removed": 0,
@@ -1081,7 +1181,7 @@
      "truncated": false,
      "sections": [
       {
-       "title": "Used TaskUpdate",
+       "title": "Updated task 2",
        "subtitle": "",
        "added": 0,
        "removed": 0,
@@ -1101,7 +1201,7 @@
      "truncated": false,
      "sections": [
       {
-       "title": "Used TaskUpdate",
+       "title": "Updated task 3",
        "subtitle": "",
        "added": 0,
        "removed": 0,
@@ -3129,7 +3229,7 @@
      "color": null,
      "pinned": false
     },
-    "autoColor": "#2E8B57",
+    "autoColor": "#1AA1FB",
     "agent": "claude",
     "background": 0,
     "home": "Personal",
@@ -3147,5 +3247,10 @@
    ],
    "details": {}
   }
+ ],
+ "coordinatorNotes": [
+  "Wants short answers and hears only about chats that need a decision.",
+  "Releases of the marketing site go out on Thursdays.",
+  "Benchmarks run on Laptop, never on Build server."
  ]
 }

@@ -13,7 +13,8 @@ import { CLAUDE_CONFIG_ENV } from "../../src/agents/claude/owned/claudeEnv.js";
 import { hookSocket, startTestDaemon } from "./daemon.js";
 import type { TestDaemon } from "./daemon.js";
 import { makeTempDir, sleep, waitUntil } from "./env.js";
-import { CLAUDE_HOME, TEST_MODEL, claudeIsInstalled, installedClaude, removeProjectFolders, registryEntriesIn } from "./owned.js";
+import { TEST_MODEL, claudeIsInstalled, installedClaude, registryEntriesIn } from "./owned.js";
+import { CLAUDE_HOME, removeProjectFolders } from "./projectFolders.js";
 import { createTmuxSandbox } from "./terminals.js";
 
 const TRUST_OPTION = "Yes, I trust this folder";

@@ -218,8 +218,8 @@ async function serveOn(home: ClaudeHome, config: Config, options: Partial<Servic
   const { port } = config.bind;
   const services = await createServices(config, { ...testServiceDefaults(config), ...options });
   const hub = startHub(config, services);
-  const streamRouter = hub === null ? {} : { streamRouter: createStreamRouter(hub) };
-  const listen = { address: "127.0.0.1", port, pingMs: 60_000, ...streamRouter, ...listenOverrides };
+  const streamRouter = createStreamRouter(() => hub ?? services.standIn.wiring()?.hub ?? null);
+  const listen = { address: "127.0.0.1", port, pingMs: 60_000, streamRouter, ...listenOverrides };
   // A test that passes its own logger reads what the app wrote too; otherwise the app logs to stderr, as in production.
   const app = createApp(services, options.log, hub === null ? null : { hub, config });
   const server = await startServer(app, listen, services.bus, services).catch(async (error: unknown) => {

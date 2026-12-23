@@ -5,6 +5,8 @@ public enum HubStatus: Equatable, Sendable {
     /// The first poll is running.
     case connecting
     case reachable
+    /// The hub is away and this computer goes on in its place.
+    case standIn(name: String)
     case unreachable(reason: String)
 
     /// The one line to show, or nil when everything is fine. Never empty words for a bad state.
@@ -12,11 +14,12 @@ public enum HubStatus: Equatable, Sendable {
         switch self {
         case .connecting: "Connecting to the hub (\(hubName))..."
         case .reachable: nil
+        case .standIn(let name): "The hub (\(hubName)) does not answer. \(name) stands in for it until it is back."
         case .unreachable(let reason): "Could not reach the hub (\(hubName), \(address)): \(reason). Retrying..."
         }
     }
 
-    public var showsSpinner: Bool { self != .reachable && !isUnreachable }
+    public var showsSpinner: Bool { self == .connecting }
 
     public var isUnreachable: Bool {
         if case .unreachable = self { true } else { false }

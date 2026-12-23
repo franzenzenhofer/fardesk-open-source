@@ -64,8 +64,20 @@ struct DemoMachineService: FardeskService {
         NotificationState(pausedUntil: world.pause(minutes: minutes, now: world.clock()))
     }
 
-    /// The demo's Studio reports a Coordinator (there is always one) but runs none: it has no chat yet, and asking it says so.
-    func coordinatorState() async throws -> CoordinatorState { CoordinatorState(sessionId: nil) }
+    /// The demo's Studio has the Coordinator's chat, with a short talk in it.
+    func coordinatorState() async throws -> CoordinatorState {
+        let chat = world.sessions(of: machineKey).first { $0.id == SessionSummary.coordinatorID }
+        return CoordinatorState(sessionId: chat?.id, status: chat?.status)
+    }
+
+    func coordinatorMemory() async throws -> CoordinatorMemory { world.coordinatorMemory }
+
+    func forgetCoordinatorNote(id: String) async throws { world.forgetCoordinatorNotes { $0.id == id } }
+
+    func forgetCoordinator() async throws {
+        world.forgetCoordinatorNotes { _ in true }
+        try world.change(SessionSummary.coordinatorID, on: machineKey, patch: ["summary": ""], keepingRows: false)
+    }
 
     /// The demo machines pretend nothing: Ghostty control is simply there.
     func probeGhostty() async throws -> GhosttyProbeResult { try DemoJSON.decode(from: ["ghosttyAutomation": "ok"]) }

@@ -26,7 +26,6 @@ struct DroppedErrorTests {
         defer { try? writable(folder) }
         let cache = OfflineCache(directory: folder)
         #expect(throws: (any Error).self) { try cache.saveCoordinatorID("c1") }
-        #expect(throws: (any Error).self) { try cache.saveCoordinatorSeen(Date()) }
         try writable(folder)
         try cache.saveCoordinatorID("c1")
         #expect(cache.loadCoordinatorID() == "c1")

@@ -246,13 +246,23 @@ Notes:
 - Today (4.0.1): the header shows "Offline" + "since"; the hub's `problem` text exists (`MachinePresentation.swift:33`)
   but no tap shows it; there is no slow state.
 
-## Coordinator (toolbar button, people icon)
+## Coordinator (the first chat of the list)
 
-| ID | State | Toolbar button | Tap opens |
-|----|-------|----------------|-----------|
-| K1 | available (the Coordinator's machine online and running it: the hub, or the computer that reports one when there is no hub) | black | the coordinator chat |
-| K2 | turned off on the hub (`coordinator.enabled: false`) | grey with a small dot | sheet: "The Coordinator is turned off on <hub>: its config.json says "coordinator.enabled": false. Remove that line there and restart fardeskd to have it back." |
-| K3 | hub offline | grey with a small dot | the hub's reason sheet (M2-M7) |
+One chat row above all computers, drawn like every other row, with the Fardesk icon as its picture. It is always there and
+opens in every state. While its computer is away, what was said stays readable; turned off, there is no chat to read.
+
+| ID | State | The row says | Badge |
+|----|-------|--------------|-------|
+| K1 | available (the Coordinator's machine online and running it: the hub, or the computer that reports one when there is no hub) | its last answer; before the first message "Ask about any chat, or give it work" | like every chat: working, your turn, needs you |
+| K2 | turned off on the hub (`coordinator.enabled: false`) | "Turned off on <hub>"; its screen says how to turn it on again | stopped (grey) |
+| K3 | hub offline, no stand-in took over | the hub's reason (M2-M7) | stopped (grey) |
+| K4 | hub offline, a stand-in took over | its last answer, as in K1; its screen names the computer it runs on now | as in K1 |
+
+While the hub is only being connected (app start) the last answer stays.
+
+While a stand-in is at work, the line at the top of the list says: "The hub (<hub>) does not answer. <computer> stands in for it
+until it is back." It is information (grey), not a failure: every other computer works as before, and there is nothing to tap.
+"Pair another device" is not offered meanwhile, because a new device pairs with the hub.
 
 ## Demo
 

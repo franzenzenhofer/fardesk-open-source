@@ -42,7 +42,6 @@ function recordingRunner(calls: string[], restore: () => Promise<void>): OwnedRu
     setModel: noteDone("setModel"),
     stop: noteDone("stop"),
     isOwned: (id): boolean => id === "mine" || id === STARTED,
-    follow: (id): string => id,
     isBusy: (): boolean => false,
     restore,
     close: noteDone("close"),
@@ -98,7 +97,7 @@ describe("the Claude runtime", () => {
     const { runtime, calls } = await rig();
     const host = runtime.host;
     await expect(host?.start({ cwd: "/work", prompt: "go", worktree: false, model: null })).resolves.toBe("start-id");
-    host?.send("mine", "hello");
+    host?.send("mine", "hello", []);
     expect(host?.isOwned("mine")).toBe(true);
     expect(host?.isOwned("theirs")).toBe(false);
     await host?.stop("mine");

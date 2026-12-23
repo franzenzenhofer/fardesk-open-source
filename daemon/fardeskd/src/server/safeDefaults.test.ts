@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { expectApiError } from "../../test/support/apiAssert.js";
 import { startTestDaemon } from "../../test/support/daemon.js";
+import { COORDINATOR_ID } from "../coordinator/chatId.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { makeTempDir } from "../../test/support/env.js";
 import { machineSchema } from "../contract/schema.js";
@@ -30,11 +31,12 @@ describe("bypass permissions default", () => {
 });
 
 describe("the Coordinator is there by default and stays off where the config turns it off", () => {
-  it("a computer without a hub reports its Coordinator with nothing switched on, and starts no session by itself", async () => {
+  it("a computer without a hub reports its Coordinator with nothing switched on, ready to be written to, and starts no session by itself", async () => {
     daemon = await startTestDaemon();
     expect(machineSchema.parse((await daemon.call("GET", "/v1/machine")).json)).toMatchObject({ allowBypass: false, coordinatorEnabled: true });
     expect((await daemon.call("GET", "/v1/coordinator")).json).toEqual({ sessionId: null });
     expect(daemon.services.sessions()).toEqual([]);
+    expect(daemon.services.activity(COORDINATOR_ID, {}).items).toEqual([]);
   });
 
   it("an explicit coordinator.enabled: false answers 501 naming the key and starts no session", async () => {

@@ -1,7 +1,7 @@
 import type { FixtureCases } from "./fixtureTypes.js";
 import { deniedMachine, machineFixtures, pendingMachine } from "./fixturesSessions.js";
 
-const FAKE_DEVICE_TOKEN = "d0e1f2a3".repeat(8);
+export const FAKE_DEVICE_TOKEN = "d0e1f2a3".repeat(8);
 const [firstMachine, secondMachine] = Object.values(machineFixtures);
 if (firstMachine === undefined || secondMachine === undefined) throw new Error("machine fixtures are empty");
 

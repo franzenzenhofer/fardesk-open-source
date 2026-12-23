@@ -61,6 +61,12 @@ extension DemoMachineService {
     }
 
     func clear(sessionID: String) async throws -> ActionResult {
+        // The Coordinator stays the one chat it is, its history in view.
+        guard sessionID != SessionSummary.coordinatorID else {
+            let note = try world.row("system", id: world.newID("demo-clear"), ["text": "Cleared. The Coordinator starts fresh from here."])
+            try world.change(sessionID, on: machineKey, adding: [note])
+            return try result(sessionID)
+        }
         let source = try world.record(sessionID, on: machineKey)
         return try result(startSession(from: source, title: source.summary.title, keepingRows: false).summary.id)
     }

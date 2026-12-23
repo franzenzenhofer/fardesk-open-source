@@ -57,11 +57,11 @@ extension AppModel {
         machineGenerations = [:]
         streamTokens = [:]
         coordinatorSessionID = nil
-        coordinatorSeenAt = nil
         coordinatorEndedSeenAt = nil
         hubStatus = nil
         knownHubName = nil
         hubFailureRun = nil
+        standInsWithKey = []
         forgetPushRegistration()
         forgetQueuedReports()
         stateChanged()

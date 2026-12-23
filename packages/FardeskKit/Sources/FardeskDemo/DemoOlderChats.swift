@@ -38,6 +38,6 @@ extension DemoFixture {
         guard count > 0, let template = sessions.first(where: { $0.summary.id.hasPrefix(DemoOlderChats.templatePrefix) }) else {
             return self
         }
-        return DemoFixture(machines: machines, sessions: sessions + (try DemoOlderChats.records(count: count, from: template, now: now)))
+        return DemoFixture(machines: machines, sessions: sessions + (try DemoOlderChats.records(count: count, from: template, now: now)), notes: notes)
     }
 }

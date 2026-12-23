@@ -32,7 +32,7 @@ struct DemoModelTests {
         ], "alphabetical, the list default")
         let online = model.state.machines.filter(\.isOnline).map(\.endpoint.name)
         #expect(online == ["Build server", "Busy Mini", "Laptop", "Studio"], "three online without any network, and the slow one still answers")
-        #expect(model.state.machines.map(\.sessions.count).reduce(0, +) == 14)
+        #expect(model.state.machines.map(\.listedSessions.count).reduce(0, +) == 14)
         #expect(model.machines.endpoints.allSatisfy { $0.url.host()?.hasSuffix(".invalid") == true })
         #expect(Set(model.needsYou.map(\.session.id)).count == 8, "the question, the permission, the plan and the five waits at the computer need the user")
     }

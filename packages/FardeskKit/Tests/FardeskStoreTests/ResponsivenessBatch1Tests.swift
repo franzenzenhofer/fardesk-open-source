@@ -217,7 +217,8 @@ struct ResponsivenessBatch1Tests {
                 _ = try await waitUntil { await MainActor.run { model.machines.endpoints.count == 3 } }
                 let hubMachine = HubIdentity.machineID(name: HubRig.hubName)
                 #expect(model.hubMachineID == hubMachine, "always the hub, no picker")
-                #expect(model.coordinatorRef == nil && model.coordinatorPendingRef == .pendingCoordinator(on: hubMachine))
+                try await model.waitUntilOnline(hubMachine)
+                #expect(model.coordinatorRef == SessionRef(machineID: hubMachine, sessionID: SessionSummary.coordinatorID), "its chat is there before the first message")
                 model.askCoordinatorQueued("What needs me?", on: hubMachine)
                 #expect(model.outbox.pending(for: .pendingCoordinator(on: hubMachine)).first?.statusLabel == "Queued")
                 let created = try await waitUntil(timeout: .seconds(20)) { await MainActor.run { model.coordinatorSessionID != nil } }

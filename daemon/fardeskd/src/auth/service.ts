@@ -18,6 +18,8 @@ import { createPairOps } from "./pairOps.js";
 import type { IssueLogin, PairOps } from "./pairOps.js";
 import { createCallerNodes, DEVICE_MOVED_MESSAGE, sameNode } from "./nodeBinding.js";
 import { createHubPin } from "./hubPin.js";
+import { createNodeKeys } from "./nodeKeys.js";
+import type { NodeKeys } from "./nodeKeys.js";
 import type { CallerNodes } from "./nodeBinding.js";
 import { createNodeIdentity, WHOIS_CACHE_MS } from "./nodeIdentity.js";
 import { createTailnetGate } from "./tailnetCaller.js";
@@ -47,7 +49,7 @@ export type AuthDeps = {
   now: () => number;
 };
 
-export type AuthService = {
+export type AuthService = NodeKeys & {
   /**
    * Who the token belongs to, when it comes from the node it belongs to. Throws 401 `device_moved` / `master_token_wrong_node` /
    * `unauthorized` (source not in the tailnet), 503 `tailscale_unavailable`. `fresh` asks Tailscale again instead of the cache.
@@ -258,5 +260,6 @@ export function createAuthService(deps: AuthDeps): AuthService {
     pairing.rotateToken(callerId);
     parts.retirement.closeSockets([{ id: MASTER_DEVICE_ID }]);
   };
-  return { ...createSessionOps(parts), ...createRevocationOps(parts), ...pairing, rotateToken, nodeCheckMs: deps.whoisCacheMs ?? WHOIS_CACHE_MS };
+  const keys = createNodeKeys({ registry: deps.registry, nodes, ...parts.retirement, log: deps.log });
+  return { ...createSessionOps(parts), ...createRevocationOps(parts), ...keys, ...pairing, rotateToken, nodeCheckMs: deps.whoisCacheMs ?? WHOIS_CACHE_MS };
 }

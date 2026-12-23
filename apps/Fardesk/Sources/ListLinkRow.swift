@@ -7,18 +7,10 @@ struct ListLinkRow: View {
     let title: String
     let route: Route
     let identifier: String
-    var symbol: String?
-    var badge: SessionBadge?
     var titleColour = Color.primary
 
     var body: some View {
         HStack(spacing: 12) {
-            if let symbol {
-                Image(systemName: symbol)
-                    .font(.title3)
-                    .foregroundStyle(.tint)
-                    .stateBadgeCorner(badge, size: 16, offset: 5)
-            }
             Text(title).font(.body).foregroundStyle(titleColour)
             Spacer(minLength: 8)
             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
@@ -27,7 +19,6 @@ struct ListLinkRow: View {
         .contentShape(.rect)
         .tag(route)
         .accessibilityElement(children: .combine)
-        .accessibilityValue(badge.map { _ in "New answer" } ?? "")
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier(identifier)
     }

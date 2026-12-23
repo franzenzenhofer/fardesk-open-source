@@ -40,6 +40,9 @@ public struct MachineAccess: Sendable {
     public let tokenCache: TokenCache
     /// Where requests really go (tests make the hub unreachable without changing who the app is logged in to).
     public let transport: URL?
+    /// The computer that stands in for the hub: every call goes there, with this device's own key for it. The computers
+    /// keep their ids and addresses, so chats, drafts and rows stay what they are.
+    public private(set) var standIn: HubStandIn?
 
     public init(
         tokens: TokenStore, timeout: TimeInterval = FardeskAPI.defaultTimeout, hub: HubLink? = nil,
@@ -52,18 +55,29 @@ public struct MachineAccess: Sendable {
         self.transport = transport
     }
 
+    /// The same access with every call going to `standIn`; nil: to the hub itself.
+    func through(_ standIn: HubStandIn?) -> MachineAccess {
+        var other = self
+        other.standIn = standIn
+        return other
+    }
+
     /// The same URL with scheme, host and port of the transport (when one is set).
     func rebased(_ url: URL) -> URL {
-        guard let transport, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
-        parts.scheme = transport.scheme
-        parts.host = transport.host()
-        parts.port = transport.port
+        transport.map { Self.moved(url, to: $0) } ?? url
+    }
+
+    private static func moved(_ url: URL, to place: URL) -> URL {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        parts.scheme = place.scheme
+        parts.host = place.host()
+        parts.port = place.port
         return parts.url ?? url
     }
 
-    /// Where an endpoint's token is stored: its own slot, or the hub's.
+    /// Where an endpoint's token is stored: its own slot, or that of the hub or its stand-in.
     func tokenID(for endpoint: MachineEndpoint) -> UUID {
-        hub.map { HubIdentity.tokenID(hub: $0.url) } ?? endpoint.id
+        (standIn?.url ?? hub?.url).map(HubIdentity.tokenID(hub:)) ?? endpoint.id
     }
 
     /// The hub as an endpoint (login, `GET /v1/hub`); nil without a hub.
@@ -76,6 +90,7 @@ public struct MachineAccess: Sendable {
         guard let token = try tokenCache.token(tokenID(for: endpoint), load: { try tokens.load(tokenID(for: endpoint)) }) else {
             throw MachineAccessError.notLoggedIn(machine: endpoint.name)
         }
-        return FardeskAPI(baseURL: rebased(endpoint.url), token: token, timeout: override ?? timeout)
+        let url = standIn.map { Self.moved(endpoint.url, to: $0.url) } ?? rebased(endpoint.url)
+        return FardeskAPI(baseURL: url, token: token, timeout: override ?? timeout, standIn: standIn?.name)
     }
 }

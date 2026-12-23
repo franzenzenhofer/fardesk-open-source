@@ -32,6 +32,7 @@ import {
   permissionRequestFixtures,
   recentFoldersFixtures,
   folderSearchFixtures,
+  coordinatorMemoryFixtures,
   coordinatorStateFixtures,
 } from "./fixturesRequests.js";
 import { machineFixtures, machineHealthFixtures, sessionSummaryFixtures } from "./fixturesSessions.js";
@@ -48,7 +49,7 @@ import {
   telemetryReportFixtures,
   telemetryResultFixtures,
 } from "./fixturesRound2.js";
-import { hiddenSessionListFixtures, hubMachineFixtures, hubMessageListFixtures, hubStateFixtures, machineUpdateResultFixtures, notificationPauseRequestFixtures, notificationStateFixtures, updateAllResultFixtures } from "./fixturesRound3.js";
+import { hiddenSessionListFixtures, hubMachineFixtures, hubMessageListFixtures, hubStateFixtures, machineUpdateResultFixtures, notificationPauseRequestFixtures, notificationStateFixtures, standInKeysFixtures, updateAllResultFixtures } from "./fixturesRound3.js";
 import { machineNameRequestFixtures } from "./fixturesMachineName.js";
 import type { ContractFixtures } from "./fixtureTypes.js";
 
@@ -62,6 +63,7 @@ export const contractFixtures: ContractFixtures = {
   RecentFolders: recentFoldersFixtures,
   FolderSearch: folderSearchFixtures,
   CoordinatorState: coordinatorStateFixtures,
+  CoordinatorMemory: coordinatorMemoryFixtures,
   MessageRequest: messageRequestFixtures,
   KillRequest: killRequestFixtures,
   GhosttyProbeResult: ghosttyProbeResultFixtures,
@@ -90,6 +92,7 @@ export const contractFixtures: ContractFixtures = {
   ActionResult: actionResultFixtures,
   HubMachine: hubMachineFixtures,
   HubState: hubStateFixtures,
+  StandInKeys: standInKeysFixtures,
   HubMessageList: hubMessageListFixtures,
   MachineUpdateResult: machineUpdateResultFixtures,
   UpdateAllResult: updateAllResultFixtures,

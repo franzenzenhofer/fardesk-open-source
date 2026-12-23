@@ -99,15 +99,14 @@ struct HeldMessageMoveTests {
         return (model, SessionRef(machineID: machine, sessionID: chat.id))
     }
 
-    @Test("/clear typed into the Coordinator's chat: its screen shows the new id at once")
+    @Test("/clear typed into the Coordinator's chat: it stays the one chat it is")
     func typedClearKeepsTheCoordinator() async throws {
-        let (model, chat) = try await demoChat()
+        let (model, _) = try await demoChat()
         defer { model.endDemo() }
-        model.setCoordinatorSession(chat.sessionID)
-        let old = try #require(model.coordinatorRef)
-        let result = await model.submit(OutgoingMessage(text: "/clear"), to: old)
+        let chat = try #require(model.coordinatorRef)
+        let result = await model.submit(OutgoingMessage(text: "/clear"), to: chat)
         guard case .cleared(let fresh) = result else { Issue.record("the clear did not run: \(result)"); return }
-        #expect(fresh != old && model.coordinatorRef == fresh)
+        #expect(fresh == chat && model.coordinatorRef == chat)
     }
 
     @Test("A message typed while a typed /clear runs waits, then goes to the new conversation with its bubble")

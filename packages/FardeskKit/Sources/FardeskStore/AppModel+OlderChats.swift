@@ -25,6 +25,18 @@ extension AppModel {
         return kept.isEmpty ? nil : Array(kept.values)
     }
 
+    /// Whether a machine has chats beyond its list: a stopped chat the list leaves out, or one known from the last
+    /// read of "Older chats" (the daemon's list has no count; `readOlderChatsIfUnknown` reads it once).
+    public func hasOlderChats(on machine: MachineState) -> Bool {
+        !OlderChats.older(all: browsedSessions(on: machine.id) ?? [], machine: machine).isEmpty
+    }
+
+    /// Reads a machine's chats once, in the background, so the list knows whether "Older chats" has anything.
+    public func readOlderChatsIfUnknown(on machineID: UUID) async {
+        guard browsedSessions(on: machineID) == nil else { return }
+        _ = await allSessions(on: machineID)
+    }
+
     /// The summary of a session: the machine's list first, then a chat found through "Older chats". The Coordinator's
     /// chat shows as stopped once its machine said it ended (`CoordinatorEnd`).
     public func sessionOrBrowsed(_ ref: SessionRef) -> SessionSummary? {

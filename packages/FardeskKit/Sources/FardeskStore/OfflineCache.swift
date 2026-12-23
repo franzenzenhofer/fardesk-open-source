@@ -89,16 +89,6 @@ public struct OfflineCache: Sendable {
         (try? String(contentsOf: directory.appending(path: "coordinator-id.txt"), encoding: .utf8)).flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    /// The time of the newest Coordinator answer the owner has seen (the Coordinator screen was open with it).
-    public func saveCoordinatorSeen(_ seen: Date) throws {
-        try AtomicFile.write(Data(String(seen.timeIntervalSince1970).utf8), to: directory.appending(path: "coordinator-seen.txt"))
-    }
-
-    public func loadCoordinatorSeen() -> Date? {
-        (try? String(contentsOf: directory.appending(path: "coordinator-seen.txt"), encoding: .utf8))
-            .flatMap(TimeInterval.init).map(Date.init(timeIntervalSince1970:))
-    }
-
     /// Forget-machine: the machine's snapshot and every cached chat of it go; other machines' files stay.
     public func removeMachine(_ machineID: UUID) throws {
         for target in [file(for: machineID), feedDirectory(of: machineID)] where FileManager.default.fileExists(atPath: target.path) {

@@ -46,6 +46,9 @@ import type { PauseStore } from "./pauseStore.js";
 import type { ServiceOptions } from "./types.js";
 import { createAttentionDismissals } from "./attentionDismissals.js";
 import type { AttentionDismissals } from "./attentionDismissals.js";
+import { chatIdOf } from "../coordinator/chatId.js";
+import { DIARY_FILE, openDiary } from "../coordinator/diary.js";
+import type { Diary } from "../coordinator/diary.js";
 
 const DEVICES_FILE = "devices.json";
 const DISMISSALS_FILE = "attention-dismissed.json";
@@ -76,6 +79,8 @@ export type Core = {
   /** The family of every chat (#242). */
   families: FamilyStore;
   pauseStore: PauseStore;
+  /** Every row of the Coordinator's chat, and which sessions are its pieces; empty where the Coordinator never ran. */
+  diary: Diary;
   apns: ApnsClient | null;
   /** The phones that get pushes through the relay (config.push.mode "relay"). */
   relay: RelayPush;
@@ -134,6 +139,7 @@ function createPushNotifier(setup: { config: Config; log: Logger; doneDelayMs?: 
     devices: core.devices,
     describe: (id) => core.store.find(id)?.summary ?? { title: FALLBACK_TITLE, summary: "" },
     isMuted: (id) => core.muteStore.isMuted(id),
+    chatId: (id) => chatIdOf(core.diary, id),
     notificationsEnabled: config.notifications,
     machineName: config.name,
     displayName: () => core.machineLabelStore.displayName(),
@@ -153,9 +159,14 @@ function createPushNotifier(setup: { config: Config; log: Logger; doneDelayMs?: 
   });
 }
 
-function createPreferenceStores(stateDir: string): Pick<Core, "muteStore" | "labelStore" | "machineLabelStore" | "hiddenStore" | "dismissals"> {
+/** A mute belongs to the chat, so the Coordinator stays muted when its next piece begins. */
+function mutesByChat(mutes: MuteStore, diary: Diary): MuteStore {
+  return { isMuted: (id) => mutes.isMuted(chatIdOf(diary, id)), set: (id, muted): void => { mutes.set(chatIdOf(diary, id), muted); } };
+}
+
+function createPreferenceStores(stateDir: string, diary: Diary): Pick<Core, "muteStore" | "labelStore" | "machineLabelStore" | "hiddenStore" | "dismissals"> {
   return {
-    muteStore: createMuteStore(join(stateDir, MUTES_FILE)),
+    muteStore: mutesByChat(createMuteStore(join(stateDir, MUTES_FILE)), diary),
     dismissals: createAttentionDismissals(join(stateDir, DISMISSALS_FILE)),
     labelStore: createLabelStore(join(stateDir, LABELS_FILE)),
     machineLabelStore: createMachineLabelStore(join(stateDir, MACHINE_LABEL_FILE)),
@@ -210,7 +221,8 @@ export async function createCore(config: Config, options: ServiceOptions, log: L
   // The marker lets `fardeskd uninstall --purge` tell this folder from any other that a stateDir could name.
   markStateDir(config.stateDir);
   const bus = createBus(log);
-  const { muteStore, labelStore, machineLabelStore, hiddenStore, dismissals } = createPreferenceStores(config.stateDir);
+  const diary = openDiary(join(config.stateDir, DIARY_FILE), log);
+  const { muteStore, labelStore, machineLabelStore, hiddenStore, dismissals } = createPreferenceStores(config.stateDir, diary);
   const broker = brokerOf(config, bus, log);
   closers.push(() => { broker.close(); });
   const families = createFamilyStore(join(config.stateDir, FAMILIES_FILE), createFamilyRoots(homedir()));
@@ -225,7 +237,7 @@ export async function createCore(config: Config, options: ServiceOptions, log: L
   closers.push(() => { broker.stopKeeping(); });
   const devices = createDeviceStore(join(config.stateDir, DEVICES_FILE), () => new Date());
   const apns = resolveApns(config, options, closers);
-  const parts: Parts = { bus, broker, agents, store, devices, pushMode: resolvePushMode(config.push, apns !== null), muteStore, labelStore, machineLabelStore, hiddenStore, dismissals, families, pauseStore: createPauseStore(join(config.stateDir, PAUSE_FILE), () => new Date()), apns, relay: createRelayPush({ path: join(config.stateDir, RELAY_DEVICES_FILE), now: () => new Date(), log }) };
+  const parts: Parts = { bus, broker, agents, store, devices, pushMode: resolvePushMode(config.push, apns !== null), muteStore, labelStore, machineLabelStore, hiddenStore, dismissals, families, diary, pauseStore: createPauseStore(join(config.stateDir, PAUSE_FILE), () => new Date()), apns, relay: createRelayPush({ path: join(config.stateDir, RELAY_DEVICES_FILE), now: () => new Date(), log }) };
   const notifier = createPushNotifier({ config, log, doneDelayMs: options.doneDelayMs }, parts);
   closers.push(() => { notifier.close(); });
   startAgentWork(agents, closers);

@@ -34,6 +34,8 @@ export type NotifierDeps = {
   relay?: RelayChannel | undefined;
   describe(sessionId: string): SessionLabel;
   isMuted(sessionId: string): boolean;
+  /** The id the phones know this chat by, when it is not the session's own (the Coordinator's chat, coordinator/chatId.ts). */
+  chatId?: (sessionId: string) => string;
   notificationsEnabled: readonly NotificationType[];
   machineName: string;
   /** What people call this machine (a rename); the push text uses it, `data.machine` keeps `machineName`. */
@@ -155,11 +157,14 @@ function visibleText(deps: NotifierDeps, outgoing: Outgoing, title: string, cont
   return { title: GENERIC_TITLE, body: `A session on ${deps.displayName?.() ?? deps.machineName} ${GENERIC_WORDING[outgoing.type]}` };
 }
 
+const chatOf = (deps: NotifierDeps, { sessionId }: Outgoing): string => deps.chatId?.(sessionId) ?? sessionId;
+
 function buildNotification(deps: NotifierDeps, outgoing: Outgoing, title: string, content: PushContent = deps.content): ApnsNotification {
-  const data: Record<string, string> = { sessionId: outgoing.sessionId, machine: outgoing.about ?? deps.machineName };
+  const sessionId = chatOf(deps, outgoing);
+  const data: Record<string, string> = { sessionId, machine: outgoing.about ?? deps.machineName };
   if (outgoing.requestId !== null) data["requestId"] = outgoing.requestId;
   if (outgoing.resolved === true) data["kind"] = "resolved";
-  return { ...visibleText(deps, outgoing, title, content), category: outgoing.category, threadId: outgoing.sessionId, data };
+  return { ...visibleText(deps, outgoing, title, content), category: outgoing.category, threadId: sessionId, data };
 }
 
 /** Direct pushes to the registered devices that want `type` (all of them when null); a dead token also removes the device. */
@@ -203,7 +208,7 @@ function push(deps: NotifierDeps, outgoing: Outgoing): boolean {
     return false;
   }
   // One notification per session and kind: a newer one replaces the older one on the device.
-  const collapseId = `${outgoing.sessionId}:${outgoing.replaces ?? outgoing.category}`;
+  const collapseId = `${chatOf(deps, outgoing)}:${outgoing.replaces ?? outgoing.category}`;
   const deliveries = deliveriesFor(deps, outgoing, { type: outgoing.type, title: deps.describe(outgoing.sessionId).title, collapseId });
   void Promise.all(deliveries.map(async (run) => run())).then((results) => {
     deps.log.info("push_sent", { type: outgoing.type, sessionId: outgoing.sessionId, devices: results.filter(Boolean).length });

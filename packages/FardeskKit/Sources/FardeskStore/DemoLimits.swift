@@ -1,7 +1,7 @@
 /// Things the app offers that need a real machine or a real device. In the demo they stay on screen but are disabled
 /// (the standard greyed-out look), so nothing looks usable that does nothing. This list is the one place that decides.
 public enum AppFeature: CaseIterable, Sendable {
-    /// The Coordinator needs a hub of several machines; the demo machines refuse it (501).
+    /// Writing to the Coordinator needs a real computer that runs it; in the demo its chat can only be read.
     case coordinator
     /// Pinning a Live Activity would show a pretend session on the lock screen that no push ever updates.
     case liveActivityPin

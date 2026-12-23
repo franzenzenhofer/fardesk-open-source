@@ -69,13 +69,23 @@ export type DeviceRegistry = {
   revokeAll: () => DeviceEntry[];
   attachPush: (deviceId: string, apnsToken: string, environment: ApnsEnvironmentName) => void;
   detachPush: (deviceId: string) => DeviceEntry | null;
+  /** A key the hub ordered (auth/nodeKeys.ts): one entry per `keptAs`, whose token a newer order replaces in place. Null: it was revoked here, and that stays. */
+  issueKey: (order: KeyOrder) => { token: string; replaced: DeviceEntry | null } | null;
+  /** Takes these keys out of the registry, revoked ones too, so they can be ordered anew, and revokes the devices that were paired with them; gives every device that still counted. */
+  dropKeys: (isDropped: (keptAs: string) => boolean) => DeviceEntry[];
 };
+
+/** `keptAs`: what the entry's `pairedBy` holds, `KEY_PREFIX` and the holder, so no revoke of a device takes it along. */
+export type KeyOrder = { keptAs: string; name: string; node: NodeBinding };
+/** No device id and no opener of a pairing window starts like this. */
+export const KEY_PREFIX = "hub-key:";
 
 export const hashToken = sha256Hex;
 
 const isActive = (entry: DeviceEntry): boolean => entry.revokedAt === null;
+const isKey = ({ pairedBy }: DeviceEntry): boolean => pairedBy?.startsWith(KEY_PREFIX) === true;
 
-type Store = { all: () => DeviceEntry[]; add: (entry: DeviceEntry) => void; update: (entry: DeviceEntry) => void; persist: () => void };
+type Store = { all: () => DeviceEntry[]; set: (entries: DeviceEntry[]) => void; update: (entry: DeviceEntry) => void; persist: () => void };
 
 /**
  * The ids an active device descends from through `pairedBy`: a revoke of one of them must still reach it, so these
@@ -94,18 +104,18 @@ function openStore({ path, now }: DeviceRegistryOptions): Store {
   const loaded = readJsonState(path, fileSchema, "device registry", { devices: [] }).devices;
   const cutoff = now().getTime() - TOMBSTONE_RETENTION_MS;
   const ancestors = ancestorsOfActive(loaded);
-  let devices = loaded.filter((entry) => entry.revokedAt === null || Date.parse(entry.revokedAt) > cutoff || ancestors.has(entry.id));
+  // The hub would order a revoked key anew as soon as its tombstone is gone.
+  let devices = loaded.filter((entry) => entry.revokedAt === null || Date.parse(entry.revokedAt) > cutoff || ancestors.has(entry.id) || isKey(entry));
   const persist = (): void => {
     writeJsonState(path, { devices });
   };
   if (devices.length !== loaded.length) persist();
   return {
     all: () => devices,
-    add(entry): void {
+    set(entries): void {
       // Written first: a device whose write failed must not be active in memory with a token nobody holds.
-      const next = [...devices, entry];
-      writeJsonState(path, { devices: next });
-      devices = next;
+      writeJsonState(path, { devices: entries });
+      devices = entries;
     },
     update(entry): void {
       devices = devices.map((existing) => (existing.id === entry.id ? entry : existing));
@@ -143,7 +153,7 @@ function createCredentials(store: Store, options: DeviceRegistryOptions): Pick<D
     issue(name, ip, node, pairedBy): { token: string; device: DeviceEntry } {
       const { token, device } = newDevice({ name, ip, node, pairedBy }, stamp());
       lastWritten.set(device.id, options.now().getTime());
-      store.add(device);
+      store.set([...store.all(), device]);
       return { token, device };
     },
     find(token): AuthenticateResult {
@@ -236,6 +246,27 @@ function createPushRegistration(store: Store): Pick<DeviceRegistry, "attachPush"
   };
 }
 
+function createKeys(store: Store, now: () => Date): Pick<DeviceRegistry, "issueKey" | "dropKeys"> {
+  return {
+    issueKey({ keptAs, name, node }): ReturnType<DeviceRegistry["issueKey"]> {
+      const kept = store.all().find((entry) => entry.pairedBy === keptAs) ?? null;
+      if (kept !== null && !isActive(kept)) return null;
+      const { token, device } = newDevice({ name, ip: UNKNOWN_ADDRESS, node, pairedBy: keptAs }, now().toISOString());
+      store.set([...store.all().filter((entry) => entry !== kept), { ...device, id: kept?.id ?? device.id, lastSeenAt: null, lastIp: null }]);
+      return { token, replaced: kept };
+    },
+    dropKeys(isDropped): DeviceEntry[] {
+      const keys = new Set(store.all().filter((entry) => isKey(entry) && isDropped(entry.pairedBy ?? "")).map(({ id }) => id));
+      if (keys.size === 0) return [];
+      const paired = new Set(pairingChain(store.all(), [...keys], null));
+      const counted = store.all().filter((entry) => isActive(entry) && (keys.has(entry.id) || paired.has(entry.id)));
+      const revokedAt = now().toISOString();
+      store.set(store.all().filter(({ id }) => !keys.has(id)).map((entry) => (isActive(entry) && paired.has(entry.id) ? { ...entry, revokedAt } : entry)));
+      return counted;
+    },
+  };
+}
+
 const toAuthDevice = (entry: DeviceEntry, currentId: string | null): AuthDevice => ({
   id: entry.id,
   name: entry.name,
@@ -253,6 +284,7 @@ export function createDeviceRegistry(options: DeviceRegistryOptions): DeviceRegi
     ...createCredentials(store, options),
     ...createRevocation(store, options.now),
     ...createPushRegistration(store),
+    ...createKeys(store, options.now),
     list: (currentId) => store.all().map((entry) => toAuthDevice(entry, currentId)),
     entries: () => store.all(),
   };

@@ -67,7 +67,7 @@ export const CONFIG_DEFAULTS = {
   },
   push: { content: "generic" as PushContent, terminalWaitAfterSeconds: 20 },
   coldResume: { ask: true, afterMinutes: 60, minTokens: 50_000 },
-  hub: { enabled: false, probeMs: 5000 },
+  hub: { enabled: false, probeMs: 5000, standIns: [] as string[] },
   hubAddress: null as string | null,
   hubUrl: null as string | null,
   folders: { scanRoots: DEFAULT_SCAN_ROOTS },
@@ -220,6 +220,12 @@ const killSchema = z.strictObject({ timeoutMs: positive(CONFIG_DEFAULTS.kill.tim
 const hubSchema = z.strictObject({
   enabled: z.boolean().default(CONFIG_DEFAULTS.hub.enabled),
   probeMs: z.number().int().positive().default(CONFIG_DEFAULTS.hub.probeMs),
+  /**
+   * Computers of `peers` that take over while the hub is away, best first: the phone switches to one, its Coordinator goes
+   * on, and it reaches the other computers. Each gets a key of its own at every computer and a copy of the Coordinator's
+   * chat and memory. Empty (the default): nobody does.
+   */
+  standIns: z.array(z.string().min(1)).default(CONFIG_DEFAULTS.hub.standIns),
 });
 
 export const configSchema = z.strictObject({
@@ -279,6 +285,9 @@ export const configSchema = z.strictObject({
   // A malformed trusted key fails the load: skipping it could leave no key and so turn the signature check off unseen.
   const keyProblem = trustedKeysProblem(config.update.trustedKeys);
   if (keyProblem !== null) context.addIssue({ code: "custom", path: ["update", "trustedKeys"], message: keyProblem });
+  if (config.hub.standIns.length > 0 && !config.hub.enabled) context.addIssue({ code: "custom", path: ["hub", "standIns"], message: "only a hub (hub.enabled) has stand-ins" });
+  const strangers = config.hub.standIns.filter((name) => !config.peers.some((peer) => peer.name === name));
+  if (strangers.length > 0) context.addIssue({ code: "custom", path: ["hub", "standIns"], message: `not in peers: ${strangers.join(", ")}` });
   const duplicate = duplicateHomeName(config.claudeHomes);
   if (duplicate !== null) {
     context.addIssue({ code: "custom", path: ["claudeHomes"], message: `two homes are named "${duplicate}": give each its own name with { "path": ..., "name": ... }` });

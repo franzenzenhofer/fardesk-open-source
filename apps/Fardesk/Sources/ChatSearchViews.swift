@@ -69,8 +69,8 @@ struct ChatSearchResults: View {
 /// The last row of every result list, also of an empty one (round 13 row 6, #212): "Ask the Coordinator to find it",
 /// with the Coordinator's symbol. A tap opens the Coordinator with a text in its composer (`SearchNet.ask`) that the
 /// owner reads and sends himself; the tap sends nothing. Not there while no machine runs a Coordinator or it is
-/// switched off there (`offersCoordinator`); while its machine is offline it is grey and a tap says why, like the
-/// header's icon. Its words never change, so its height does not depend on the words typed or the results: it never
+/// switched off there (`offersCoordinator`); while its machine is offline it is grey and a tap says why.
+/// Its words never change, so its height does not depend on the words typed or the results: it never
 /// moves the rows above it.
 struct SearchNetRow: View {
     @Environment(AppModel.self) private var model
@@ -85,10 +85,10 @@ struct SearchNetRow: View {
 
     var body: some View {
         if model.offersCoordinator {
-            let button = model.coordinatorButton
-            Button { tap(button) } label: {
+            let access = model.coordinatorAccess
+            Button { tap(access) } label: {
                 Label {
-                    Text(SearchNet.title).foregroundStyle(button == .available ? Color.primary : Color.secondary)
+                    Text(SearchNet.title).foregroundStyle(access == .available ? Color.primary : Color.secondary)
                 } icon: {
                     Image(systemName: CoordinatorPresentation.symbol).foregroundStyle(.tint)
                 }
@@ -105,8 +105,8 @@ struct SearchNetRow: View {
         }
     }
 
-    private func tap(_ button: CoordinatorButton?) {
-        if case .hubOffline(let reason) = button {
+    private func tap(_ access: CoordinatorAccess?) {
+        if case .hubOffline(let reason) = access {
             hubReason = reason
             return
         }

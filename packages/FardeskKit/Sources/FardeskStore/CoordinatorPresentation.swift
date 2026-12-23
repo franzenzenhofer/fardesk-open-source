@@ -1,13 +1,14 @@
 import Foundation
 
-/// The words and rules of the Coordinator entry points: the pinned row, the empty state and the
-/// "Describe it" field of the New Session sheet.
+/// The words and rules of the Coordinator: its row, its empty screen, and the computer it runs on.
 public enum CoordinatorPresentation {
     public static let title = "Coordinator"
     public static let symbol = "point.3.connected.trianglepath.dotted"
+    /// The row's line while nothing was said yet.
+    public static let emptyRowText = "Ask about any chat, or give it work"
     public static let emptyStateText =
-        "Claude Code on your hub, or on your computer when it is the only one. It reads, starts, answers, clears and ends chats on all your machines, finds old ones and pings your phone. It has no shell unless its computer turns on full tools."
-    public static let suggestions = ["What needs me?", "Why is a chat waiting?", "Find an old chat", "Start a chat in a project"]
+        "One chat about all your other chats. It knows what runs on every computer, passes work on to the right chat or starts a new one, and tells you when it is done. It runs on your hub, or on your computer when it is the only one, and has no shell unless you turn that on there."
+    public static let suggestions = ["What needs me?", "What is running right now?", "Find an old chat", "Start a chat in a project"]
 
     public static let describeTitle = "Describe it"
     public static let describePlaceholder = "e.g. crawler on Linux, new worktree, fix the redirect tests"
@@ -25,18 +26,14 @@ public enum CoordinatorPresentation {
         "The Coordinator is turned off on \(machineName): its config.json says \"coordinator.enabled\": false. Remove that line there and restart fardeskd to have it back."
     }
 
-    /// The sheet the toolbar button opens while the Coordinator is turned off on the hub (STATES.md K2).
-    public static func offSheetText(hubName: String) -> String {
-        offText(machineName: hubName)
-    }
-
-    /// What the toolbar button shows and does (STATES.md K1-K3): nil while there is no machine at all (no button).
-    /// `tailscaleIsOn` is read only when the hub machine is not online.
-    public static func button(machines: [MachineState], tailscaleIsOn: () -> Bool) -> CoordinatorButton? {
+    /// Whether the Coordinator can be used now (STATES.md K1-K3): nil while there is no machine at all (no row).
+    /// `tailscaleIsOn` is read only when its computer is not online.
+    public static func access(machines: [MachineState], tailscaleIsOn: () -> Bool) -> CoordinatorAccess? {
         guard let hub = defaultMachine(in: machines) else { return nil }
         if hub.isOnline { return hub.machine?.coordinatorEnabled ?? true ? .available : .off(hubName: hub.shownName) }
         guard let reason = OfflineReason(machine: hub, tailscaleIsOnHere: tailscaleIsOn()) else { return .available }
-        return .hubOffline(reason)
+        // While it is only being connected there is nothing to say yet: the last answer stays, as in every other row.
+        return hub.connection == .connecting && reason.kind == .unknown ? .available : .hubOffline(reason)
     }
 
     /// The text sent from the New Session sheet, or nil when the field is blank.
@@ -56,22 +53,27 @@ public enum CoordinatorPresentation {
     }
 }
 
-/// The three states of the Coordinator toolbar button (STATES.md K1-K3).
-public enum CoordinatorButton: Equatable, Sendable {
-    /// K1: the hub machine is online and the Coordinator is enabled: a black button that opens the chat.
+/// Whether the Coordinator can be used (STATES.md K1-K3). Its row opens in every state; only a Coordinator that is turned off has no chat to read.
+public enum CoordinatorAccess: Equatable, Sendable {
+    /// K1: its computer is online and runs it: the row shows the last answer.
     case available
-    /// K2: switched off on the hub: grey with a small dot; opens a sheet with `CoordinatorPresentation.offSheetText`.
+    /// K2: switched off on the hub.
     case off(hubName: String)
-    /// K3: the hub machine is not online: grey with a small dot; opens that machine's reason sheet (M2-M7).
+    /// K3: its computer is not online, for one of the reasons M2-M7.
     case hubOffline(OfflineReason)
 
-    /// Grey with a small dot (K2, K3).
-    public var showsDot: Bool { self != .available }
+    /// What the row says in place of the last answer; nil while the Coordinator works.
+    public var words: String? {
+        switch self {
+        case .available: nil
+        case .off(let hubName): "Turned off on \(hubName)"
+        case .hubOffline(let reason): reason.text
+        }
+    }
 }
 
 extension SessionRef {
-    /// Stands for "the coordinator session of this machine, not started yet". It is the list
-    /// selection of the Coordinator row; the empty-state screen replaces it with the real session.
+    /// Stands for "the Coordinator's chat of this machine, nothing said yet": its first message waits under this id.
     public static func pendingCoordinator(on machineID: UUID) -> SessionRef {
         SessionRef(machineID: machineID, sessionID: "")
     }

@@ -15,9 +15,6 @@ describe("clear (real claude, haiku)", () => {
     expect(next).not.toBe(id);
     expect(env().runner.isOwned(next)).toBe(true);
     expect(env().runner.isOwned(id)).toBe(false);
-    // The old id leads to the chat it continues as (#246: the Coordinator follows its own /clear).
-    expect(env().runner.follow(id)).toBe(next);
-    expect(env().runner.follow(next)).toBe(next);
     expect(createStateFile(env().statePath).read()).toEqual([{ sessionId: next, cwd: env().cwd, model: TEST_MODEL }]);
     await waitForIdle(env(), next);
     expect(env().runner.isBusy(next)).toBe(false);

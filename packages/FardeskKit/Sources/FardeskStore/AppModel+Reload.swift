@@ -33,7 +33,7 @@ extension AppModel {
         refreshFeed(with: page, of: ref, readAt: readAt, as: .open)
     }
 
-    private func removeCachedFeed(_ ref: SessionRef) async {
+    func removeCachedFeed(_ ref: SessionRef) async {
         do {
             try await cacheWriter.removeFeed(machineID: ref.machineID, sessionID: ref.sessionID)
         } catch {

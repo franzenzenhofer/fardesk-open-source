@@ -236,6 +236,9 @@ extension AppModel {
             return failPairing("the hub accepted the link, but this device could not store the login: \(ErrorText.detail(error))")
         }
         access.tokenCache.invalidate()
+        // The hub just answered: whoever stood in for it is asked no more, and the keys for them ended with the old login.
+        access = access.through(nil)
+        standInsWithKey = []
         if let error = writePairedList(newLogin: newLogin ? hub.id : nil) {
             return failPairing("the hub accepted the link, but \(Self.listNotSaved(error))")
         }

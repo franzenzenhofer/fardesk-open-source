@@ -3,15 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FardeskError } from "../../../core/errors.js";
 import { waitUntil } from "../../../../test/support/env.js";
-import {
-  CLAUDE_HOME,
-  TEST_MODEL,
-  transcriptLineCount,
-  transcriptText,
-  useOwnedEnv,
-  waitForIdle,
-  waitForTranscript,
-} from "../../../../test/support/owned.js";
+import { TEST_MODEL, transcriptLineCount, transcriptText, useOwnedEnv, waitForIdle, waitForTranscript } from "../../../../test/support/owned.js";
+import { CLAUDE_HOME } from "../../../../test/support/projectFolders.js";
 import { assistantTextSince, holderPids } from "../../../../test/support/ownedProcs.js";
 import { readClaudeRegistry } from "../sessions/claudeRegistry.js";
 import { createStateFile } from "./stateFile.js";

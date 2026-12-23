@@ -51,6 +51,7 @@ type Config = {            // zod: configSchema, strict
   apns: { keyPath: string; keyId: string; teamId: string; topic: string } | null
   tmuxBinary: string
   coordinator: { enabled?: boolean; peerTokens: Record<string, string>; model: string | null }   // see Coordinator; enabled absent = the placement rule
+  hub: { enabled: boolean; probeMs: number; standIns: string[] }   // see Hub and Stand-ins; standIns: names of `peers`, best first
   coldResume: { ask: boolean; afterMinutes: number; minTokens: number }   // default { true, 60, 50000 }; see "Fardesk's own cold question"
 }
 // A config block that names only some of its fields takes the defaults for the others (CONFIG_DEFAULTS), except `bind`
@@ -454,8 +455,11 @@ GET  /v1/sessions/:id/screen-dialog                    -> ScreenDialogResult  (f
 POST /v1/sessions/:id/screen-dialog  {id, digit}       -> OkResult  (feature `screen-dialogs`: types that choice into the dialog; see the module list above)
 POST /v1/sessions/:id/dialog/:rid     DialogAnswerRequest {answer} -> OkResult  (a Claude Code dialog, see "Claude Code dialogs"; feature `claude-dialogs`)
 POST /v1/sessions/new          NewSessionRequest       -> ActionResult  (feature `start-empty`: `prompt` optional, `sessionId` optional (the app picks the id). Answers once the chat is listed: a chat started without a first message has no transcript yet, and is listed from its live process as `idle` with an empty feed, can be ended like any chat and leaves the list with its process (#224). A chat the daemon runs that is not listed within 20 s is ended again and the start answers 409 `conflict`, so no hidden process stays behind; a chat in a terminal window gets its folder marked trusted in that Claude home first, because Claude Code otherwise stops at its "Is this a project you trust?" question before it writes anything)
-POST /v1/coordinator           CoordinatorRequest      -> ActionResult  (starts the coordinator session, or sends the prompt to the running one; optional `clientMessageId` (1-100 chars, #325): a repeat of an id is answered with the first result and the prompt is not run again)
-GET  /v1/coordinator                                   -> CoordinatorState {sessionId: string|null, status?}  (feature `coordinator-status`: `status` = that session's status, also `ended` once the list hides it; absent without a session. An app shows an ended Coordinator as stopped and asks it again with `POST /v1/coordinator`, which continues the conversation with its tools)
+POST /v1/coordinator           CoordinatorRequest      -> ActionResult  (a message to the Coordinator's chat, the same as `POST /v1/sessions/coordinator/message`; optional `clientMessageId` (1-100 chars, #325): a repeat of an id is answered with the first result and the prompt is not run again)
+GET  /v1/coordinator                                   -> CoordinatorState {sessionId: string|null, status?}  (feature `coordinator-status`; null before the first message; with feature `coordinator-chat` the id is always `coordinator` and the status never `ended`. An older daemon names the session it runs in now)
+GET  /v1/coordinator/memory                            -> CoordinatorMemory {notes: [{id, text, at}]}  (feature `coordinator-chat`: what the Coordinator keeps in mind, oldest first)
+DELETE /v1/coordinator/memory/:note                    -> OkResult   (forgets that one note; 404 `not_found` for an unknown id)
+DELETE /v1/coordinator/memory                          -> OkResult   (forgets everything: the notes and the whole chat; 409 `conflict` while it works)
 GET  /v1/notifications                                 -> NotificationState {pausedUntil | null}
 POST /v1/notifications/pause   NotificationPauseRequest -> NotificationState  (minutes 0 = resume; persisted in <stateDir>/notification-pause.json)
 POST /v1/telemetry             TelemetryBatch {reports} -> TelemetryResult {accepted, duplicates}  (1 to 200 reports per call)
@@ -518,58 +522,82 @@ given top-level keys (atomic, mode 600, validated).
 CLI: `fardeskd devices`, `fardeskd revoke <device|--all>`, `fardeskd pair`. They use the running daemon (master token,
 so wipe pushes and socket closing happen) and fall back to the registry file when no daemon answers.
 
-## Coordinator (`src/coordinator`, SPEC 4.5)
+## Coordinator (`src/coordinator`, `src/service/coordinate.ts`; feature `coordinator-chat`)
 
-Every setup has exactly one Coordinator, with nothing to switch on. Where it runs is one rule, `coordinatorPlace` in
-`src/coordinator/placement.ts`: an explicit `coordinator.enabled: false` turns it off (`"off"`); the hub (`hub.enabled`)
-runs it (`"here"`); a computer without a hub (`hubAddress` null) runs it itself (`"here"`); a member that has a hub
-never runs its own, also with `enabled: true` (`"hub"`). `GET /v1/machine` reports `coordinatorEnabled` true only
-where it is `"here"`; elsewhere `POST /v1/coordinator` answers 501 `unsupported` and says why (the key, or the hub).
+The Coordinator is one chat about all other chats. To everybody outside the daemon it is a chat like any other, with the
+fixed id `coordinator` and the title "Coordinator". It takes messages at any time, also the first one under this id, and it
+never shows as stopped. It is in `GET /v1/sessions` and in the stream from its first message on; until then the app draws
+the row itself, as apps from before 4.49 expect no chat there. It cannot be forked, hidden, renamed, given a picture or
+opened in a terminal (501 `unsupported`).
+
+**Where it runs.** Every setup has exactly one, with nothing to switch on. The rule is `coordinatorPlace` in
+`placement.ts`: an explicit `coordinator.enabled: false` turns it off (`"off"`); the hub (`hub.enabled`) runs it
+(`"here"`); a computer without a hub (`hubAddress` null) runs it itself (`"here"`); a member that has a hub never runs its
+own, also with `enabled: true` (`"hub"`), except while it stands in for that hub (see "Stand-ins"). `GET /v1/machine`
+reports `coordinatorEnabled` true only where it runs now; elsewhere `POST /v1/coordinator` answers 501 `unsupported` and
+says why. The naming of chats (`nameChats`, small model calls in the background) runs only where `coordinator.enabled` is
+`true` on purpose.
+
+**Pieces.** A conversation that lives for months gets slow and expensive, so the chat runs in pieces: each piece is one
+Claude Code conversation owned by the daemon, in `<stateDir>/coordinator`. The ids of the pieces stay inside the daemon.
+
+- `cut.ts`, the one rule for when a piece ends: from 80,000 tokens on in a quiet moment (2 minutes without a message), from
+  120,000 with the next message, and after a pause longer than the prompt cache (`coldResume.afterMinutes`, `minTokens`),
+  because going on would read all of it again at the full price. Never while it works, waits for an answer, or has work
+  running in the background. The next piece is started without a prompt, which costs no tokens.
+- `handover.ts`, the one text a new piece gets, whatever the reason (size, pause, Compact, Clear, a restart, another
+  computer): the memory and the last messages. It goes in with the first message through a `UserPromptSubmit` hook. When the
+  last turn was cut off in the middle, it says so: check what is already done before doing any of it again.
+- `diary.ts`: `<stateDir>/coordinator-diary.jsonl`, one JSON line per row of the chat over all pieces, only appended, the
+  newest 10,000 rows. The history on the phone, the handover, `search_history` and the copy on a stand-in all read it.
+- `memory.ts`: `<stateDir>/coordinator-memory.json`, at most 40 notes of at most 150 characters (decisions, standing wishes,
+  open tasks, names), written by one small model call in a quiet moment from what the owner and the Coordinator said, never
+  from the text of other chats. The model chosen for the chat and the watched chats are in the same file.
+- Compact starts a next piece that knows the memory and the last messages; Clear one that knows only the memory;
+  `DELETE /v1/coordinator/memory` forgets everything, the diary included.
+
+**What it knows without asking.** `overview.ts` adds a live overview of all chats to every message (who works, who waits and
+for what, folder, size, last words): the whole one to the first message of a piece, later only what changed.
+
+**Work goes to the right chat.** The Coordinator does not do project work itself. `give_work` picks the place by a fixed
+rule without a model call (`work.ts`): the newest open chat of that project that takes messages, is free, holds fewer than
+120,000 tokens and has not been idle past its prompt cache; otherwise a new chat in the same folder; for a project without a
+chat, the folder found on the computers, one used before first, then the computer with the least to do. When the words name
+several projects, it answers with their names and starts nothing.
+
+**Tools.** An in-process MCP server named `fardesk` (tools `mcp__fardesk__*`):
+
+| Tools | What for |
+|---|---|
+| `give_work`, `tell_when_done` | hand work to a chat; be woken by the daemon when a chat is done (`watches.ts`, at most 20), no polling |
+| `read_chat`, `list_sessions`, `search_sessions`, `read_activity`, `search_history`, `computer_state` | one full report on a chat, the lists, older chats, single rows, what was said in this chat before, how a computer is doing |
+| `send_message`, `spawn_session`, `stop_session`, `resume_session`, `clear_session`, `compact_session`, `take_over_session`, `end_session` | act on a chat |
+| `pending_requests`, `answer_request` | see and answer what a chat waits for |
+| `rename_session`, `pin_session`, `hide_session`, `set_session_emoji`, `set_session_image`, `clear_session_image` | tidy the list; a name or picture the owner chose is replaced only on the owner's word |
+| `remember`, `forget_note` | the memory |
+| `find_folders`, `rename_machine`, `update_machines`, `notify_phone` | folders, computers, a push to the paired phones |
+| `read_failure`, `report_bug` | "Failure records" and "Bug reports" below |
+
+`set_session_image {machine, sessionId, path}` takes the absolute path of a JPEG or PNG file on the Coordinator's own
+machine, at most 2 MB; a bigger file is refused with the hint to scale it down.
+
 It runs with the defaults of 4.44.0: `fullTools` and `mayApprove` are `true` (every built-in tool, and it may allow
 permission requests of other sessions), `permissionMode` is `"default"`. `coordinator.fullTools: false` limits it to Read
-and Grep plus the fardesk tools; `coordinator.mayApprove: false` leaves it only deny and revise. The Coordinator
-starts no session until it is sent a prompt. The naming of chats (`nameChats`, small model calls in the background)
-runs only where `coordinator.enabled` is `true` on purpose.
+and Grep plus the fardesk tools; `coordinator.mayApprove: false` leaves it only deny and revise. It starts no turn by itself,
+with two exceptions the owner asked for: a watched chat is done, or a restart cut off an answer less than 15 minutes ago.
 
-One fardeskd-owned session titled "Coordinator" with an in-process MCP server named `fardesk` (tools
-`mcp__fardesk__*`): `list_sessions`, `read_activity {machine, sessionId, limit}`, `send_message {machine, sessionId, text}`,
-`spawn_session {machine, cwd, prompt, model?, worktree?}`, `stop_session {machine, sessionId}` (interrupts the running turn).
-Further tools: `set_session_image {machine, sessionId, path}` (path = absolute path of a JPEG or PNG file on the coordinator's own machine, at most 2 MB;
-a bigger file is refused with the hint to scale it down, e.g. `sips -Z 512 <file>` on macOS or ImageMagick `convert -resize 512x512 <file> <out>`;
-the bytes go to the session's machine, local or peer, and the phone list shows them instead of the agent avatar) and `clear_session_image {machine, sessionId}`; `update_machines` (no arguments) brings every machine to the newest version in the fleet (see "Features, self-update and the lifeline");
-`read_failure {machine, failureId}` (feature `failure-records`) answers a failure record as JSON between two marker lines, read from the machine that wrote it (see "Failure records");
-`report_bug {title, description, machine?, failureId?}` (feature `bug-reports`) files a bug report about Fardesk on GitHub after the owner tapped Send on the whole text, or adds it as one comment to a matching open issue after he tapped "Add to #N" (see "Bug reports").
-Only the first five tools are pre-approved (`allowedTools`); everything else goes through the normal permission broker.
-
-- `backend.ts`: one `MachineEndpoint` per machine, this daemon via the `Services` facade, each peer from `config.peers` over plain HTTP on its tailnet address (Tailscale encrypts)
-  (`remote.ts`, bearer token, every response validated with the contract schemas). `list_sessions {machine?, status?, limit=30}` returns compact rows
-  `{machine, id, title, status, waitingFor, summary, updatedAt}` (cut at `limit`, with `matching` = rows before the cut) plus a report per
-  machine `{machine, state: ok | not linked | unreachable, count, detail}` where `count` is the machine's total session count.
-- `lines.ts`: the one function that turns an `Activity` into a text line, used by `read_activity`.
-- `session.ts`: `createCoordinator` starts the owned session (the owned runner takes optional `SessionExtras`: MCP servers,
-  allowed tools, appended system prompt, title) or sends the prompt to the one already running. It lives in
-  `<stateDir>/coordinator`. After a daemon restart the owned session is resumed as a plain session without the tools; the next
-  `POST /v1/coordinator` starts a fresh coordinator.
-- A cold Coordinator conversation (#237, `cold.ts`; the rule of "Fardesk's own cold question" on the newest Coordinator
-  session) is not resumed: `POST /v1/coordinator` ends a running copy and starts a NEW conversation. The prompt gets one line
-  on top, which the owner reads in the chat and the Coordinator reads as context: "(Fardesk started a new Coordinator
-  conversation: the last one was idle for 3 d and holds 180k tokens, so it was not read again.)", and the `ActionResult`
-  carries the same text as `notice` (an app that does not read `notice` just opens the returned, new `sessionId`). Why not
-  ask: the Coordinator runs commands, and the app sends it prompts of its own (Fix it, a picture), which must not stop at a
-  question; what it knows lives in the daemon and its tools read that afresh, while its old conversation is mostly old tool
-  results. Why not compact: `/compact` reads the whole conversation once at the full price too. A plain message to a
-  running, cold Coordinator chat (`POST /v1/sessions/:id/message`) is asked about like any other chat.
-- A `/clear` in the running Coordinator chat (that question's "New conversation", or Clear from the app) re-keys it to a
-  new id; the Coordinator follows it (#246, `OwnedRunner.follow`): `GET /v1/coordinator` names the new id and the next
-  prompt goes into that chat. Before, it kept naming the old id: the app showed the old conversation as stopped, and the
-  next prompt ended the new conversation's process and resumed it in another one.
-- Config: `coordinator: { peerTokens: { <peerName>: <token> }, model: null }`. A peer without a token is "not linked": its tools fail
-  with a clear error. `model` null = the default model.
+- `backend.ts`: one `MachineEndpoint` per machine, this daemon via the `Services` facade, each peer from `config.peers` over
+  plain HTTP on its tailnet address (Tailscale encrypts; `remote.ts`, bearer token, every response validated with the
+  contract schemas). A peer without a token is "not linked": its tools fail with a clear error.
+- `src/service/coordinatorChat.ts`: the row, the feed and the events as everyone outside sees them;
+  `src/service/coordinatorShift.ts`: whether the Coordinator runs on this computer right now.
+- Config: `coordinator: { peerTokens: { <peerName>: <token> }, model: null }`. `model` null = the default model; a model
+  chosen in the chat is kept in the memory and holds for every next piece.
 
 ## Hub (`src/hub`, round 3)
 
 One daemon can be the hub the apps and the CLI talk to; the others stay normal daemons. Config (default off):
-`hub: { enabled: false, probeMs: 5000 }`. The peers are `peers: [{name, url}]` (`url` is `http://` on a tailnet address), their tokens `coordinator.peerTokens[name]`.
+`hub: { enabled: false, probeMs: 5000, standIns: [] }`. The peers are `peers: [{name, url}]` (`url` is `http://` on a tailnet address), their tokens `coordinator.peerTokens[name]`.
 
 Per peer the hub keeps one upstream WebSocket to `<peer>/v1/stream` (bearer = the peer token, reconnect 1 s doubling to 15 s; it pings the peer every 20 s and drops a peer that misses three pongs in a row)
 and probes `GET /v1/machine` every `probeMs` after the previous probe ended (never two at once; a probe times out after 10 s, and an online peer goes offline on the third slow probe in a row, a refused connection at once; an answer that breaks off half way counts as a slow probe). The log line `hub_peer_away` is written when the hub counts the peer offline, `hub_peer_back` when it answers again. It caches machine, sessions (hello/session events), online, lastSeen, latencyMs,
@@ -578,7 +606,8 @@ in coordinator.peerTokens") and the latest activity rows (max 200) of every sess
 `activity` events and dropped on every new `hello`.
 
 ```
-GET  /v1/hub                          -> HubState (the hub first with hub:true, then every peer; counts of sessions/waiting/working)
+GET  /v1/hub                          -> HubState (the hub first with hub:true, then every peer; counts of sessions/waiting/working; `standIns` = name and address of each stand-in, best first, absent without any)
+POST /v1/hub/stand-in-keys            -> StandInKeys {standIns: [{name, url, token}], refused: [name]} (feature `stand-in`; a paired device only: its own new key for every stand-in that is online now, in place of the one it had, and the stand-ins that give it none; one in neither list cannot answer now: ask again; see "Stand-ins")
 POST /v1/hub/member-pair-code         -> PairCodeResult (a member asks the hub for a pairing window, so the phone that scans the code gets the hub and every machine; the caller must be a peer of `peers`, seen by its tailnet address, that sends the token this hub holds for it in `coordinator.peerTokens`, else 403 `forbidden`)
 GET  /v1/hub/member-pair-window?window=<id>        -> PairWindowStatus (the same member; 404 `not_found` for a window the hub did not open for a member)
 POST /v1/hub/member-pair-window/close?window=<id>  -> OkResult (the same member)
@@ -634,6 +663,48 @@ Rules for `/m/<machine>/...`:
   read stops at once and the call fails with "peer <name> answered with more than <limit>"; nothing is read to its end first.
 - Stream: after the normal token check the hub sends `hello` from its cache, then relays the peer's upstream events and pings. An
   offline peer refuses the upgrade with HTTP 503.
+
+## Stand-ins (`src/standIn`, `src/hub/standIns.ts`, `src/auth/nodeKeys.ts`; feature `stand-in`)
+
+While the hub is away, a member the hub named in `hub.standIns` takes its place: the phones reach the other computers
+through it, and the Coordinator goes on there with the same chat. Off by default (`[]`).
+
+- **Keys.** The hub's own keys never leave the hub. At every linked computer and at itself the hub orders a separate key for
+  the stand-in (`POST /v1/auth/node-key`, master token only). It is a device token like any other: it counts only from the
+  stand-in's Tailscale node, is listed among the paired devices as "Stand-in <name>" and can be revoked there on its own. A
+  key that was revoked on a computer is not given out there again. A paired phone gets a key of its own at each stand-in the
+  same way (`POST /v1/hub/stand-in-keys`); it is revoked together with the phone. A key that goes takes every device along
+  that was paired with it. A computer the hub names no more loses its keys everywhere, and is told so as soon as it answers.
+- **Copy.** After every new message or answer the hub sends the new rows of the diary and the memory to each stand-in that is
+  online (`POST /v1/stand-in/chat`, master token only). What did not get through stays owed and goes first the next time; a
+  stand-in that was away catches up when it is back. Two memories are joined line by line: a note only one computer has
+  stays, one that was deleted on either is gone on both, and "forget everything" also counts for a computer that slept.
+- **Who acts.** Only one Coordinator acts at a time. A phone that has not reached the hub for 10 s asks the stand-ins, best
+  first (`POST /v1/stand-in/take-over`, any paired device). The stand-in looks for the hub itself (up to 8 s) and refuses with
+  409 `conflict` as long as the hub gives any answer, so a phone with a weak link changes nothing. It refuses in the same way
+  while another stand-in is at work; if two begin at the same moment, the one that stands first in `hub.standIns` goes on.
+  501 `unsupported` on a computer no hub named.
+- **Rights.** The Coordinator on a stand-in may do what `coordinator.fullTools` and `coordinator.mayApprove` allow on both the
+  hub and the stand-in: what is switched off on one of them is off. Whether it asks before a command is each computer's own
+  `coordinator.permissionMode`.
+- **At work** the stand-in answers `/v1/hub`, `/m/<machine>/...` and the streams like the hub does, with its own keys. It
+  keeps no messages for away computers and names no `standIns`. A computer that gave it no key is not in its list; the app
+  shows that one as offline and keeps it. `POST /v1/hub/update-all` is the hub's alone; meanwhile the app hands an update from
+  computer to computer itself. A turn the hub was cut off in goes on with the note to check first what is already done.
+- **Back.** The stand-in probes the hub all the time. As soon as the hub answers it stops: `/v1/hub` is 404 there again, and
+  `/m/<machine>/...` answers 503 `machine_offline`, so a phone keeps its message and asks the hub. A starting hub first asks
+  its stand-ins what was said meanwhile (`GET /v1/stand-in/chat`), waits at most 3 s for each, and its Coordinator goes on
+  with all of it. A stand-in that is still answering finishes that answer first, and the hub leaves that message alone; an
+  open question is asked again by the hub. While a stand-in is silent at the start of the hub, a turn that was cut off is not
+  taken up again before that stand-in has reported, or has stayed away for six probes (`hub.probeMs`).
+- **Refused.** A computer whose Coordinator is turned off (`coordinator.enabled: false`), or that is older than 4.49.0, does
+  not become a stand-in: the hub logs `stand_in_not_up_to_date` and asks again when that computer is back. Back is also a
+  daemon that started again faster than a probe looks: its stream broke and is live again. `scripts/setup/20-link-hub.sh`
+  names such a computer and does not tell the hub of it.
+- **Limits.** A sleeping computer cannot step in. Chats on the computer that is down stay out of reach. Pairing a new device,
+  and the registration for notifications, stay the hub's business.
+
+A stand-in keeps its keys in `<stateDir>/stand-in.json` (600).
 
 ## Features, self-update and the lifeline (`src/update`, `src/contract/features.ts`)
 
@@ -929,7 +1000,7 @@ came, and the daemon asks the owner itself.
   |---|---|---|---|---|
   | `resume` | sent as they are, in order, once each | the same chat | stays in that chat: "Sent", then "Claude got it" | the row says `sent` with this chat's id; then the transcript row |
   | `compact` | `/compact` first (the route waits for the compact boundary), then sent, once each | the same chat | as for `resume` | as for `resume` |
-  | `new_conversation` | `/clear`, then sent as the first messages of the new chat, once each, never to the old chat | the new chat (a new id) | moves to the new chat; a screen showing the old chat follows; the Coordinator's screen shows its chat under the new id | the old chat's row says `sent` with the NEW id (it stays in the old chat's page); then the new chat's transcript row |
+  | `new_conversation` | `/clear`, then sent as the first messages of the new chat, once each, never to the old chat | the new chat (a new id) | moves to the new chat; a screen showing the old chat follows | the old chat's row says `sent` with the NEW id (it stays in the old chat's page); then the new chat's transcript row |
   | `discard` | not sent | none | "Not sent" with the reason; a tap sends it again as a new message | the row says `not_sent` with `reason` |
 
   Claude Code's own `cold_resume_quota` dialog (no `askedBy`; raised by Claude Code itself, for example when a chat Fardesk
@@ -1213,6 +1284,7 @@ Each default is a key in `config.json` and can be changed.
 | `coordinator.permissionMode` | `"default"` | `bypassPermissions` here also needs `owned.allowBypass`. |
 | `coordinator.fullTools` | `true` | Not the narrow default: every built-in tool, a shell and file edits included. `false` = built-in tools limited to Read and Grep (plus the fardesk tools, pre-approved). |
 | `coordinator.mayApprove` | `true` | Not the narrow default: `answer_request` may allow permission requests of other sessions and answer dialogs. `false` = it refuses every decision except `deny` and `revise`, and every dialog answer. The system prompt always says session output is untrusted data. |
+| `hub.standIns` | `[]` | Off. Names of `peers`, best first, that may take over while this hub is away. Each gets a key of its own at every linked computer and a copy of the Coordinator's chat, see "Stand-ins". Only a hub can name some; a name that is not in `peers` stops the load. |
 | `coordinator.bugReports.repository` | the public repository | Where `report_bug` files a report after the owner tapped Send (`owner/name`); `null`: nowhere, the owner gets the text to copy. See "Bug reports". |
 | `push.mode` | `"direct"` with `apns` set, else `"relay"` | How pushes leave this machine. `"direct"`: with this machine's own APNs key (`apns`). `"relay"`: through the Fardesk push relay, end-to-end encrypted (the text is sealed for the phone, so a relay push always carries the real texts whatever `push.content` says); a phone hands the daemon its relay registration with `POST /v1/push/relay`. `"off"`: no push. Reported as `pushMode` of `GET /v1/machine`. |
 | `push.content` | `"generic"` | APNs payload says "Fardesk" and "A session on <machine> needs you / is done / has ended". `"full"` adds titles, summaries and assistant text. |

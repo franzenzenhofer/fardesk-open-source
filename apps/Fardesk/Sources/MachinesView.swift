@@ -47,6 +47,7 @@ struct MachinesView: View {
         @Bindable var coordinator = coordinator
         let _ = Breadcrumbs.mark("view MachinesView")
         container
+        .opensTappedChatLinks()
         .confirmsKill()
         .confirmsStartFresh()
         .haptic(Haptics.failed, trigger: model.failureSignal)

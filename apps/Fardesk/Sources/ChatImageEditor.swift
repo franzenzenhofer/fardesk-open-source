@@ -36,6 +36,7 @@ struct ChatImageEditor: View {
         switch ChatPictureChoice(session: session, style: pictureStyle) {
         case .own(let hash), .abstract(let hash): ChatImageView(key: ChatImageKey(ref: ref, hash: hash)) { Spinner() }
         case .emoji(let picture): EmojiPictureView(picture: picture)
+        case .fardesk: Image("AppLogo").resizable()
         case .agent: AgentFace(agentID: session.agentID, symbol: model.agentPresentation(for: session, on: ref.machineID).symbol)
         }
     }

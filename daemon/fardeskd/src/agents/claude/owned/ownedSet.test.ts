@@ -38,9 +38,9 @@ describe("the owned set during a restore (M11)", () => {
   it("keeps the chats that are not back yet in every write, and lets a settled one go", async () => {
     const { dir, set, read, session } = env();
     set.beginRestore([entryOf("a", dir), entryOf("b", dir)]);
-    set.add("a", { session: await session("a"), cwd: dir, model: null, home: dir });
+    set.add("a", { session: await session("a"), cwd: dir, model: null, home: dir, restorable: true });
     expect(read().map((entry) => entry.sessionId)).toEqual(["a", "b"]);
-    set.add("c", { session: await session("c"), cwd: dir, model: null, home: dir });
+    set.add("c", { session: await session("c"), cwd: dir, model: null, home: dir, restorable: true });
     expect(read().map((entry) => entry.sessionId)).toEqual(["a", "c", "b"]);
     set.settleRestore("b");
     set.persist();
@@ -49,21 +49,30 @@ describe("the owned set during a restore (M11)", () => {
 
   it("does not write a frozen set, so a stop during the restore leaves the file as it was", async () => {
     const { dir, set, read, session } = env();
-    set.add("a", { session: await session("a"), cwd: dir, model: null, home: dir });
+    set.add("a", { session: await session("a"), cwd: dir, model: null, home: dir, restorable: true });
     set.freeze();
-    set.add("b", { session: await session("b"), cwd: dir, model: null, home: dir });
+    set.add("b", { session: await session("b"), cwd: dir, model: null, home: dir, restorable: true });
     expect(read().map((entry) => entry.sessionId)).toEqual(["a"]);
   });
 });
 
-describe("the owned set after /clear (#246)", () => {
-  it("leads an old id to the chat it continues as, also over two clears; an id never cleared leads to itself", async () => {
-    const { dir, set, session } = env();
-    set.add("a", { session: await session("a"), cwd: dir, model: null, home: dir });
+describe("the owned set after /clear", () => {
+  it("moves the entry to the id the chat continues under", async () => {
+    const { dir, set, read, session } = env();
+    set.add("a", { session: await session("a"), cwd: dir, model: null, home: dir, restorable: true });
     set.rekey("a", "b");
-    set.rekey("b", "c");
-    expect([set.follow("a"), set.follow("b"), set.follow("c"), set.follow("other")]).toEqual(["c", "c", "c", "other"]);
-    expect(set.has("c") && !set.has("a")).toBe(true);
+    expect([set.has("a"), set.has("b")]).toEqual([false, true]);
+    expect(read().map((entry) => entry.sessionId)).toEqual(["b"]);
+  });
+});
+
+describe("a session no restart can bring back", () => {
+  it("is owned, but never written into the state file", async () => {
+    const { dir, set, read, session } = env();
+    set.add("kept", { session: await session("kept"), cwd: dir, model: null, home: dir, restorable: true });
+    set.add("with-extras", { session: await session("with-extras"), cwd: dir, model: null, home: dir, restorable: false });
+    expect(set.has("with-extras")).toBe(true);
+    expect(read().map((entry) => entry.sessionId)).toEqual(["kept"]);
   });
 });
 
@@ -72,8 +81,8 @@ describe("the owned set and a second session under the same id (M10)", () => {
     const { dir, set, session } = env();
     const first = await session("a");
     const second = await session("a");
-    set.add("a", { session: first, cwd: dir, model: null, home: dir });
-    expect(() => { set.add("a", { session: second, cwd: dir, model: null, home: dir }); }).toThrow(expect.objectContaining({ code: "conflict" }) as Error);
+    set.add("a", { session: first, cwd: dir, model: null, home: dir, restorable: true });
+    expect(() => { set.add("a", { session: second, cwd: dir, model: null, home: dir, restorable: true }); }).toThrow(expect.objectContaining({ code: "conflict" }) as Error);
     set.remove("a", second);
     expect(set.require("a").session).toBe(first);
     set.remove("a", first);

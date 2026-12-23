@@ -65,7 +65,7 @@ extension AppModel {
     /// Hub mode: the one registration with the hub (it forwards to its machines), once per token and choices. One that
     /// did not reach the hub goes again with the next hub answer (`pollHub`); a refusal waits for a new token or choices.
     func registerPushOnHub() async {
-        guard let hub = access.hubEndpoint, let registration = pushRequest, pushRegistrationKey != registration.key else { return }
+        guard access.standIn == nil, let hub = access.hubEndpoint, let registration = pushRequest, pushRegistrationKey != registration.key else { return }
         pushRegistrationKey = registration.key
         do {
             try await access.api(for: hub).registerDevice(registration.request)

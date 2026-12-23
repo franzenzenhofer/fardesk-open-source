@@ -2,11 +2,12 @@
 import type { BugReportDesk } from "../bugReport/flow.js";
 import type { KnownAgent } from "../service/machineNames.js";
 import type { RequestAnswers } from "../service/types.js";
-import type { ActivityPage, ClosedTarget, QuestionPart, FolderSearch, LabelRequest, LabelWriter, Machine, NewSessionRequest, PermissionDecision, SessionStatus, SessionSummary, UpdateAllResult } from "../contract/schema.js";
+import type { Activity, ActivityPage, ClosedTarget, QuestionPart, FolderSearch, LabelRequest, LabelWriter, Machine, NewSessionRequest, PermissionDecision, SessionStatus, SessionSummary, UpdateAllResult } from "../contract/schema.js";
 
 /** What the coordinator reads of a machine's facts: the rest of `Machine` may differ between versions and is not needed here. */
 export type MachineFacts = Pick<Machine, "name" | "version"> & {
   displayName?: string | undefined;
+  load?: Machine["load"];
   agents?: readonly { id: string; displayName: string; capabilities: readonly string[] }[] | undefined;
 };
 
@@ -109,6 +110,9 @@ export type SpawnRequest = { cwd: string; prompt: string; model: string | null; 
 export type CoordinatorBackend = {
   listSessions(query: ListQuery): Promise<SessionListing>;
   readActivity(machine: string, sessionId: string, limit: number): Promise<string[]>;
+  /** The same rows, not yet put into lines. */
+  activities(machine: string, sessionId: string, limit: number): Promise<readonly Activity[]>;
+  machineFacts(machine: string): Promise<MachineFacts>;
   sendMessage(machine: string, sessionId: string, text: string): Promise<void>;
   spawnSession(machine: string, request: SpawnRequest): Promise<string>;
   stopSession(machine: string, sessionId: string): Promise<void>;

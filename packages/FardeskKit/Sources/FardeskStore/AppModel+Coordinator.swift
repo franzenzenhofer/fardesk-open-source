@@ -24,14 +24,19 @@ extension AppModel {
         CoordinatorPresentation.defaultMachine(in: state.machines)?.id
     }
 
+    /// The name of that computer, as its own rows show it.
+    public var coordinatorMachineName: String {
+        CoordinatorPresentation.defaultMachine(in: state.machines)?.shownName ?? hubDisplayName
+    }
+
     /// False when the Coordinator's machine reports its Coordinator switched off; true while unknown (older daemons, no answer yet).
     public var coordinatorEnabled: Bool {
         CoordinatorPresentation.defaultMachine(in: state.machines)?.machine?.coordinatorEnabled ?? true
     }
 
-    /// What the Coordinator toolbar button shows and does (STATES.md K1-K3); nil while there is no machine.
-    public var coordinatorButton: CoordinatorButton? {
-        CoordinatorPresentation.button(machines: state.machines, tailscaleIsOn: configuration.tailscaleIsOn)
+    /// Whether the Coordinator can be used now (STATES.md K1-K3); nil while there is no machine.
+    public var coordinatorAccess: CoordinatorAccess? {
+        CoordinatorPresentation.access(machines: state.machines, tailscaleIsOn: configuration.tailscaleIsOn)
     }
 
     /// The key under which the Coordinator's first message and its steps are kept before its session exists.
@@ -39,10 +44,11 @@ extension AppModel {
         hubMachineID.map(SessionRef.pendingCoordinator(on:))
     }
 
-    /// The Coordinator's session, once it exists.
+    /// The Coordinator's chat: one fixed id where its computer has the chat, else the session an older one named, once it exists.
     public var coordinatorRef: SessionRef? {
-        guard let machine = hubMachineID, let id = coordinatorSessionID else { return nil }
-        return SessionRef(machineID: machine, sessionID: id)
+        guard let hub = CoordinatorPresentation.defaultMachine(in: state.machines) else { return nil }
+        let id = hub.machine?.supports(.coordinatorChat) == true ? SessionSummary.coordinatorID : coordinatorSessionID
+        return id.map { SessionRef(machineID: hub.id, sessionID: $0) }
     }
 
     func setCoordinatorSession(_ id: String?) {

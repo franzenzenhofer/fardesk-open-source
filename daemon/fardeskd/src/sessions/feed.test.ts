@@ -7,7 +7,8 @@ import { createBus } from "../core/bus.js";
 import { FardeskError } from "../core/errors.js";
 import { createLogger } from "../core/log.js";
 import { createBroker } from "../permissions/broker.js";
-import { createSessionDetail, pagedFeed, sessionFeed } from "./feed.js";
+import { pageActivities } from "../feed/page.js";
+import { createSessionDetail, sessionFeed } from "./feed.js";
 import { createSessionStore } from "./store.js";
 import type { SessionStore } from "./store.js";
 
@@ -94,15 +95,15 @@ describe("sessionFeed", () => {
   });
 });
 
-describe("pagedFeed", () => {
+describe("a page of the feed", () => {
   it("pages the combined feed, newest rows first window, oldest first inside", () => {
     const { store, broker, sessionId } = setup("01-simple-session");
     broker.ask({ sessionId, toolName: "Bash", toolInput: { command: "ls" }, cwd: "/work" });
     const all = sessionFeed(store, broker, sessionId);
-    const page = pagedFeed(store, broker, sessionId, { limit: 2 });
+    const page = pageActivities(sessionFeed(store, broker, sessionId), { limit: 2 });
     expect(page.items).toEqual(all.slice(-2));
     expect(page.nextBefore).toBe(all.at(-2)?.id);
-    expect(pagedFeed(store, broker, sessionId, { limit: BIG }).nextBefore).toBeNull();
+    expect(pageActivities(sessionFeed(store, broker, sessionId), { limit: BIG }).nextBefore).toBeNull();
   });
 });
 

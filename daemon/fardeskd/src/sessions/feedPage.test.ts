@@ -8,7 +8,8 @@ import { quietStoreDeps } from "../../test/support/storeDeps.js";
 import { createBus } from "../core/bus.js";
 import { createBroker } from "../permissions/broker.js";
 import type { Broker } from "../permissions/broker.js";
-import { pagedFeed, sessionFeed } from "./feed.js";
+import { pageActivities } from "../feed/page.js";
+import { sessionFeed } from "./feed.js";
 import { createSessionStore } from "./store.js";
 import type { SessionStore } from "./store.js";
 
@@ -43,7 +44,7 @@ describe("the newest page of a long live chat (#465)", () => {
     broker.decide(id, requestId, "allow");
     // A request the transcript shows by itself leaves nothing to merge.
     expect(sessionFeed(store, broker, id)).toBe(rows);
-    const page = pagedFeed(store, broker, id, { limit: 50 });
+    const page = pageActivities(sessionFeed(store, broker, id), { limit: 50 });
     expect(page).toEqual({ items: rows.slice(-50), nextBefore: `long-${ROWS - 50}` });
   });
 
@@ -59,10 +60,10 @@ describe("the newest page of a long live chat (#465)", () => {
     expect(all.at(-1)).toMatchObject({ requestId, state: "pending" });
     expect(all.at(-2)).toMatchObject({ kind: "dialog", state: "answered" });
     expect(store.activities(id)).toEqual(before);
-    const newest = pagedFeed(store, broker, id, { limit: 3 });
+    const newest = pageActivities(sessionFeed(store, broker, id), { limit: 3 });
     expect(newest.items).toEqual(all.slice(-3));
-    const older = pagedFeed(store, broker, id, { limit: 3, before: newest.nextBefore ?? "" });
+    const older = pageActivities(sessionFeed(store, broker, id), { limit: 3, before: newest.nextBefore ?? "" });
     expect(older).toEqual({ items: before.slice(-4, -1), nextBefore: `long-${ROWS - 4}` });
-    expect(thrown(() => pagedFeed(store, broker, id, { limit: 3, before: "nope" })).code).toBe("invalid_request");
+    expect(thrown(() => pageActivities(sessionFeed(store, broker, id), { limit: 3, before: "nope" })).code).toBe("invalid_request");
   });
 });

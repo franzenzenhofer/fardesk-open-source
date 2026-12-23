@@ -21,13 +21,14 @@ extension DemoWorld {
     /// `replacing` swaps a row of the same id.
     @discardableResult
     func change(
-        _ sessionID: String, on key: String, patch: [String: Any] = [:], adding: [Activity] = [], replacing: Activity? = nil
+        _ sessionID: String, on key: String, patch: [String: Any] = [:], adding: [Activity] = [], replacing: Activity? = nil, keepingRows: Bool = true
     ) throws -> SessionSummary {
         var changes = patch
         changes["updatedAt"] = DemoJSON.iso(clock())
         let updated: DemoFixture.SessionRecord = try state.withLock { state in
             guard var record = state.sessions[sessionID], record.machine == key else { throw DemoWorld.notFound("session \(sessionID)") }
             record.summary = try DemoJSON.patched(record.summary, changes)
+            if !keepingRows { record.activities = [] }
             if let replacing, let index = record.activities.firstIndex(where: { $0.id == replacing.id }) {
                 record.activities[index] = replacing
             }

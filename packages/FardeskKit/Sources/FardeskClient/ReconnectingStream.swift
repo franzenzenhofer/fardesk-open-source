@@ -31,8 +31,7 @@ public struct ReconnectingStream: Sendable {
     /// reachable by waiting).
     static func isFinal(_ error: any Error) -> Bool {
         if case .insecureAddress? = error as? FardeskAPIError { return true }
-        guard let code = (error as? FardeskAPIError)?.code else { return false }
-        return code == .tokenRevoked || code == .unauthorized || code == .deviceMoved || code == .masterTokenWrongNode
+        return (error as? FardeskAPIError)?.refusesLogin ?? false
     }
 
     /// The backoff attempt after a connection ended: back to the first step only when the connection said hello and

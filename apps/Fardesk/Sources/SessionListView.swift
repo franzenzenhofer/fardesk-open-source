@@ -67,6 +67,10 @@ struct SessionListView: View {
                         MachineTableOfContents(machines: model.state.machines) { jump(to: $0, proxy) }
                     }
                 }
+                // The first chat of the list (owner, 2026-12-23). Under "Only chats that need you" it shows when it is one of them.
+                if scope == .all || model.state.machines.contains(where: \.coordinatorNeedsYou) {
+                    Section { CoordinatorChatRow() }
+                }
                 if model.hasUnpairedPeers { Section { UnpairedPeersCard() } }
                 if hasNoSessions, model.state.machines.isEmpty, !model.isHubMode {
                     NoComputerView()
@@ -80,16 +84,9 @@ struct SessionListView: View {
                 ForEach(model.state.machines) { machine in
                     MachineSection(machine: machine, rowValues: rowValues, homeFilter: homeFilter, filterGroups: filterGroups, scope: scope)
                 }
-                // The Coordinator has its button in the header; the row stays reachable at the end of the list (owner,
-                // 2026-11-25: "move it to the end of the page"), and is gone while no machine reports the Coordinator
-                // (there is always one, owner 2026-12-02: on the hub, or on the computer without a hub).
-                // Under "Only chats that need you" it shows when the Coordinator's own chat is one of them.
-                if model.coordinatorEnabled, scope == .all || model.state.machines.contains(where: \.coordinatorNeedsYou) {
-                    Section { CoordinatorRow() }
-                }
             }
         .machineListStyle()
-            .environment(\.selectedChat, coordinator.route?.selectedChat)
+            .environment(\.selectedChat, coordinator.route == .coordinator ? model.coordinatorRef : coordinator.route?.selectedChat)
         // A row that leaves, comes back or moves does so in sight: an action on a row is seen to happen.
         .animation(Motion.state, value: model.listedRowChanges)
         // The connectivity banner comes and goes as a section of the list (its timing: `ConnectivityBannerClock`).
@@ -121,10 +118,6 @@ struct SessionListView: View {
         .onAppear { if !hasNoSessions { TapClock.finish("launch.list", model: model) } }
         .onChange(of: hasNoSessions) { _, empty in if !empty { TapClock.finish("launch.list", model: model) } }
         .onChange(of: model.needsYou.isEmpty) { _, none in if none { scope = .all } }
-        .onChange(of: coordinator.route) { _, route in if route == .coordinator { model.markCoordinatorSeen() } }
-        .onChange(of: model.coordinatorSession?.updatedAt) { _, _ in
-            if coordinator.route == .coordinator { model.markCoordinatorSeen() }
-        }
         .onChange(of: filterGroups) { _, groups in
             if let chosen = homeFilter, !groups.flatMap(\.filters).contains(chosen) { homeFilter = nil }
         }

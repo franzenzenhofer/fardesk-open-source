@@ -22,20 +22,17 @@ let daemon: TestDaemon;
 let commands: string[];
 /** While set, every Enter tmux is asked to press fails (a busy tmux server). */
 let enterFails: boolean;
-/** Pane listings started so far, and commands still running: a refresh of the typable watch has ended when none runs. */
-let listings: number;
+/** Commands still running. */
 let running: number;
 
 beforeEach(async () => {
   commands = [];
   enterFails = false;
-  listings = 0;
   running = 0;
   sandbox = createTmuxSandbox();
   inbox = await startInbox(true, null);
   const run = async (command: string, args: string[]): Promise<string> => {
-    commands.push(command);
-    if (args.includes("list-panes")) listings += 1;
+    commands.push([command, ...args].join(" "));
     if (enterFails && args.at(-1) === "Enter") throw new Error("server busy");
     running += 1;
     try {
@@ -54,7 +51,11 @@ afterEach(async () => {
   sandbox.dispose();
 });
 
-const psCalls = (): number => commands.filter((command) => command === "ps").length;
+/** A scan of the whole process table (core/processTree.ts). The search for Claude homes calls `ps` too, with other arguments, at any moment. */
+const isScan = (command: string): boolean => command.startsWith("ps -A ");
+const tableScans = (): number => commands.filter(isScan).length;
+/** A look of the typable watch scans the table, probes the tmux sockets (no command runs meanwhile) and lists their panes. */
+const hasListedSinceScan = (): boolean => commands.findLastIndex((command) => command.includes(" list-panes ")) > commands.findLastIndex(isScan);
 
 async function seedPane(): Promise<{ session: Seeded; typed: string; pane: string }> {
   const typed = join(daemon.config.stateDir, "typed.txt");
@@ -65,11 +66,11 @@ async function seedPane(): Promise<{ session: Seeded; typed: string; pane: strin
 /** The pane the typable watch remembered for the session, found through the SessionStart hook. */
 async function rememberedPane(): Promise<{ session: Seeded; typed: string; pane: string }> {
   const seeded = await seedPane();
-  const before = listings;
+  const before = tableScans();
   await fireHook(daemon, "SessionStart.json");
   await waitUntil(() => daemon.services.sessions().find((entry) => entry.id === seeded.session.id)?.replyMode === "composer");
-  // The inbox alone makes the chat a composer: the watch's refresh is done once it listed the panes and nothing runs.
-  await waitUntil(() => listings > before && running === 0);
+  // The inbox alone makes the chat a composer, and the daemon's first look may still run: the hook's own look has to end.
+  await waitUntil(() => tableScans() > before && hasListedSinceScan() && running === 0);
   return seeded;
 }
 
@@ -84,10 +85,10 @@ async function sendAndConfirm(session: Seeded, typed: string): Promise<number> {
 describe("a message to a session in a tmux pane", () => {
   it("types into the pane the typable watch remembered, without scanning the process table again", async () => {
     const { session, typed } = await rememberedPane();
-    const before = psCalls();
+    const before = tableScans();
     expect(await sendAndConfirm(session, typed)).toBe(200);
     expect(inbox.received).toEqual([]);
-    expect(psCalls()).toBe(before);
+    expect(tableScans()).toBe(before);
   });
 
   it("does not type the text again when Enter fails in the remembered pane, and says so (#308)", async () => {
@@ -102,8 +103,8 @@ describe("a message to a session in a tmux pane", () => {
 
   it("looks the terminal up itself when the watch has not found it yet", async () => {
     const { session, typed } = await seedPane();
-    const before = psCalls();
+    const before = tableScans();
     expect(await sendAndConfirm(session, typed)).toBe(200);
-    expect(psCalls()).toBeGreaterThan(before);
+    expect(tableScans()).toBeGreaterThan(before);
   });
 });

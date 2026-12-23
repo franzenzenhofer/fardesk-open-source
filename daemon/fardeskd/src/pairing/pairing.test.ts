@@ -3,7 +3,7 @@ import { pairingPayloadSchema } from "../contract/schema.js";
 import { buildPairingPayload, daemonUrl, pairingLink, renderQr } from "./index.js";
 
 const CODE = "c".repeat(43);
-const base: Parameters<typeof buildPairingPayload>[0] = { name: "mac-mini", bind: { address: "tailscale", port: 4780 }, hub: { enabled: false, probeMs: 5000 } };
+const base: Parameters<typeof buildPairingPayload>[0] = { name: "mac-mini", bind: { address: "tailscale", port: 4780 }, hub: { enabled: false, probeMs: 5000, standIns: [] } };
 
 describe("pairing", () => {
   it("builds a contract payload with an http URL and no certificate pin", () => {
@@ -20,7 +20,7 @@ describe("pairing", () => {
   });
 
   it("tells the app that a hub machine is a hub", () => {
-    expect(buildPairingPayload({ ...base, hub: { enabled: true, probeMs: 5000 } }, "100.64.0.7", CODE).hub).toBe(true);
+    expect(buildPairingPayload({ ...base, hub: { enabled: true, probeMs: 5000, standIns: [] } }, "100.64.0.7", CODE).hub).toBe(true);
   });
 
   it("brackets IPv6 addresses", () => {

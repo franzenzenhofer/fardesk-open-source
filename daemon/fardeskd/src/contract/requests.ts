@@ -8,10 +8,13 @@ import { notificationTypeSchema } from "./notificationType.js";
 import { apnsEnvironmentSchema, ghosttyAutomationSchema, isoTimestamp, permissionDecisionSchema, permissionModeSchema, sessionStatusSchema } from "./states.js";
 
 /**
- * The coordinator session, or null when none exists yet. `status` (feature `coordinator-status`, optional to read): that
- * session's status, also once it ended, when the session list no longer shows it; absent without a session or from an older daemon.
+ * The coordinator's chat, or null before its first message. `status` (feature `coordinator-status`, optional to read): that
+ * chat's status; absent without a chat or from an older daemon. With feature "coordinator-chat" it is always the same id,
+ * which takes messages also before the first one, and never "ended". An older daemon names the session it runs in now.
  */
 export const coordinatorStateSchema = z.object({ sessionId: z.string().min(1).nullable(), status: sessionStatusSchema.optional() });
+/** What the Coordinator keeps in mind (feature "coordinator-chat"), oldest first: short lines the owner can delete one by one. */
+export const coordinatorMemorySchema = z.object({ notes: z.array(z.object({ id: z.string().min(1), text: z.string().min(1), at: isoTimestamp })) });
 
 /** `attachments`: ids from `POST /v1/sessions/:id/attachments` on that same session; their paths are appended to the text. `clientMessageId`: kept by the app on a resend; the daemon delivers a repeated id once and answers the repeat like the first time. */
 export const messageRequestSchema = z.object({ text: z.string().min(1), attachments: z.array(z.string().min(1)).optional(), clientMessageId: z.string().min(1).max(100).optional() });

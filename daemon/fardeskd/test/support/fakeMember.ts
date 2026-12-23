@@ -4,6 +4,7 @@
 import { createServer } from "node:http";
 import type { Server } from "node:http";
 import { afterEach } from "vitest";
+import { WebSocketServer } from "ws";
 import { macosMachine } from "../../src/contract/fixturesSessions.js";
 import { createLogger } from "../../src/core/log.js";
 import type { Logger } from "../../src/core/log.js";
@@ -13,7 +14,8 @@ import { freePort } from "./env.js";
 
 /** `status`: what the member answered to this POST. */
 export type Received = { path: string; body: string; header: string | undefined; status: number };
-export type FakeMember = { url: string; received: Received[]; listen(): Promise<void> };
+/** `streams`: from now on it takes streams too; the server that holds them. */
+export type FakeMember = { url: string; received: Received[]; listen(): Promise<void>; streams(): WebSocketServer };
 /** One answer of a member that answers its first POSTs differently. */
 export type Answer = { status: number; delayMs?: number };
 export type MemberOptions = {
@@ -58,7 +60,7 @@ export async function fakeMember({ status, delayMs = 0, away = false, refusal = 
   open.servers.push(server);
   const listen = async (): Promise<void> => new Promise<void>((resolve) => { server.listen(port, "127.0.0.1", resolve); });
   if (!away) await listen();
-  return { url: `http://127.0.0.1:${port}`, received, listen };
+  return { url: `http://127.0.0.1:${port}`, received, listen, streams: () => new WebSocketServer({ server }) };
 }
 
 /** The hub's monitor of a fake member (probing every 100 ms), closed after the test. */

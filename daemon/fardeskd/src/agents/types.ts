@@ -194,10 +194,10 @@ export type AgentAnswers = {
 /** Can run a Fardesk-owned session with in-process MCP tools: the coordinator and the housekeeping (names) run on it. */
 export type AgentHostRuntime = {
   start(request: NewSessionRequest, extras?: SessionExtras): Promise<string>;
-  send(sessionId: string, text: string): void;
+  send(sessionId: string, text: string, attached: readonly StoredAttachment[]): void;
   isOwned(sessionId: string): boolean;
-  /** The id a chat goes on under after a /clear, else the id itself (#246). Absent: the agent never re-keys a chat. */
-  follow?(sessionId: string): string;
+  /** It has a message it has not finished answering. Known at once; the session list shows it one look later. */
+  isBusy(sessionId: string): boolean;
   stop(sessionId: string): Promise<void>;
   /** One small model call through the agent's own login; absent: the agent has no login to ask with here. */
   ask: ModelAsk | null;

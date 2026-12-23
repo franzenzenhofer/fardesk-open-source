@@ -8,7 +8,7 @@ import { MASTER_DEVICE_ID } from "../auth/deviceRegistry.js";
 import { ACTING_DEVICE_HEADER } from "../server/context.js";
 import { MAX_JSON_BYTES, readBoundedBody } from "../server/boundedBody.js";
 import { errorBody } from "../server/errorBody.js";
-import type { Config } from "../config/config.js";
+import { FardeskError } from "../core/errors.js";
 import type { Logger } from "../core/log.js";
 import type { App, AppEnv } from "../server/context.js";
 import { answerLimitFor, readBoundedAnswer } from "./boundedAnswer.js";
@@ -21,7 +21,7 @@ import { decodeMachine, knownPeer, requireOnline, requireReachable } from "./gua
 import { HUB_QUEUE_HEADER } from "../contract/hubMessages.js";
 import { keep, keepable } from "./keepMessage.js";
 import { isNoAnswer } from "./presence.js";
-import type { Hub } from "./hub.js";
+import type { HubWiring } from "./hub.js";
 import { RENAME_PATH, checkMachineRename, rememberRenamed } from "./renameCheck.js";
 import type { PeerMonitor } from "./monitor.js";
 import type { HeldMessage } from "./heldMessages.js";
@@ -81,7 +81,7 @@ async function forward(peer: PeerMonitor, c: Ctx, target: Target): Promise<Respo
   return new Response(answer, { status: response.status, headers: contentType === null ? {} : { "content-type": contentType } });
 }
 
-type Handler = { app: App; hub: Hub; config: Config; log: Logger };
+type Handler = HubWiring & { app: App; log: Logger };
 
 /** The forward itself is watched: when it fails, the hub logs why, how big the body was and how long it all took. */
 async function watched(handler: Handler, c: Ctx, peer: PeerMonitor, target: Target & { startedAt: number }): Promise<Response> {
@@ -148,9 +148,22 @@ async function handle(handler: Handler, c: Ctx): Promise<Response> {
   return viaPeer(handler, c, target);
 }
 
-export function registerHubRoutes(app: App, hub: Hub, config: Config, log: Logger): void {
-  app.get("/v1/hub", (c) => c.json(hub.state()));
+/** `current`: the hub at this moment; null on a computer that is none, and on a stand-in that does not stand in now (`standsBy`). */
+export type HubNow = { current: () => HubWiring | null; standsBy: () => boolean };
+
+export function registerHubRoutes(app: App, { current, standsBy }: HubNow, log: Logger): void {
+  const onHub = (work: (c: Ctx, wiring: HubWiring) => Response | Promise<Response>) => async (c: Ctx): Promise<Response> => {
+    const wiring = current();
+    return wiring === null ? c.notFound() : work(c, wiring);
+  };
+  app.get("/v1/hub", onHub((c, { hub }) => c.json(hub.state())));
   // Feature "hub-message-queue": what became of the messages this device asked the hub to keep (contract/hubMessages.ts).
-  app.get("/v1/hub/messages", (c) => c.json({ messages: hub.held.outcomes(c.get("deviceId")) }));
-  app.all("/m/:machine/*", async (c) => handle({ app, hub, config, log }, c));
+  app.get("/v1/hub/messages", onHub((c, { hub }) => c.json({ messages: hub.held.outcomes(c.get("deviceId")) })));
+  app.all("/m/:machine/*", async (c) => {
+    const wiring = current();
+    if (wiring !== null) return handle({ ...wiring, app, log }, c);
+    // The hub is back and the phone does not know it yet: nothing was done, so the phone keeps its message and asks the hub.
+    if (standsBy()) throw new FardeskError("machine_offline", "the hub is back: this computer no longer stands in for it");
+    return c.notFound();
+  });
 }

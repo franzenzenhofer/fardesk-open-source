@@ -64,7 +64,7 @@ public struct SessionRowInputs: Equatable, Sendable {
 /// One chat-list row as one value (round 12 row 6.3, #198): the words, badge, time and marks (`SessionRowModel`), the
 /// colour ring and the picture. A row view that takes it draws again only when this value, its own, changed.
 public struct SessionRowValue: Equatable, Sendable {
-    public let model: SessionRowModel
+    public private(set) var model: SessionRowModel
     public let colour: LabelColor?
     public let picture: ChatPictureChoice
 
@@ -73,6 +73,13 @@ public struct SessionRowValue: Equatable, Sendable {
                                 newChat: inputs.newChat, dismissable: inputs.dismissable)
         colour = inputs.session.shownColor(automatic: inputs.look.automaticColours)
         picture = ChatPictureChoice(session: inputs.session, style: inputs.look.pictureStyle)
+    }
+
+    /// The row with `words` in place of its state and last line (`SessionRowModel.saying`).
+    func saying(_ words: String, badge: SessionBadge) -> SessionRowValue {
+        var row = self
+        row.model = model.saying(words, badge: badge)
+        return row
     }
 }
 

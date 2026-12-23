@@ -76,7 +76,7 @@ describe("startAgents", () => {
   });
 
   it("offers the host of the first agent that has one, and none when no agent has", async () => {
-    const host: AgentHostRuntime = { start: (): Promise<string> => Promise.resolve("s"), send: (): void => undefined, isOwned: (): boolean => false, stop: (): Promise<void> => Promise.resolve(), ask: null };
+    const host: AgentHostRuntime = { start: (): Promise<string> => Promise.resolve("s"), send: (): void => undefined, isOwned: (): boolean => false, isBusy: (): boolean => false, stop: (): Promise<void> => Promise.resolve(), ask: null };
     const withHost = adapterOf("two", ["list"], () => Promise.resolve({ source: sourceOf(), actions: {}, host, close: () => Promise.resolve() }));
     expect((await startAgents(hostWith([]), [adapterOf("one", ["list"], running("one")), withHost])).host()).toBe(host);
     expect((await startAgents(hostWith([]), [adapterOf("one", ["list"], running("one"))])).host()).toBeUndefined();

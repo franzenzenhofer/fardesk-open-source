@@ -105,8 +105,6 @@ struct SessionRowContent: View {
 
     private var model: SessionRowModel { value.model }
     private var colour: LabelColor? { value.colour }
-    private var chatImage: ChatImageKey? { value.picture.imageHash.map { ChatImageKey(ref: ref, hash: $0) } }
-    private var emoji: EmojiPicture? { value.picture.emojiPicture }
 
     var body: some View {
         if model.offersDismiss {
@@ -136,7 +134,7 @@ struct SessionRowContent: View {
 
     private var mainLine: some View {
         HStack(alignment: .center, spacing: RowMetrics.gap) {
-            AgentAvatar(agentID: model.agentID, symbol: model.agentSymbol, badge: model.badge, colour: colour, chatImage: chatImage, emoji: emoji)
+            AgentAvatar(ref: ref, agentID: model.agentID, symbol: model.agentSymbol, badge: model.badge, colour: colour, picture: value.picture)
             VStack(alignment: .leading, spacing: 3) {
                 titleLine
                 previewLine
@@ -213,14 +211,15 @@ struct SessionRowContent: View {
 
 /// The agent's round avatar (the same frame for every agent) with the state badge cut into its bottom corner.
 /// A colour the user gave the chat shows as a ring around the avatar. A chat with a picture (its own, the emoji
-/// picture drawn here, or the machine's generated pattern) shows it in the same circle instead of the agent's avatar.
+/// picture drawn here, the machine's generated pattern, or the Fardesk icon of the Coordinator) shows it in the same
+/// circle instead of the agent's avatar.
 struct AgentAvatar: View {
+    let ref: SessionRef
     let agentID: String
     let symbol: String?
     let badge: SessionBadge
     let colour: LabelColor?
-    let chatImage: ChatImageKey?
-    let emoji: EmojiPicture?
+    let picture: ChatPictureChoice
     @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
@@ -241,12 +240,11 @@ struct AgentAvatar: View {
 
 extension AgentAvatar {
     @ViewBuilder fileprivate var face: some View {
-        if let emoji {
-            EmojiPictureView(picture: emoji)
-        } else if let chatImage {
-            ChatImageView(key: chatImage) { agentFace }
-        } else {
-            agentFace
+        switch picture {
+        case .fardesk: Image("AppLogo").resizable().scaledToFill()
+        case .emoji(let drawn): EmojiPictureView(picture: drawn)
+        case .own(let hash), .abstract(let hash): ChatImageView(key: ChatImageKey(ref: ref, hash: hash)) { agentFace }
+        case .agent: agentFace
         }
     }
 
@@ -255,7 +253,7 @@ extension AgentAvatar {
 
 /// The state badge: a ring in the card colour, a filled disc in the state colour, a white mark
 /// (outlined on a pale disc for "in background").
-/// The one badge of the app: chat rows, the Coordinator row and the Coordinator toolbar icon all draw it here.
+/// The one badge of the app.
 struct SessionBadgeView: View {
     let badge: SessionBadge
     var size = RowMetrics.badge
@@ -275,15 +273,6 @@ struct SessionBadgeView: View {
         .scaleEffect(size / RowMetrics.badge)
         .frame(width: size, height: size)
         .accessibilityHidden(true)
-    }
-}
-
-extension View {
-    /// The badge on the bottom-right corner of an icon (the Coordinator row and its toolbar icon); nothing for nil.
-    func stateBadgeCorner(_ badge: SessionBadge?, size: CGFloat, offset: CGFloat) -> some View {
-        overlay(alignment: .bottomTrailing) {
-            if let badge { SessionBadgeView(badge: badge, size: size).offset(x: offset, y: offset) }
-        }
     }
 }
 

@@ -6,8 +6,9 @@ import SwiftUI
 /// Fix it and the three that matter most first (Clear, Compact, End chat), then Edit chat (name, colour, picture and pin
 /// live in its sheet), the rest below, the rarely used ones in "More". A stopped chat also has Resume from summary and
 /// Start fresh. One list for every agent: each item shows only when the session's capabilities allow it (a chat Fardesk
-/// cannot write to keeps naming, colouring, Mute, Reload and Copy ID). In the demo the whole set is greyed: nothing in
-/// it reaches a real computer.
+/// cannot write to keeps naming, colouring, Mute, Reload and Copy ID). The Coordinator's chat has its Memory in place of
+/// Edit chat, and nothing that is about one session on a computer. In the demo the whole set is greyed: nothing in it
+/// reaches a real computer.
 struct SessionActionButtons: View {
     @Environment(AppModel.self) private var model
     @Environment(SessionCoordinator.self) private var coordinator
@@ -21,18 +22,18 @@ struct SessionActionButtons: View {
     var body: some View {
         Group {
             Section {
-                if session.isWritable { fixItButton }
+                if session.isWritable, !isCoordinator { fixItButton }
                 if session.can(.clear) { moveButton("Clear", "eraser", model.clear) }
                 if session.can(.compact) { moveButton("Compact", "rectangle.compress.vertical", model.compact) }
                 if session.can(.end) { EndSessionButton(ref: ref, session: session, didChoose: { taps += 1 }) }
             }
             Section {
-                Button(ChatActionWords.editChat, systemImage: "pencil") {
+                Button(isCoordinator ? CoordinatorMemoryWords.menu : ChatActionWords.editChat, systemImage: isCoordinator ? "list.bullet.rectangle" : "pencil") {
                     taps += 1
                     coordinator.selection = ref
                     coordinator.infoTarget = ref
                 }
-                .accessibilityIdentifier("action-edit-chat")
+                .accessibilityIdentifier(isCoordinator ? "action-memory" : "action-edit-chat")
             }
             if session.status == .ended { stoppedActions }
             Section {
@@ -49,6 +50,8 @@ struct SessionActionButtons: View {
         .disabledInDemo(.sessionActions)
         .haptic(Haptics.actionChosen, trigger: taps)
     }
+
+    private var isCoordinator: Bool { session.isCoordinatorChat }
 
     /// The two ways on for a stopped chat besides typing a message into it (which resumes it).
     @ViewBuilder
@@ -81,15 +84,19 @@ struct SessionActionButtons: View {
                 .accessibilityIdentifier("action-open-on-computer")
         }
         if session.isWritable {
-            Button("Terminal command", systemImage: "terminal") { taps += 1; coordinator.terminalTarget = ref }
+            if !isCoordinator { Button("Terminal command", systemImage: "terminal") { taps += 1; coordinator.terminalTarget = ref } }
             PinLiveActivityButton(ref: ref)
         }
+        if !isCoordinator { copyIDButton }
+        if let mode = session.permissionMode { Label("Mode: \(mode.label)", systemImage: "lock.shield") }
+    }
+
+    private var copyIDButton: some View {
         Button("Copy chat ID", systemImage: "doc.on.doc") {
             taps += 1
             Clipboard.copy(session.id)
             model.tell("Copied the chat ID of \"\(session.displayTitle)\"", failed: false, in: noticeScope)
         }
-        if let mode = session.permissionMode { Label("Mode: \(mode.label)", systemImage: "lock.shield") }
     }
 
     private var action: ChatRowAction {

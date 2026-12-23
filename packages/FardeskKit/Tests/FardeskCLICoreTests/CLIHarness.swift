@@ -65,9 +65,10 @@ final class CLIHarness: Sendable {
     @discardableResult
     static func withPairedDaemon<Result: Sendable>(
         isolation: isolated (any Actor)? = #isolation,
+        configOverrides: [String: any Sendable] = [:],
         _ body: (CLIHarness, TestDaemon) async throws -> Result
     ) async throws -> Result {
-        try await TestDaemon.with { daemon in
+        try await TestDaemon.with(configOverrides: configOverrides) { daemon in
             let cli = try CLIHarness()
             try await cli.pair(daemon)
             return try await body(cli, daemon)

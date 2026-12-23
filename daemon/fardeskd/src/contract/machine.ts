@@ -7,6 +7,9 @@ import { pushModeSchema } from "./pushRelay.js";
 import { ghosttyAutomationSchema, machineDistroSchema, machineOsSchema } from "./states.js";
 import { CONTRACT_VERSION } from "./version.js";
 
+/** How busy the machine is: the load of the last minute for each processor core (1 = all of them busy), and the free space of the disk its chats work on. */
+export const machineLoadSchema = z.object({ perCore: z.number().nonnegative(), diskFreeGB: z.number().nonnegative() });
+
 export const machineSchema = z.object({
   contractVersion: z.literal(CONTRACT_VERSION),
   name: z.string().min(1),
@@ -37,4 +40,6 @@ export const machineSchema = z.object({
   pushMode: pushModeSchema.optional(),
   /** The coding agents of this machine (feature "agent-capabilities"); absent from an older daemon: the app then assumes Claude, and Codex where sessions say so. */
   agents: z.array(agentInfoSchema).optional(),
+  /** Absent from an older daemon. */
+  load: machineLoadSchema.optional(),
 });

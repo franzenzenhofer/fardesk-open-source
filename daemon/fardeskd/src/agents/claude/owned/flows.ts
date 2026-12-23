@@ -28,11 +28,6 @@ export type Flows = Pick<OwnedRunner, "start" | "resume" | "takeover" | "fork" |
 const configuredHomeOf = (homes: readonly ClaudeHomeEntry[]): Map<string, string> =>
   new Map(homePaths(homes).flatMap((home) => findTranscripts(home).map((ref): [string, string] => [ref.sessionId, home])));
 
-const newSessionExtra = (request: NewSessionRequest, extras: SessionExtras): Options => ({
-  ...(request.worktree ? { extraArgs: { worktree: null } } : {}),
-  ...extras,
-});
-
 /** Where to resume `sessionId`: the Claude home the store sees it in. */
 const resumeTarget = (deps: OwnedRunnerDeps, sessionId: string, cwd: string): ResumeTarget => ({
   sessionId,
@@ -41,26 +36,15 @@ const resumeTarget = (deps: OwnedRunnerDeps, sessionId: string, cwd: string): Re
   home: deps.findHome(sessionId),
 });
 
-/**
- * The id a start runs under. A new chat gets a fixed id, so it is known before its first message. A start that continues a
- * conversation (`extras.resume`, the coordinator) keeps that conversation's id and gets no `sessionId`: Claude Code refuses
- * `--session-id` next to `--resume` without `--fork-session` and exits at once, which ended the coordinator (4.16.0).
- */
-export function startIdentity(request: NewSessionRequest, extras: SessionExtras): { extra: Options; knownId: string } {
-  const base = newSessionExtra(request, extras);
-  if (extras.resume !== undefined) return { extra: base, knownId: extras.resume };
-  const sessionId = request.sessionId ?? randomUUID();
-  return { extra: { ...base, sessionId }, knownId: sessionId };
-}
-
-/** A new chat, or a conversation continued with extras (see startIdentity). */
-async function startNew(deps: OwnedRunnerDeps, open: Opener, track: Attacher["track"], { request, extras }: { request: NewSessionRequest; extras: SessionExtras }): Promise<string> {
+/** A new chat under a fixed id, so it is known before its first message. */
+async function startNew(deps: OwnedRunnerDeps, open: Opener, track: Attacher["track"], { request, extras }: { request: NewSessionRequest; extras: SessionExtras | undefined }): Promise<string> {
   const home = startHome(deps.claudeHomes, request.home).path;
-  const { extra, knownId } = startIdentity(request, extras);
-  const session = await open({ cwd: request.cwd, home, model: request.model, permissionMode: startMode(deps, request.permissionMode), extra, knownId });
+  const sessionId = request.sessionId ?? randomUUID();
+  const extra: Options = { ...(request.worktree ? { extraArgs: { worktree: null } } : {}), ...extras, sessionId };
+  const session = await open({ cwd: request.cwd, home, model: request.model, permissionMode: startMode(deps, request.permissionMode), extra, knownId: sessionId });
   const text = firstMessage(request);
   if (text !== null) session.push(text);
-  return track(session, { cwd: request.cwd, model: request.model, home });
+  return track(session, { cwd: request.cwd, model: request.model, home, restorable: extras === undefined });
 }
 
 export function createFlows(deps: OwnedRunnerDeps, owned: OwnedSet, open: Opener): Flows {
@@ -69,7 +53,7 @@ export function createFlows(deps: OwnedRunnerDeps, owned: OwnedSet, open: Opener
     owned.has(sessionId) ? sessionId : attach(resumeTarget(deps, sessionId, deps.findCwd(sessionId)));
   return {
     resume,
-    start: async (request: NewSessionRequest, extras: SessionExtras = {}): Promise<string> => startNew(deps, open, track, { request, extras }),
+    start: async (request: NewSessionRequest, extras?: SessionExtras): Promise<string> => startNew(deps, open, track, { request, extras }),
     async takeover(sessionId): Promise<string> {
       if (owned.has(sessionId)) return sessionId;
       await terminateHolders(liveHolders(deps.findHome(sessionId), sessionId), deps.kill);

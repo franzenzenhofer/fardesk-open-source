@@ -1,32 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { coordinatorRig } from "../../test/support/coordinatorRig.js";
+import type { RigPiece } from "../../test/support/coordinatorRig.js";
 import { startTestDaemon } from "../../test/support/daemon.js";
-import { makeTempDir } from "../../test/support/env.js";
-import type { NewSessionRequest } from "../contract/schema.js";
-import type { SessionExtras } from "../agents/claude/owned/types.js";
 import { createCoordinatorBackend } from "./backend.js";
-import { coordinatorSystemPrompt, createCoordinator } from "./session.js";
+import { coordinatorSystemPrompt } from "./prompt.js";
 
-type Started = { request: NewSessionRequest; extras: SessionExtras | undefined };
-
-async function startWith(coordinator: Record<string, unknown>): Promise<Started> {
-  const daemon = await startTestDaemon({ coordinator: { enabled: true, ...coordinator }, owned: { allowBypass: true } });
+async function startWith(coordinator: Record<string, unknown>): Promise<RigPiece> {
+  const { rig, daemon } = await coordinatorRig("[]", coordinator);
   try {
-    const started: Started[] = [];
-    const created = createCoordinator({
-      config: { ...daemon.config, stateDir: makeTempDir("fd-coord-") },
-      owned: {
-        start: (request, extras) => {
-          started.push({ request, extras });
-          return Promise.resolve("coordinator-session");
-        },
-        send: () => undefined,
-        isOwned: () => false,
-        stop: () => Promise.resolve(),
-      },
-      services: daemon.services,
-    });
-    await created.start("hello");
-    const [first] = started;
+    await rig.coordinator.send("hello");
+    const [first] = rig.pieces;
     if (first === undefined) throw new Error("no session was started");
     return first;
   } finally {
@@ -36,11 +19,11 @@ async function startWith(coordinator: Record<string, unknown>): Promise<Started>
 
 describe("coordinator permission mode", () => {
   it("starts in default mode unless the config says otherwise", async () => {
-    expect((await startWith({})).request.permissionMode).toBe("default");
+    expect((await startWith({})).permissionMode).toBe("default");
   });
 
   it("starts in bypassPermissions when coordinator.permissionMode asks for it", async () => {
-    expect((await startWith({ permissionMode: "bypassPermissions" })).request.permissionMode).toBe("bypassPermissions");
+    expect((await startWith({ permissionMode: "bypassPermissions" })).permissionMode).toBe("bypassPermissions");
   });
 });
 

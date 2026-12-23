@@ -1,9 +1,7 @@
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { LOCAL_NAME, PEER_NAME, UNLINKED_NAME, runTool, linkedPairSuite } from "../../test/support/coordinator.js";
 import { HOOK_SESSION_ID, fireHook, pendingRequestId, seedHookSession } from "../../test/support/hookSession.js";
 import { createCoordinatorBackend } from "./backend.js";
-import { COORDINATOR_DIR, coordinatorSessions } from "./session.js";
 import type { PendingRequest } from "./types.js";
 
 const suite = linkedPairSuite();
@@ -110,19 +108,5 @@ describe("GET /v1/sessions?scope=all", () => {
     expect((all.json as { id: string }[]).length).toBe(suite.pair.peer.services.allSessions().length);
     expect((await suite.pair.peer.call("GET", "/v1/sessions")).status).toBe(200);
     expect((await suite.pair.peer.call("GET", "/v1/sessions?scope=everything")).status).toBe(400);
-  });
-});
-
-describe("coordinatorSessions", () => {
-  it("keeps only sessions in the coordinator folder, newest first", () => {
-    const folder = join("/state", COORDINATOR_DIR);
-    const session = suite.pair.local.services.allSessions()[0];
-    if (session === undefined) throw new Error("the pair has a local session");
-    const sessions = [
-      { ...session, id: "old", cwd: folder, updatedAt: "2026-11-16T10:00:00.000Z" },
-      { ...session, id: "project", cwd: "/state/coordinator-app", updatedAt: "2026-11-16T12:00:00.000Z" },
-      { ...session, id: "new", cwd: folder, updatedAt: "2026-11-16T11:00:00.000Z" },
-    ];
-    expect(coordinatorSessions(sessions, folder).map((entry) => entry.id)).toEqual(["new", "old"]);
   });
 });

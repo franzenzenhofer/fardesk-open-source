@@ -101,6 +101,6 @@ extension DemoFixture {
             let extra = try DemoLongChat.activities(count: rows, before: DemoLongChat.timestamp(of: first))
             changed[index].activities = extra + changed[index].activities
         }
-        return DemoFixture(machines: machines, sessions: changed)
+        return DemoFixture(machines: machines, sessions: changed, notes: notes)
     }
 }

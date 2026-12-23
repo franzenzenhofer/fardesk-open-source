@@ -37,10 +37,10 @@ struct DemoWorldTests {
         let world = try world()
         var userColoured = 0
         for machine in world.machines {
-            let sessions = try await service(world, machine.name).sessions()
-            let automatic = sessions.compactMap(\.autoColor)
-            #expect(automatic.count == sessions.count, "every demo session carries its automatic colour")
-            #expect(Set(automatic).count == automatic.count, "automatic colours are distinct on one machine")
+            let sessions = try await service(world, machine.name).sessions().filter { $0.id != SessionSummary.coordinatorID }
+            #expect(sessions.allSatisfy { $0.autoColor != nil }, "every demo session carries its automatic colour")
+            let shown = sessions.compactMap { $0.label.color ?? $0.autoColor }
+            #expect(Set(shown).count == sessions.count, "the colours shown are distinct on one machine")
             userColoured += sessions.filter { $0.label.color != nil }.count
         }
         #expect(userColoured >= 2, "a reviewer sees both a user colour and automatic colours")
@@ -67,7 +67,7 @@ struct DemoWorldTests {
             let service = try world.service(for: machine.id)
             for session in try await service.sessions() {
                 total += 1
-                #expect(session.cwd.hasPrefix("/Users/dev/code/"), "invented folder: \(session.cwd)")
+                #expect(session.cwd.hasPrefix("/Users/dev/code/") || session.id == SessionSummary.coordinatorID, "invented folder: \(session.cwd)")
                 #expect(session.updatedAt <= now && now.timeIntervalSince(session.updatedAt) < 4 * 3600, "relative to the moment the demo opens")
                 #expect(session.pid == nil)
             }
@@ -75,7 +75,7 @@ struct DemoWorldTests {
             guard case .hello(let info, let sessions) = hello else { Issue.record("not a hello"); continue }
             #expect(info.hostname.hasSuffix(".invalid") && info.sessionsCount == sessions.count)
         }
-        #expect(total == 14)
+        #expect(total == 15, "14 chats and the Coordinator's")
     }
 
     @Test func oneQuestionAndOnePermissionAreWaiting() async throws {

@@ -3,14 +3,14 @@ import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { errorFields } from "../core/errorFields.js";
 import { FardeskError, HTTP_STATUS } from "../core/errors.js";
-import type { Config } from "../config/config.js";
 import { createLogger, stderrSink } from "../core/log.js";
-import type { Hub } from "../hub/hub.js";
+import type { HubWiring } from "../hub/hub.js";
 import { hubRouteHooks } from "../hub/devices.js";
 import { forgetOnPeers } from "../hub/forget.js";
 import { registerHubRoutes } from "../hub/routes.js";
 import { registerMemberNetworkRoute } from "../hub/memberNetwork.js";
 import { registerMemberPairRoutes } from "../hub/memberPair.js";
+import { keysForPhone } from "../hub/standIns.js";
 import { registerUpdateAllRoute } from "../hub/updateRoute.js";
 import type { Logger } from "../core/log.js";
 import type { Services } from "../service/types.js";
@@ -25,11 +25,9 @@ import { asksTailscaleAfresh } from "./freshRoutes.js";
 import { recordFailedRequest } from "./failureRecord.js";
 import { registerRoutes } from "./routes.js";
 
-export type HubWiring = { hub: Hub; config: Config };
-
 function wireHub(app: App, services: Services, { hub, config }: HubWiring, logger: Logger): void {
   services.auth.onRetired((retired) => { void forgetOnPeers(hub, retired, logger); });
-  registerHubRoutes(app, hub, config, logger);
+  app.post("/v1/hub/stand-in-keys", async (c) => c.json(await keysForPhone({ config, hub, services, log: logger }, c.get("deviceId"))));
   registerMemberPairRoutes(app, services, config, logger);
   registerMemberNetworkRoute(app, hub, config, logger);
   registerUpdateAllRoute(app, services, config);
@@ -48,6 +46,7 @@ export function createApp(services: Services, log?: Logger, hub?: HubWiring | nu
     return next();
   });
   registerRoutes(app, services, hub === undefined || hub === null ? {} : hubRouteHooks(hub.hub), logger);
+  registerHubRoutes(app, { current: () => hub ?? services.standIn.wiring(), standsBy: () => services.standIn.keysFor().length > 0 }, logger);
   if (hub !== undefined && hub !== null) wireHub(app, services, hub, logger);
   app.notFound((c) => c.json(errorBody("not_found", `no route ${c.req.method} ${c.req.path}`), 404));
   app.onError((error, c) => {

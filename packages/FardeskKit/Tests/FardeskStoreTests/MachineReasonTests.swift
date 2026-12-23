@@ -5,7 +5,7 @@ import FardeskModels
 import Foundation
 import Testing
 
-/// 4.1.0 (#122, #123): STATES.md rows M1-M7 (a machine that is not fully online says why) and K1-K3 (the Coordinator button).
+/// 4.1.0 (#122, #123): STATES.md rows M1-M7 (a machine that is not fully online says why) and K1-K3 (the Coordinator's row).
 struct MachineReasonTests {
     private let endpoint = MachineEndpoint(name: "Studio", url: URL(string: "http://100.64.0.2:7777")!)
     private let now = Date(timeIntervalSince1970: 10_000)
@@ -157,37 +157,34 @@ struct MachineReasonTests {
     // MARK: K1-K3
 
     @Test func k1TheHubIsOnlineAndTheCoordinatorEnabled() throws {
-        let button = CoordinatorPresentation.button(machines: [try online()], tailscaleIsOn: { true })
-        #expect(button == .available && button?.showsDot == false)
+        let access = CoordinatorPresentation.access(machines: [try online()], tailscaleIsOn: { true })
+        #expect(access == .available && access?.words == nil)
     }
 
     @Test func k2TheCoordinatorIsOffOnTheHub() throws {
         var machine = MachineState(endpoint: endpoint, now: now)
-        let off = try Fixtures.decode(Machine.self, "Machine", "linuxWithoutClaude")
-        machine.apply(.hello(machine: off, sessions: []))
-        let button = CoordinatorPresentation.button(machines: [machine], tailscaleIsOn: { true })
-        #expect(button == .off(hubName: machine.shownName) && button?.showsDot == true)
-        #expect(CoordinatorPresentation.offSheetText(hubName: "Studio")
-            == "The Coordinator is turned off on Studio: its config.json says \"coordinator.enabled\": false. Remove that line there and restart fardeskd to have it back.")
+        machine.apply(.hello(machine: try Fixtures.machine("linuxWithoutClaude"), sessions: []))
+        let access = CoordinatorPresentation.access(machines: [machine], tailscaleIsOn: { true })
+        #expect(access == .off(hubName: machine.shownName) && access?.words == "Turned off on \(machine.shownName)")
     }
 
-    @Test func k3TheHubIsOfflineAndTheTapShowsItsReason() {
+    @Test func k3TheHubIsOfflineAndTheRowSaysWhy() {
         let machine = hubSays(.daemonNotRunning)
-        let button = CoordinatorPresentation.button(machines: [machine], tailscaleIsOn: { true })
-        guard case .hubOffline(let sheet) = button else {
-            Issue.record("expected hubOffline, got \(String(describing: button))")
-            return
-        }
-        #expect(sheet.kind == .daemonNotRunning && button?.showsDot == true)
-        let tailscaleOff = CoordinatorPresentation.button(machines: [machine], tailscaleIsOn: { false })
-        guard case .hubOffline(let here) = tailscaleOff else {
-            Issue.record("expected hubOffline")
-            return
-        }
-        #expect(here.kind == .tailscaleOffHere)
+        let expected = OfflineReason(kind: .daemonNotRunning, machineName: "Studio", lastAnswer: nil)
+        let access = CoordinatorPresentation.access(machines: [machine], tailscaleIsOn: { true })
+        #expect(access == .hubOffline(expected) && access?.words == expected.text)
+        let here = CoordinatorPresentation.access(machines: [machine], tailscaleIsOn: { false })
+        #expect(here == .hubOffline(OfflineReason(kind: .tailscaleOffHere, machineName: "Studio", lastAnswer: nil)))
     }
 
-    @Test func noMachineNoButton() {
-        #expect(CoordinatorPresentation.button(machines: [], tailscaleIsOn: { true }) == nil)
+    @Test func whileItIsOnlyBeingConnectedTheLastAnswerStays() {
+        let machine = MachineState(endpoint: endpoint, now: now)
+        #expect(machine.connection == .connecting)
+        #expect(CoordinatorPresentation.access(machines: [machine], tailscaleIsOn: { true }) == .available)
+        #expect(CoordinatorPresentation.access(machines: [machine], tailscaleIsOn: { false })?.words != nil, "that this device is not on Tailscale is known at once")
+    }
+
+    @Test func noMachineNoRow() {
+        #expect(CoordinatorPresentation.access(machines: [], tailscaleIsOn: { true }) == nil)
     }
 }

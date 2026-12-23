@@ -58,6 +58,8 @@ public final class TestDaemon: @unchecked Sendable {
         return [
             "FARDESK_TEST_SANDBOX": root.path, "CODEX_HOME": root.appending(path: "no-codex-home").path, "PI_CODING_AGENT_DIR": noPiHome,
             "PI_CODING_AGENT_SESSION_DIR": noPiHome, "FARDESK_LABEL": "",
+            // A daemon lists no chat that runs in the temp folder; this one lives there itself (daemon/fardeskd/vitest.config.ts).
+            "FARDESK_AUTOMATION_ROOTS": "/fardesk-test-no-automation-root",
         ]
     }
     public var hookSocket: URL { stateDirectory.appending(path: "hook.sock") }
@@ -70,15 +72,17 @@ public final class TestDaemon: @unchecked Sendable {
         self.stateDirectory = stateDirectory
     }
 
-    /// Starts a daemon, runs `body`, and always stops the daemon and its helper processes.
+    /// Starts a daemon, runs `body`, and always stops the daemon and its helper processes. `port`: for daemons that name
+    /// each other in their configs; nil: a free one.
     @discardableResult
     public static func with<Result: Sendable>(
         isolation: isolated (any Actor)? = #isolation,
+        port: Int? = nil,
         sessions: [SeedSession] = SeedSession.standard,
         configOverrides: [String: any Sendable] = [:],
         _ body: (TestDaemon) async throws -> Result
     ) async throws -> Result {
-        let daemon = try await start(sessions: sessions, configOverrides: configOverrides)
+        let daemon = try await start(port: port, sessions: sessions, configOverrides: configOverrides)
         do {
             let result = try await body(daemon)
             await daemon.stop()
@@ -90,6 +94,7 @@ public final class TestDaemon: @unchecked Sendable {
     }
 
     public static func start(
+        port: Int? = nil,
         sessions: [SeedSession] = SeedSession.standard,
         configOverrides: [String: any Sendable] = [:]
     ) async throws -> TestDaemon {
@@ -100,7 +105,7 @@ public final class TestDaemon: @unchecked Sendable {
         let home = TestClaudeHome(directory: root.appending(path: "claude", directoryHint: .isDirectory))
         try home.seed(sessions)
         let state = root.appending(path: "state", directoryHint: .isDirectory)
-        let port = try freePort()
+        let port = try port ?? freePort()
         let configURL = root.appending(path: "config.json")
         let daemon = TestDaemon(port: port, root: root, home: home, configURL: configURL, stateDirectory: state)
         try daemon.writeConfig(overrides: configOverrides)
@@ -199,8 +204,6 @@ public final class TestDaemon: @unchecked Sendable {
             "permissionTimeoutSeconds": 60,
             // The seeded transcripts name invented folders: show their ended sessions anyway.
             "sessions": ["tidyList": false],
-            // The Coordinator is off by default; the tests that ask it need it on.
-            "coordinator": ["enabled": true],
         ]
         for (key, value) in overrides { config[key] = value }
         try JSONSerialization.data(withJSONObject: config).write(to: configURL)

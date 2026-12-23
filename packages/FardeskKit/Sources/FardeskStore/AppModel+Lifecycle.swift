@@ -26,7 +26,6 @@ extension AppModel {
             restartConnectivityBanner()
             guard try auth.isLoggedIn() else { return phase = .loggedOut }
             coordinatorSessionID = configuration.cache.loadCoordinatorID()
-            coordinatorSeenAt = configuration.cache.loadCoordinatorSeen()
             failureReports = configuration.cache.loadFailureReports()
             await restoreCache()
             recordEvent("app", "start (launch or foreground)")

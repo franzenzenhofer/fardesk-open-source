@@ -25,13 +25,13 @@ import { folderSearchSchema, recentFoldersSchema } from "./folders.js";
 import { telemetryBatchSchema, telemetryListSchema, telemetryReportSchema, telemetryResultSchema } from "./telemetry.js";
 import {
   answerRequestSchema, attachmentResultSchema, chatRequestSchema, closedTargetSchema, coordinatorRequestSchema,
-  coordinatorStateSchema, deviceRequestSchema, dialogAnswerRequestSchema, ghosttyProbeResultSchema, hiddenSessionListSchema,
+  coordinatorMemorySchema, coordinatorStateSchema, deviceRequestSchema, dialogAnswerRequestSchema, ghosttyProbeResultSchema, hiddenSessionListSchema,
   hiddenSessionSchema, killRequestSchema, killResultSchema, labelRequestSchema, messageRequestSchema, muteRequestSchema,
   newSessionRequestSchema, notificationPauseRequestSchema, notificationStateSchema, permissionRequestSchema,
   setModelRequestSchema,
 } from "./requests.js";
 import {
-  hubMachineSchema, hubReasonSchema, hubStateSchema, machineUpdateResultSchema, updateAllMachineSchema, updateAllResultSchema,
+  hubMachineSchema, hubReasonSchema, hubStateSchema, standInKeysSchema, machineUpdateResultSchema, updateAllMachineSchema, updateAllResultSchema,
 } from "./hub.js";
 import { hubMessageListSchema, hubMessageOutcomeSchema } from "./hubMessages.js";
 import { errorCodeSchema, errorResponseSchema } from "./errors.js";
@@ -79,6 +79,7 @@ export const contractSchemas = {
   RecentFolders: recentFoldersSchema,
   FolderSearch: folderSearchSchema,
   CoordinatorState: coordinatorStateSchema,
+  CoordinatorMemory: coordinatorMemorySchema,
   MessageRequest: messageRequestSchema,
   KillRequest: killRequestSchema,
   GhosttyProbeResult: ghosttyProbeResultSchema,
@@ -108,6 +109,7 @@ export const contractSchemas = {
   HiddenSessionList: hiddenSessionListSchema,
   HubMachine: hubMachineSchema,
   HubState: hubStateSchema,
+  StandInKeys: standInKeysSchema,
   MachineUpdateResult: machineUpdateResultSchema,
   UpdateAllResult: updateAllResultSchema,
   HubMessageList: hubMessageListSchema,
@@ -155,11 +157,13 @@ export type DetailLine = z.infer<typeof detailLineSchema>;
 export type RecentFolders = z.infer<typeof recentFoldersSchema>;
 export type FolderSearch = z.infer<typeof folderSearchSchema>;
 export type CoordinatorState = z.infer<typeof coordinatorStateSchema>;
+export type CoordinatorMemory = z.infer<typeof coordinatorMemorySchema>;
 export type NewSessionRequest = z.infer<typeof newSessionRequestSchema>;
 export type PermissionMode = z.infer<typeof permissionModeSchema>;
 export type HubReason = z.infer<typeof hubReasonSchema>;
 export type HubMachine = z.infer<typeof hubMachineSchema>;
 export type HubState = z.infer<typeof hubStateSchema>;
+export type StandInKeys = z.infer<typeof standInKeysSchema>;
 export type HubMessageOutcome = z.infer<typeof hubMessageOutcomeSchema>;
 export type HubMessageList = z.infer<typeof hubMessageListSchema>;
 export type UpdateStatus = z.infer<typeof updateStatusSchema>;

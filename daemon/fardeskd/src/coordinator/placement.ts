@@ -40,6 +40,6 @@ const REFUSALS: Record<Exclude<CoordinatorPlace, "here">, string> = {
 };
 
 /** What `POST /v1/coordinator` answers where the Coordinator does not run. */
-export function coordinatorRefusal(place: Exclude<CoordinatorPlace, "here">): string {
-  return REFUSALS[place];
+export function coordinatorRefusal(place: CoordinatorPlace): string {
+  return REFUSALS[place === "here" ? "off" : place];
 }

@@ -89,7 +89,10 @@ struct EmojiPictureTests {
         let plain = try Fixtures.session("working", overriding: ["label": none, "family": family])
         #expect(ChatPictureChoice(session: plain, style: .emoji) == .emoji(EmojiPicture(sessionID: plain.id, family: family)))
         let chosen = try Fixtures.session("working", overriding: ["label": withPair, "family": family])
-        let drawn = try #require(ChatPictureChoice(session: chosen, style: .emoji).emojiPicture)
+        guard case .emoji(let drawn) = ChatPictureChoice(session: chosen, style: .emoji) else {
+            Issue.record("expected the pair")
+            return
+        }
         #expect(drawn.emoji == "🦈" && drawn.companion == "🐕", "the chosen pair stays")
         let mine = try Fixtures.session("working", overriding: ["label": own, "family": family])
         #expect(ChatPictureChoice(session: mine, style: .emoji) == .own(hash: "fedcba9876543210"))
@@ -105,10 +108,10 @@ struct EmojiPictureTests {
         let withNone = try Fixtures.session("working", overriding: ["label": none])
 
         #expect(ChatPictureChoice(session: withOwn, style: .emoji) == .own(hash: "fedcba9876543210"))
-        #expect(ChatPictureChoice(session: withOwn, style: .abstract).imageHash == "fedcba9876543210")
+        #expect(ChatPictureChoice(session: withOwn, style: .abstract) == .own(hash: "fedcba9876543210"))
         #expect(ChatPictureChoice(session: withGenerated, style: .emoji) == .emoji(EmojiPicture(sessionID: withGenerated.id)))
         #expect(ChatPictureChoice(session: withGenerated, style: .abstract) == .abstract(hash: "0123456789abcdef"))
-        #expect(ChatPictureChoice(session: withNone, style: .emoji).emojiPicture != nil, "also on a machine that draws no picture")
+        #expect(ChatPictureChoice(session: withNone, style: .emoji) == .emoji(EmojiPicture(sessionID: withNone.id)), "also on a machine that draws no picture")
         #expect(ChatPictureChoice(session: withNone, style: .abstract) == .agent)
         #expect(DefaultPictureStyle.defaultValue == .emoji)
     }

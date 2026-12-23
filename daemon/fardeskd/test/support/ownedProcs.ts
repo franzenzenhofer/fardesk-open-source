@@ -3,7 +3,8 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { waitUntil } from "./env.js";
-import { CLAUDE_HOME, TEST_MODEL, installedClaude, transcriptText } from "./owned.js";
+import { TEST_MODEL, installedClaude, transcriptText } from "./owned.js";
+import { CLAUDE_HOME } from "./projectFolders.js";
 import { readClaudeRegistry } from "../../src/agents/claude/sessions/claudeRegistry.js";
 
 const REGISTER_TIMEOUT_MS = 60_000;

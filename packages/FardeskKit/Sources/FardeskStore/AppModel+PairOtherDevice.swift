@@ -4,9 +4,9 @@ import Foundation
 
 extension AppModel {
     /// The computer "Pair another device" opens a window on: the hub in hub mode (one code pairs the new device with all machines),
-    /// else the machine itself. Nil in the demo, and nil while that computer is offline or too old to offer it.
+    /// else the machine itself. Nil in the demo, and nil while that computer is offline, too old to offer it, or only standing in for the hub.
     public func pairOtherDeviceMachine(_ machineID: UUID?) -> MachineEndpoint? {
-        guard demo == nil else { return nil }
+        guard demo == nil, access.standIn == nil else { return nil }
         let state: MachineState?
         if isHubMode {
             // The hub's own machine, not whichever machine the sorted list shows first.

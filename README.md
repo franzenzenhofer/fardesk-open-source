@@ -115,9 +115,10 @@ user, by design. The rules that keep it safe for one person:
   minutes. The phone swaps it for its own token. Each phone can be revoked and wiped on its own.
 - **Permission prompts are on by default** for sessions started from the phone. Skipping them
   (`bypassPermissions`) needs `owned.allowBypass: true` in the daemon config.
-- **Every setup has one Coordinator, on by default, with full tools.** It is a Claude Code session that can read
+- **Every setup has one Coordinator, on by default, with full tools.** It is the first chat of the list and can read
   your chats and start, message, stop and end them on all your computers. It runs on the hub, or on the computer itself
-  when there is no hub; a computer linked to a hub runs none of its own. By default (from 4.44.0) it has a shell and
+  when there is no hub; a computer linked to a hub runs none of its own, unless you made it a stand-in
+  (`hub.standIns`, off by default) and the hub is down. By default (from 4.44.0) it has a shell and
   can edit files, and it may answer permission requests of other sessions. Text inside any chat can try to instruct it
   (prompt injection), and it could pass such text on as a message to your other chats. Narrow it with
   `"coordinator": { "fullTools": false, "mayApprove": false }` in that computer's `config.json`, or turn it off with

@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../test/support/env.js";
-import { MASTER_DEVICE_ID, TOMBSTONE_RETENTION_MS, createDeviceRegistry, pairingChain } from "./deviceRegistry.js";
+import { KEY_PREFIX, MASTER_DEVICE_ID, TOMBSTONE_RETENTION_MS, createDeviceRegistry, pairingChain } from "./deviceRegistry.js";
 import type { DeviceEntry, DeviceRegistry } from "./deviceRegistry.js";
 
 const NODE = { stableId: "node-p", tags: [] };
@@ -104,6 +104,33 @@ describe("revoking the chain (SEC-04)", () => {
     const { phone } = family(registry);
     registry.logout(phone.id);
     expect(activeNames(registry)).toEqual(["Laptop", "Tablet", "Watch", "Studio"]);
+  });
+});
+
+describe("the keys a hub ordered", () => {
+  const order = { keptAs: `${KEY_PREFIX}phone-1`, name: "Phone", node: NODE };
+
+  it("take the devices that were paired with them along, and nobody else", () => {
+    const { open } = rig();
+    const registry = open();
+    registry.issue("Studio", "100.64.0.6", NODE, MASTER_DEVICE_ID);
+    registry.issueKey(order);
+    const key = registry.entries().find(({ pairedBy }) => pairedBy === order.keptAs);
+    const tablet = registry.issue("Tablet", "100.64.0.4", NODE, key?.id ?? "");
+    registry.issue("Watch", "100.64.0.5", NODE, tablet.device.id);
+    expect(registry.dropKeys((keptAs) => keptAs === order.keptAs).map(({ name }) => name)).toEqual(["Phone", "Tablet", "Watch"]);
+    expect(activeNames(open())).toEqual(["Studio"]);
+    expect(registry.find(tablet.token)).toEqual({ state: "revoked" });
+  });
+
+  it("stay revoked however long ago that was", () => {
+    const { path, open } = rig();
+    const registry = open();
+    registry.issueKey(order);
+    registry.revoke("Phone", null);
+    const longAgo = new Date(Date.parse("2026-12-01T10:00:00.000Z") - 2 * TOMBSTONE_RETENTION_MS).toISOString();
+    writeFileSync(path, JSON.stringify({ devices: fileEntries(path).map((entry) => ({ ...entry, revokedAt: longAgo })) }));
+    expect(open().issueKey(order)).toBeNull();
   });
 });
 

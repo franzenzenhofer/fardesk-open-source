@@ -6,8 +6,8 @@ import FardeskModels
 import Foundation
 import Testing
 
-/// There is always one Coordinator (owner, 2026-12-02): on the hub, or on the only computer. The app shows its row
-/// whenever a machine reports one (`coordinatorEnabled`), also when that machine is not the first in the list.
+/// There is always one Coordinator (owner, 2026-12-02): on the hub, or on the only computer. Its row is the
+/// first chat of the list, wherever that computer is listed.
 @MainActor
 struct CoordinatorPlacementTests {
     private let now = Date(timeIntervalSince1970: 10_000)
@@ -22,11 +22,11 @@ struct CoordinatorPlacementTests {
         return state
     }
 
-    @Test("One computer and no hub: its own Coordinator, row and button")
+    @Test("One computer and no hub: its own Coordinator")
     func oneComputerAlone() throws {
         let only = try machine("Desk", address: 1, coordinator: true)
         #expect(CoordinatorPresentation.defaultMachine(in: [only])?.id == only.id)
-        #expect(CoordinatorPresentation.button(machines: [only], tailscaleIsOn: { true }) == .available)
+        #expect(CoordinatorPresentation.access(machines: [only], tailscaleIsOn: { true }) == .available)
     }
 
     @Test("No hub: the machine that reports a Coordinator is chosen, also when another one answers first")
@@ -34,7 +34,7 @@ struct CoordinatorPlacementTests {
         let off = try machine("Alpha", address: 1, coordinator: false)
         let on = try machine("Beta", address: 2, coordinator: true)
         #expect(CoordinatorPresentation.defaultMachine(in: [off, on])?.id == on.id)
-        #expect(CoordinatorPresentation.button(machines: [off, on], tailscaleIsOn: { true }) == .available)
+        #expect(CoordinatorPresentation.access(machines: [off, on], tailscaleIsOn: { true }) == .available)
     }
 
     @Test("The hub runs it: the hub is chosen, wherever it is listed")
@@ -49,7 +49,7 @@ struct CoordinatorPlacementTests {
         let member = try machine("Alpha", address: 1, coordinator: false)
         let hub = try machine("Zed", address: 2, coordinator: false, hub: true)
         #expect(CoordinatorPresentation.defaultMachine(in: [member, hub])?.id == hub.id)
-        #expect(CoordinatorPresentation.button(machines: [member, hub], tailscaleIsOn: { true }) == .off(hubName: "Zed"))
+        #expect(CoordinatorPresentation.access(machines: [member, hub], tailscaleIsOn: { true }) == .off(hubName: "Zed"))
     }
 
     @Test("The words claim no more than the default gives, and say how it was turned off")
@@ -57,9 +57,8 @@ struct CoordinatorPlacementTests {
         let empty = CoordinatorPresentation.emptyStateText
         #expect(!empty.contains("every tool") && !empty.contains("no permission prompts"), "by default it has no shell and asks as usual")
         #expect(empty.contains("only one"), "it also runs on a computer without a hub")
-        for text in [CoordinatorPresentation.offText(machineName: "Desk"), CoordinatorPresentation.offSheetText(hubName: "Desk")] {
-            #expect(text.contains("Desk") && text.contains("coordinator.enabled") && text.contains("false"))
-        }
+        let off = CoordinatorPresentation.offText(machineName: "Desk")
+        #expect(off.contains("Desk") && off.contains("coordinator.enabled") && off.contains("false"))
     }
 
     @Test("The demo world: exactly one machine reports a Coordinator, so the demo shows its row")

@@ -127,7 +127,7 @@ describe("the package through the hub", () => {
 describe("the coordinator tool update_machines", () => {
   it("reports every machine in plain words", async () => {
     const release = makeRelease("4.3.0");
-    const { hub } = await startRig({ version: "4.2.0", release: null }, { version: "4.3.0", release });
+    const { hub, hubScript } = await startRig({ version: "4.2.0", release: null }, { version: "4.3.0", release });
     const backend = createCoordinatorBackend(hub.config, hub.services, () => null);
     const { text, isError } = await runTool(backend, "update_machines", {});
     expect(isError).toBe(false);
@@ -135,6 +135,8 @@ describe("the coordinator tool update_machines", () => {
     expect(text).toContain("hub-box: update started (was 4.2.0) - installing 4.3.0, restarts when done");
     expect(text).toContain("Peer A: already current (was 4.3.0) - already on 4.3.0");
     expect(text).toContain("dead: NOT updated (version unknown)");
+    // The installer outlives the daemon: the test ends after it.
+    await hubScript.ran();
   });
 
   it("reports a failure of the whole run as a tool error", async () => {

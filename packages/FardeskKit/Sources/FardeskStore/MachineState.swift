@@ -115,8 +115,8 @@ public struct MachineState: Equatable, Sendable, Identifiable {
         return SessionOrdering.sorted(sessions.filter { $0.needsYou && !optimistic.removed.contains($0.id) })
     }
 
-    /// True when the Coordinator's own chat is one of them: it is no row of its computer, its row at the end of the
-    /// list shows it.
+    /// True when the Coordinator's own chat is one of them: it is no row of its computer, the first row
+    /// of the list shows it.
     public var coordinatorNeedsYou: Bool { needsYouSessions.contains(where: \.isCoordinatorSession) }
 
     /// The rows of this computer in the list: under the scope "needs you" the chats that need the owner whatever

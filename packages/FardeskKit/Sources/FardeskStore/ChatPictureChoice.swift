@@ -2,6 +2,8 @@ import FardeskModels
 
 /// What a chat shows as its picture, decided in one place for the list, Older chats and the picture editor.
 public enum ChatPictureChoice: Equatable, Sendable {
+    /// The Fardesk icon: the Coordinator speaks for Fardesk itself.
+    case fardesk
     /// The picture the user (or the coordinator on request) set: fetched by its hash.
     case own(hash: String)
     /// The daemon's generated pattern: fetched by its hash.
@@ -13,7 +15,9 @@ public enum ChatPictureChoice: Equatable, Sendable {
 
     public init(session: SessionSummary, style: DefaultPictureStyle) {
         let label = session.label
-        if let hash = label.image, label.imageSource != .auto {
+        if session.isCoordinatorSession {
+            self = .fardesk
+        } else if let hash = label.image, label.imageSource != .auto {
             self = .own(hash: hash)
         } else if let chosen = label.emoji {
             // The coordinator chose a word-game pair for this chat: shown in either style.
@@ -25,17 +29,5 @@ public enum ChatPictureChoice: Equatable, Sendable {
         } else {
             self = .agent
         }
-    }
-
-    /// The hash of the picture to fetch from the machine; nil when the device draws the picture itself.
-    public var imageHash: String? {
-        switch self {
-        case .own(let hash), .abstract(let hash): hash
-        case .emoji, .agent: nil
-        }
-    }
-
-    public var emojiPicture: EmojiPicture? {
-        if case .emoji(let picture) = self { picture } else { nil }
     }
 }

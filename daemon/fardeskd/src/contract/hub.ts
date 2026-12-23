@@ -30,7 +30,13 @@ export const hubMachineSchema = z.object({
   /** The machine's display name, when it has one (see `Machine.displayName`). */
   displayName: machineDisplayNameSchema.optional(),
 });
-export const hubStateSchema = z.object({ hub: z.string().min(1), checkedAt: isoTimestamp, machines: z.array(hubMachineSchema) });
+/** A computer that takes over while the hub is away (feature "stand-in"), and where it answers. */
+const standInSchema = z.object({ name: z.string().min(1), url: z.string().min(1) });
+/** `standIns`: best first; absent when the hub has none, from an older hub, and from a stand-in that is at work. */
+export const hubStateSchema = z.object({ hub: z.string().min(1), checkedAt: isoTimestamp, machines: z.array(hubMachineSchema), standIns: z.array(standInSchema).optional() });
+/** `POST /v1/hub/stand-in-keys`, asked by a paired phone: its own key at each stand-in that answers now. With it the phone asks that computer to take over (`POST /v1/stand-in/take-over`) and then talks to it as to the hub.
+ * `refused`: the stand-ins that give this phone no key. One in neither list could not answer now: the phone asks again. */
+export const standInKeysSchema = z.object({ standIns: z.array(standInSchema.extend({ token: z.string().min(1) })), refused: z.array(z.string().min(1)) });
 /** `POST /v1/machine/update` answers at once; the install runs in the background and `machine.update` tells the rest. */
 export const machineUpdateResultSchema = z.object({ ok: z.literal(true), state: z.literal("running") });
 /** "started": the package was handed over and installs now; "current": already on the newest version; "failed": see `message`. */

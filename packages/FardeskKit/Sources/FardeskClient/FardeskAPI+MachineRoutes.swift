@@ -56,6 +56,20 @@ extension FardeskAPI {
         try await post(["v1", "coordinator"], CoordinatorRequest(prompt: prompt, clientMessageId: clientMessageId))
     }
 
+    public func coordinatorMemory() async throws -> CoordinatorMemory {
+        try await send(APIRequest(method: .get, segments: Self.coordinatorMemoryRoute))
+    }
+
+    public func forgetCoordinatorNote(id: String) async throws {
+        let _: OkResult = try await send(APIRequest(method: .delete, segments: Self.coordinatorMemoryRoute + [id]))
+    }
+
+    public func forgetCoordinator() async throws {
+        let _: OkResult = try await send(APIRequest(method: .delete, segments: Self.coordinatorMemoryRoute))
+    }
+
+    private static let coordinatorMemoryRoute = ["v1", "coordinator", "memory"]
+
     public func registerDevice(_ request: DeviceRequest) async throws {
         try await postOK(["v1", "devices"], request)
     }

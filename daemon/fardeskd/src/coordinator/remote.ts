@@ -16,6 +16,7 @@ import {
   permissionRequestSchema,
   sessionSummarySchema,
 } from "../contract/schema.js";
+import { machineLoadSchema } from "../contract/machine.js";
 import type { Peer } from "../contract/schema.js";
 import { MAX_ANSWER_BYTES, PEER_JSON_BYTES, readPeerJson } from "../core/boundedRead.js";
 import { FardeskError } from "../core/errors.js";
@@ -31,6 +32,7 @@ export const machineFactsSchema = z.object({
   name: z.string().min(1),
   version: z.string().min(1),
   displayName: z.string().min(1).optional(),
+  load: machineLoadSchema.optional().catch(undefined),
   agents: z.array(z.object({ id: z.string().min(1), displayName: z.string().min(1), capabilities: z.array(z.string()) })).optional(),
 });
 
@@ -42,8 +44,8 @@ const tolerantSessions = z.array(z.unknown()).transform((items) => items.flatMap
 
 const sessionPath = (sessionId: string, action: string): string => `/v1/sessions/${encodeURIComponent(sessionId)}/${action}`;
 
-/** body = JSON; raw = the bytes of a file with their own content type; limit = the most the answer may hold (default: a small JSON answer). */
-type Call = { method: "GET" | "POST"; path: string; body?: unknown; raw?: { mediaType: string; bytes: Uint8Array }; limit?: number };
+/** body = JSON; raw = the bytes of a file with their own content type; limit = the most the answer may hold (default: a small JSON answer); timeoutMs = instead of the usual deadline. */
+type Call = { method: "GET" | "POST"; path: string; body?: unknown; raw?: { mediaType: string; bytes: Uint8Array }; limit?: number; timeoutMs?: number };
 
 /** The words of a peer's error answer; one that names its failure record (feature "failure-records") says so, for read_failure. */
 const wordsOf = ({ message, failureId }: { message: string; failureId?: string | undefined }): string =>
@@ -108,7 +110,7 @@ export async function fetchPeer(peer: Peer, path: string, init: RequestInit, tim
 export async function request<S extends z.ZodType>(peer: Peer, token: string, call: Call, schema: S): Promise<z.infer<S>> {
   const headers = { authorization: `Bearer ${token}`, "content-type": call.raw?.mediaType ?? "application/json" };
   const body = call.raw === undefined ? (call.body === undefined ? undefined : JSON.stringify(call.body)) : call.raw.bytes;
-  const response = await fetchPeer(peer, call.path, { method: call.method, headers, ...(body === undefined ? {} : { body }) });
+  const response = await fetchPeer(peer, call.path, { method: call.method, headers, ...(body === undefined ? {} : { body }) }, call.timeoutMs);
   const parsed = schema.safeParse(await readPeerJson(response, call.limit ?? PEER_JSON_BYTES, answerOf(peer)));
   if (!parsed.success) throw new FardeskError("internal", `peer ${peer.name} answered ${call.path} with an unexpected body`);
   return parsed.data;

@@ -17,6 +17,8 @@ public enum RepoPaths {
         return daemon.appending(path: "dist/main.js")
     }()
     public static let fixtures = daemon.appending(path: "test/fixtures", directoryHint: .isDirectory)
+    /// A program in place of Claude Code that takes every message and never says a word: no account, no tokens.
+    public static let silentClaude = daemon.appending(path: "test/support/fakeDialogClaude.mjs")
 }
 
 /// A session the test daemon should know about, built from the daemon's own fixtures.

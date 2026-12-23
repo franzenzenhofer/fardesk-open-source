@@ -7,9 +7,9 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { SANDBOX_ENV } from "../../src/core/sandbox.js";
+import { removeProjectFoldersOfRun, RUN_FOLDER_PREFIX } from "./projectFolders.js";
 import { sweepDeadTestSockets } from "./staleTestSockets.js";
 
-export const RUN_FOLDER_PREFIX = "fdv-";
 // Short on purpose: macOS limits a socket path to 104 bytes, and tests put tmux and inbox sockets a few folders deep
 // inside the run folder. Under the per-user temp folder (56 characters) two socket tests went over the limit and hung.
 const SHORT_TEMP_ROOT = "/tmp";
@@ -25,5 +25,7 @@ export async function setup(): Promise<void> {
 
 export async function teardown(): Promise<void> {
   await sweepDeadTestSockets();
-  if (runFolder !== undefined) rmSync(runFolder, { recursive: true, force: true, maxRetries: 3 });
+  if (runFolder === undefined) return;
+  removeProjectFoldersOfRun();
+  rmSync(runFolder, { recursive: true, force: true, maxRetries: 3 });
 }

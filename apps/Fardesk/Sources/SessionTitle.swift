@@ -44,7 +44,13 @@ struct SessionTitleView: View {
         #if DEBUG
         .onAppear { if DebugFlags.screen == "info" { coordinator.infoTarget = ref } }
         #endif
-        .sheet(isPresented: showsInfo) { SessionInfoSheet(ref: ref, title: title, session: session, machineName: machineName) }
+        .sheet(isPresented: showsInfo) {
+            if session.isCoordinatorChat {
+                CoordinatorInfoSheet(ref: ref, session: session, machineName: machineName)
+            } else {
+                SessionInfoSheet(ref: ref, title: title, session: session, machineName: machineName)
+            }
+        }
     }
 
     #if os(macOS)
@@ -67,7 +73,6 @@ struct SessionTitleView: View {
 
 /// The full name and every fact about a session, in one sheet.
 struct SessionInfoSheet: View {
-    @Environment(AppModel.self) private var model
     let ref: SessionRef
     let title: String
     let session: SessionSummary
@@ -78,16 +83,28 @@ struct SessionInfoSheet: View {
             List {
                 Section { Text(title).font(.title3.weight(.semibold)).textSelection(.enabled) }
                 SessionLabelEditor(ref: ref, session: session)
-                Section {
-                    ForEach(SessionFacts(session: session, machineName: machineName, agents: model.agents(on: ref.machineID)).rows, id: \.label) { row in
-                        LabeledContent(row.label) { Text(row.value).textSelection(.enabled).multilineTextAlignment(.trailing) }
-                    }
-                }
+                SessionFactsSection(ref: ref, session: session, machineName: machineName)
                 if !session.summary.isEmpty {
                     Section("Last step") { Text(session.summary).textSelection(.enabled) }
                 }
             }
             .doneSheetBar(ChatActionWords.editChat)
+        }
+    }
+}
+
+/// Every fact about a session, one per line.
+struct SessionFactsSection: View {
+    @Environment(AppModel.self) private var model
+    let ref: SessionRef
+    let session: SessionSummary
+    let machineName: String
+
+    var body: some View {
+        Section {
+            ForEach(SessionFacts(session: session, machineName: machineName, agents: model.agents(on: ref.machineID)).rows, id: \.label) { row in
+                LabeledContent(row.label) { Text(row.value).textSelection(.enabled).multilineTextAlignment(.trailing) }
+            }
         }
     }
 }

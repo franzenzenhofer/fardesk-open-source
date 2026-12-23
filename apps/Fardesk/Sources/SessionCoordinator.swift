@@ -50,7 +50,7 @@ final class SessionCoordinator {
         route = .coordinator
     }
 
-    /// The open session, as most callers think of it.
+    /// The open session, as most callers think of it. The Coordinator's chat always opens as the Coordinator's screen.
     var selection: SessionRef? {
         get {
             switch route {
@@ -59,7 +59,7 @@ final class SessionCoordinator {
             }
         }
         set {
-            route = newValue.map(Route.session)
+            route = newValue.map { $0.sessionID == SessionSummary.coordinatorID ? .coordinator : .session($0) }
         }
     }
 

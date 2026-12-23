@@ -1,68 +1,24 @@
 import FardeskStore
 import SwiftUI
 
-/// The Coordinator's row at the end of the sessions list: the same row as "Older chats", with the chat badge on its
-/// icon while an answer waits there unseen.
-struct CoordinatorRow: View {
+/// The Coordinator's chat: the first row of the list, above all computers (owner, 2026-12-23), drawn like every other
+/// chat. It opens in every state; while its computer does not answer the row says why (STATES.md K1-K3).
+struct CoordinatorChatRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(SharedClock.self) private var clock
+    @Environment(\.rowLook) private var look
 
     var body: some View {
-        ListLinkRow(title: CoordinatorPresentation.title, route: .coordinator, identifier: "coordinator-row",
-                    symbol: CoordinatorPresentation.symbol, badge: model.coordinatorBadge)
-            .disabledInDemo(.coordinator)
-    }
-}
-
-/// The Coordinator button of the main toolbar (STATES.md K1-K3): black while the coordinator can be used, grey when it
-/// is off on the hub (a sheet says so) or the hub is not online (the hub's reason sheet). The chat badge sits on its
-/// corner while an answer waits there unseen (the same badge as the rows).
-struct CoordinatorToolbarButton: View {
-    @Environment(AppModel.self) private var model
-    @Environment(SessionCoordinator.self) private var coordinator
-    let button: CoordinatorButton
-    @State private var offHub: String?
-    @State private var hubReason: OfflineReason?
-
-    var body: some View {
-        Button(action: tap) {
-            ToolbarIcon(systemName: CoordinatorPresentation.symbol)
-                .foregroundStyle(button.showsDot ? Color.secondary : Color.primary)
-                .stateBadgeCorner(model.coordinatorBadge, size: 18, offset: -6)
-        }
-        .disabledInDemo(.coordinator)
-        .accessibilityLabel(CoordinatorPresentation.title)
-        .accessibilityValue(button.showsDot ? "Not available" : "Available")
-        .accessibilityIdentifier("coordinator-button")
-        .sheet(item: $hubReason) { OfflineReasonSheet(reason: $0) }
-        .sheet(isPresented: $offHub.isPresent()) {
-            CoordinatorOffSheet(hubName: offHub ?? "")
-        }
-    }
-
-    private func tap() {
-        switch button {
-        case .available:
-            if coordinator.route != .coordinator { TapClock.start("coordinator.open") }
-            coordinator.route = .coordinator
-        case .off(let hubName): offHub = hubName
-        case .hubOffline(let reason): hubReason = reason
+        if let row = model.coordinatorRow(look: look, now: clock.now) {
+            SessionRowContent(ref: row.ref, value: row.value, identifier: "coordinator-row")
+                .tag(Route.coordinator)
+                .contextMenu { if let session = row.session { SessionActionButtons(ref: row.ref, session: session) } }
         }
     }
 }
 
-/// K2: the coordinator is switched off on the hub.
-private struct CoordinatorOffSheet: View {
-    let hubName: String
-
-    var body: some View {
-        InfoSheet(title: CoordinatorPresentation.title, identifier: "coordinator-off-sheet") {
-            Text(CoordinatorPresentation.offSheetText(hubName: hubName)).font(.body)
-        }
-    }
-}
-
-/// The Coordinator screen. It never changes the selection: with a session it is the normal feed and composer
-/// titled "Coordinator", without one the empty state, suggestions and the composer. It opens without waiting for the network.
+/// The Coordinator's screen: the normal feed and composer titled "Coordinator"; while nothing was said yet what it can
+/// do, suggestions and the composer. It opens without waiting for the network.
 struct CoordinatorScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(SessionCoordinator.self) private var coordinator
@@ -71,8 +27,8 @@ struct CoordinatorScreen: View {
         let _ = Breadcrumbs.mark("view CoordinatorScreen")
         Group {
             if !model.coordinatorEnabled {
-                CoordinatorOff(machineName: model.hubDisplayName)
-            } else if let ref = model.coordinatorRef {
+                CoordinatorOff(machineName: model.coordinatorMachineName)
+            } else if let ref = model.coordinatorRef, !model.coordinatorIsEmpty {
                 SessionView(ref: ref, title: CoordinatorPresentation.title)
             } else {
                 EmptyCoordinator()
@@ -100,19 +56,21 @@ private struct CoordinatorOff: View {
     }
 }
 
-/// No coordinator session yet: the empty state and the composer; the first message starts it.
+/// Nothing was said yet: what the Coordinator can do and the composer.
 private struct EmptyCoordinator: View {
     @Environment(AppModel.self) private var model
 
     private var pendingRef: SessionRef? { model.coordinatorPendingRef }
-    private var hubName: String { model.hubDisplayName }
 
     var body: some View {
         VStack(spacing: 0) {
             let pending = pendingRef.map { model.outbox.pending(for: $0) } ?? []
             if pending.isEmpty {
                 ContentUnavailableView {
-                    Label(CoordinatorPresentation.title, systemImage: CoordinatorPresentation.symbol)
+                    VStack(spacing: 12) {
+                        AppLogoImage()
+                        Text(CoordinatorPresentation.title)
+                    }
                 } description: {
                     Text(CoordinatorPresentation.emptyStateText)
                 } actions: {
@@ -143,7 +101,7 @@ private struct EmptyCoordinator: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .navigationSubtitle(CoordinatorPresentation.screenSubtitle(machine: hubName))
+        .navigationSubtitle(CoordinatorPresentation.screenSubtitle(machine: model.coordinatorMachineName))
     }
 
     /// The message shows at once as queued; the screen turns into the feed when the session exists. The app lock's send

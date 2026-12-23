@@ -128,10 +128,8 @@ public final class AppModel {
     public internal(set) var repairs = Repairs()
     /// Each chat start (resume, fork...) while it runs.
     @ObservationIgnored var chatStarts: [ChatStart.Key: Task<SessionRef?, Never>] = [:]
-    /// The coordinator's session on the hub machine; nil until it exists. Cached on disk.
+    /// The Coordinator's session as a hub from before 4.49 names it; nil until it exists. Cached on disk.
     public internal(set) var coordinatorSessionID: String?
-    /// The update time of the newest Coordinator answer the owner has seen; nil = never opened. Cached on disk.
-    public internal(set) var coordinatorSeenAt: Date?
     /// When the hub last said the Coordinator's session had ended (`GET /v1/coordinator`, feature `coordinator-status`);
     /// nil while it runs or is not known. The list hides an ended Coordinator, so this is how its screen learns it stopped.
     public internal(set) var coordinatorEndedSeenAt: Date?
@@ -157,6 +155,12 @@ public final class AppModel {
     @ObservationIgnored var knownHubName: String?
     /// The hub's current run of failed polls (nil while it answers); see `HubFailureRun`.
     @ObservationIgnored var hubFailureRun: HubFailureRun?
+    /// The stand-ins this run of the app got a key for, or was refused one (`AppModel+StandIn.swift`).
+    @ObservationIgnored var standInsWithKey: Set<String> = []
+    /// The stand-ins are being asked to take over right now.
+    @ObservationIgnored var asksStandIns = false
+    /// The login whose keys are on their way from the hub: every order ends the keys of the one before.
+    @ObservationIgnored var standInKeysAskedWith: String?
     /// The order of the hub polls, so an older answer that lands last is dropped (`HubPollOrder`).
     @ObservationIgnored var hubPolls = HubPollOrder()
     @ObservationIgnored var alertGate = AlertGate()

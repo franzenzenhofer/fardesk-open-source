@@ -6,6 +6,20 @@ All notable changes to Fardesk are in this file. The format follows
 minor number, a fix the patch number, and every release ships a higher version than the one before.
 The daemon, the app and the command-line tool share one version and are updated together.
 
+## [4.49.0] - 2026-12-23
+
+### Added
+- The Coordinator is the first chat of the list, above all computers, with the Fardesk icon. It is one chat with one history, whatever happens inside it: a restart, a Clear, a long pause or another computer.
+- It remembers what was agreed in a few short lines. Tap its title to read them, delete one, or forget everything.
+- With every message it gets what changed in your other chats and computers, so it answers without looking things up first.
+- Work you give it goes to a chat that knows the project and is free, else to a new chat on the right computer. A fixed rule compares what waking a large chat costs with a fresh start.
+- It can report on one chat, search the text of all chats, look at a computer, and tell you when a chat is done.
+- Stand-ins (`hub.standIns`, off by default): computers that go on for the hub while it is down. Each gets keys of its own, valid only from that computer and revocable one by one, and a copy of the Coordinator's chat. The app switches there and back by itself.
+
+### Changed
+- The Coordinator stays fast in long conversations: it goes on in a fresh session before the old one gets large or cold, and the next one is started in advance.
+- The Coordinator button in the header and its row at the end of the list are gone.
+
 ## [4.48.1] - 2026-12-22
 
 ### Fixed

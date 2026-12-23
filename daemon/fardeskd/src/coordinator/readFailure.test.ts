@@ -9,7 +9,7 @@ import { errorResponseSchema } from "../contract/schema.js";
 import { FardeskError } from "../core/errors.js";
 import { createRemoteEndpoint } from "./remoteEndpoint.js";
 import { failureRecordAsData } from "./toolsFailure.js";
-import { coordinatorSystemPrompt } from "./session.js";
+import { coordinatorSystemPrompt } from "./prompt.js";
 import type { CoordinatorBackend } from "./types.js";
 
 const suite = linkedPairSuite();

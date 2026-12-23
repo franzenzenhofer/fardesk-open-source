@@ -55,7 +55,7 @@ extension StateTone {
     public init(hub: HubStatus) {
         self = switch hub {
         case .reachable: .ok
-        case .connecting: .inactive
+        case .connecting, .standIn: .inactive
         case .unreachable: .broken
         }
     }

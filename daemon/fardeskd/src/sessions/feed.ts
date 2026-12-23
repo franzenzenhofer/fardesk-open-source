@@ -1,9 +1,7 @@
 // What a client sees for one session: transcript activities (with a settled cold question that did not send a message of
 // the app or sent it into another chat, at its time), then the broker's still-open requests (pending, or handed off to the terminal).
-import type { Activity, ActivityDetail, ActivityPage } from "../contract/schema.js";
+import type { Activity, ActivityDetail } from "../contract/schema.js";
 import type { Broker } from "../permissions/broker.js";
-import { pageActivities } from "../feed/page.js";
-import type { PageOptions } from "../feed/page.js";
 import type { DetailLimits, SessionStore } from "./store.js";
 
 const OPEN_STATES: readonly string[] = ["pending", "terminal"];
@@ -48,15 +46,6 @@ export function sessionFeed(store: SessionStore, broker: Pick<Broker, "activitie
   // No request row joins the chat: its own rows are the feed, so a page of a long chat copies only itself (#465).
   if (settled.length === 0 && open.length === 0) return rows;
   return [...byTime([...rows], settled), ...open];
-}
-
-export function pagedFeed(
-  store: SessionStore,
-  broker: Pick<Broker, "activities">,
-  sessionId: string,
-  options: PageOptions,
-): ActivityPage {
-  return pageActivities(sessionFeed(store, broker, sessionId), options);
 }
 
 /** The detail of one feed row: built by the agent that owns the session. */

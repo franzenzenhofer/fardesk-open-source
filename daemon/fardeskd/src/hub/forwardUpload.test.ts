@@ -18,7 +18,8 @@ beforeEach(async () => {
   lines = [];
   peer = await startTestDaemon({ name: "Peer A" });
   const log = createLogger((line) => { lines.push(JSON.parse(line) as Record<string, unknown>); }, () => new Date());
-  hub = await startTestDaemon(await hubConfig(peer.url), { log });
+  // It looks once, at its start: a computer that goes away later still counts as there, so the forward itself fails.
+  hub = await startTestDaemon({ ...(await hubConfig(peer.url)), hub: { enabled: true, probeMs: 60_000 } }, { log });
 });
 
 afterEach(async () => {
@@ -83,7 +84,6 @@ describe("an attachment upload through the hub", () => {
   it("logs why a forward failed: the status, the body size and the time", async () => {
     const id = await liveSession();
     await peer.close();
-    await waitUntilAsync(async () => (await hub.call("GET", "/m/Peer%20A/v1/machine")).status !== 200);
     const response = await hub.fetch(uploadPath(id), { method: "POST", headers: headers(), body: Buffer.alloc(MB) });
     expect(response.status).toBe(503);
     const line = logged("hub_forward_failed").find((entry) => entry.method === "POST");

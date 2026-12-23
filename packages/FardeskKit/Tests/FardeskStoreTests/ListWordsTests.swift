@@ -4,35 +4,9 @@ import FardeskModels
 import Foundation
 import Testing
 
-/// Round 9: the Coordinator row and toolbar icon carry the chat badge while an answer waits unseen; the list's
-/// scope, the "not checked yet" word and the swipe wording.
-struct CoordinatorUnreadTests {
+/// Round 9: the list's badge colours, its scope, the "not checked yet" word and the swipe wording.
+struct ListWordsTests {
     private func session(_ status: String) throws -> SessionSummary { try Fixtures.session(status) }
-
-    @Test func aNeverOpenedCoordinatorWithAnAnswerShowsTheYourTurnBadge() throws {
-        #expect(CoordinatorUnread.badge(session: try session("idleResume"), seenAt: nil) == .yourTurn)
-        #expect(CoordinatorUnread.badge(session: try session("waitingPermission"), seenAt: nil) == .needsYou)
-    }
-
-    @Test func theBadgeIsGoneOnceTheNewestAnswerWasSeenAndReturnsForANewerOne() throws {
-        let idle = try session("idleResume")
-        #expect(CoordinatorUnread.badge(session: idle, seenAt: idle.updatedAt) == nil)
-        #expect(CoordinatorUnread.badge(session: idle, seenAt: idle.updatedAt.addingTimeInterval(60)) == nil)
-        #expect(CoordinatorUnread.badge(session: idle, seenAt: idle.updatedAt.addingTimeInterval(-1)) == .yourTurn)
-    }
-
-    @Test func aWorkingOrMissingCoordinatorShowsNoBadge() throws {
-        #expect(CoordinatorUnread.badge(session: try session("working"), seenAt: nil) == nil)
-        #expect(CoordinatorUnread.badge(session: nil, seenAt: nil) == nil)
-    }
-
-    @Test func theSeenTimeSurvivesARestart() throws {
-        let sandbox = try StoreSandbox()
-        let seen = Date(timeIntervalSince1970: 1_234_567)
-        #expect(sandbox.cache.loadCoordinatorSeen() == nil)
-        try sandbox.cache.saveCoordinatorSeen(seen)
-        #expect(sandbox.cache.loadCoordinatorSeen() == seen)
-    }
 
     @Test func yourTurnIsBlueAndWorkingStaysGreen() {
         #expect(SessionBadge.yourTurn.colourHex == 0x0A60E0)

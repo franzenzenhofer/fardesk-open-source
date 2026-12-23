@@ -2,15 +2,17 @@
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { OWN_SERVER_NAME } from "../agents/ownServer.js";
 import { DEFAULT_FOLDER_LIMIT, DEFAULT_SCAN_ROOTS, MAX_FOLDER_LIMIT, describeScanRoots } from "../folders/search.js";
 import { answer, machine, sessionId } from "./toolKit.js";
 import type { ToolFactory, ToolList } from "./toolKit.js";
 import { reportBug } from "./toolsBugReport.js";
+import { deskTools } from "./toolsDesk.js";
+import type { Desk } from "./toolsDesk.js";
 import { readFailure } from "./toolsFailure.js";
 import { manageTools } from "./toolsManage.js";
 import type { CoordinatorBackend } from "./types.js";
 
-export const COORDINATOR_SERVER_NAME = "fardesk";
 const DEFAULT_ACTIVITY_LIMIT = 20;
 const MAX_ACTIVITY_LIMIT = 100;
 const DEFAULT_LIST_LIMIT = 30;
@@ -103,6 +105,6 @@ export function coordinatorTools(backend: CoordinatorBackend): ToolList {
   return [listSessions, readActivity, sendMessage, spawnSession, stopSession, findFolders, notifyPhone, readFailure, reportBug, ...manageTools].map((factory) => factory(backend));
 }
 
-export function createCoordinatorServer(backend: CoordinatorBackend): McpSdkServerConfigWithInstance {
-  return createSdkMcpServer({ name: COORDINATOR_SERVER_NAME, tools: coordinatorTools(backend) });
+export function createCoordinatorServer(desk: Desk): McpSdkServerConfigWithInstance {
+  return createSdkMcpServer({ name: OWN_SERVER_NAME, tools: [...deskTools(desk), ...coordinatorTools(desk.backend)] });
 }

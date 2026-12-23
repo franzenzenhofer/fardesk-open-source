@@ -70,6 +70,7 @@ public struct StoreSandbox: Sendable {
         updateGiveUpAfter: TimeInterval = 3,
         hubPollTimeout: TimeInterval = 4,
         hubFailureGrace: TimeInterval = 0,
+        standInAfter: TimeInterval = 0.5,
         offlineProbeTimeout: TimeInterval = 1.5,
         connectivityBannerTiming: SpinnerTiming = ConnectivityBannerClock.immediate,
         cacheWriteDelay: TimeInterval = 0.02
@@ -90,6 +91,7 @@ public struct StoreSandbox: Sendable {
             hubPollInterval: 0.2,
             hubPollTimeout: hubPollTimeout,
             hubFailureGrace: hubFailureGrace,
+            standInAfter: standInAfter,
             offlineProbeTimeout: offlineProbeTimeout,
             cacheWriteDelay: cacheWriteDelay,
             machineOrderFile: machineOrderFile,

@@ -107,10 +107,13 @@ public struct HubState: Codable, Sendable, Hashable {
     public let hub: String
     public let checkedAt: Date
     public let machines: [HubMachine]
+    /// The computers that take over while the hub is away, best first; nil when it has none, and from a hub before 4.49.
+    public let standIns: [HubStandIn]?
 
-    public init(hub: String, checkedAt: Date, machines: [HubMachine]) {
+    public init(hub: String, checkedAt: Date, machines: [HubMachine], standIns: [HubStandIn]? = nil) {
         self.hub = hub
         self.checkedAt = checkedAt
         self.machines = machines
+        self.standIns = standIns
     }
 }

@@ -14,7 +14,7 @@ public enum ComposerFill {
 
 extension AppModel {
     /// Whether a screen may offer to ask the Coordinator (the search's net): there is a machine to run it, and it is
-    /// not switched off there. The same two facts decide the list header's Coordinator icon and the list's row.
+    /// not switched off there. The same two facts decide what its row says.
     public var offersCoordinator: Bool { hubMachineID != nil && coordinatorEnabled }
 
     /// The chat whose composer the Coordinator's screen shows: its session, else the key of its first message.

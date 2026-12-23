@@ -119,10 +119,16 @@ extension AppModel {
                 recordEvent("hub", "dropped an older hub answer that came last")
                 return nil
             }
-            knownHubName = answer.hub
             hubFailureRun = nil
-            setHubStatus(.reachable, since: started)
+            if let standIn = access.standIn {
+                setHubStatus(.standIn(name: standIn.name), since: started)
+            } else {
+                knownHubName = answer.hub
+                setHubStatus(.reachable, since: started)
+                noteStandIns(answer.standIns)
+            }
             applyHub(answer)
+            await gatherCoordinatorChat()
             return api
         } catch {
             guard countsAsFailure(error, of: poll) else {
@@ -130,7 +136,7 @@ extension AppModel {
                 return nil
             }
             handleHubFailure(error, since: started)
-            return nil
+            return await movedOn(after: error) ? await readHubList() : nil
         }
     }
 
@@ -141,8 +147,11 @@ extension AppModel {
         return !hubPolls.isOvertaken(poll) || error.meansLoggedOut || error.isDeviceMoved
     }
 
-    /// What goes to a hub that just answered (#464: a pull to refresh reads the computers meanwhile).
+    /// What goes to a hub that just answered (#464: a pull to refresh reads the computers meanwhile). None of it is a
+    /// stand-in's business: it keeps no messages, and this device stays registered with the hub.
     func maintainHub(_ api: FardeskAPI) async {
+        guard access.standIn == nil else { return }
+        await fetchStandInKeys(api)
         // A push registration that did not reach the hub goes now that it answers (SAM-27).
         if pushRegistrationKey == nil, pushRequest != nil { await registerPushOnHub() }
         if outbox.hasKeptOnHub { await followKeptMessages(api) }
@@ -174,6 +183,7 @@ extension AppModel {
         hubStatus = status
         switch status {
         case .reachable: recordEvent("hub", "the hub answers", since: started)
+        case .standIn(let name): recordEvent("hub", "\(name) answers for the hub", since: started)
         case .unreachable(let reason): recordEvent("hub", "the hub does not answer: \(reason)", since: started)
         case .connecting: break
         }
@@ -184,7 +194,8 @@ extension AppModel {
         let endpoints = HubIdentity.endpoints(of: hubState, hub: hub)
         let added = endpoints.filter { endpoint in !machines.endpoints.contains(endpoint) }
         var changed = false
-        if !added.isEmpty || endpoints.count != machines.endpoints.count {
+        // Which computers there are is the hub's word alone: a stand-in may not know all of them, and none is forgotten for that.
+        if access.standIn == nil, !added.isEmpty || endpoints.count != machines.endpoints.count {
             adoptHubMachines(endpoints, added: added)
             changed = true
         }
@@ -212,6 +223,7 @@ extension AppModel {
             if info.online, streams[machineID] == nil { openStream(for: endpoint) }
             if !info.online { closeStream(of: machineID) }
         }
+        markUnreached(by: hubState)
     }
 
     /// A call answered `machine_offline`: the machine shows Offline with the hub's sentence, no alert.
