@@ -96,12 +96,11 @@ STAND_INS_SINCE=4.49.0
 wanted_stand_ins() {
   local name target list='[]'
   while IFS= read -r name; do
-    [[ -z "$name" ]] && continue
     [[ "$name" != "$FARDESK_HUB" ]] || { echo "FARDESK_STAND_INS: $name is the hub itself" >&2; return 1; }
     target="$(fardesk_machine_target "$name")" || return 1
-    [[ "$(on_machine "$target" "jq .coordinator.enabled $MACHINE_CONFIG")" != false ]] || { echo "$name: its Coordinator is turned off (coordinator.enabled in its config.json), so it cannot stand in for the hub: remove that line there and restart its daemon" >&2; return 1; }
+    [[ "$(on_machine "$target" "jq .coordinator.enabled $MACHINE_CONFIG")" != false ]] || { echo "$name: its Coordinator is turned off (coordinator.enabled in its config.json), so it cannot stand in for the hub: run 10-daemon.sh for it again, with FARDESK_COORDINATOR not false" >&2; return 1; }
     list="$(jq -c --arg n "$name" '. + [$n]' <<< "$list")"
-  done < <(printf '%s\n' "${FARDESK_STAND_INS:-}" | tr ';' '\n')
+  done < <(fardesk_stand_ins)
   printf '%s\n' "$list"
 }
 

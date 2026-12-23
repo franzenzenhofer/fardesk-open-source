@@ -257,6 +257,14 @@ describe("the overview", () => {
     expect(second).not.toContain("All chats");
   });
 
+  it("says once on which computer the Coordinator runs, so it needs no command for that", () => {
+    let fleet = [machine([chat("a")], { name: "laptop", displayName: "Travel Mac" }), machine([], { online: false })];
+    const overview = createOverview(() => fleet, PAUSE, () => NOW);
+    expect(overview()).toContain("Computers: Travel Mac (laptop), studio. You run on the first one.");
+    fleet = [machine([chat("a", { status: "idle" })], { name: "laptop" }), machine([], { online: false })];
+    expect(overview()).not.toContain("You run on");
+  });
+
   it("says when a computer goes away and comes back, and does not count its chats as gone", () => {
     let fleet = [machine([chat("a")]), machine([chat("c")], { name: "laptop" })];
     const overview = createOverview(() => fleet, PAUSE, () => NOW);

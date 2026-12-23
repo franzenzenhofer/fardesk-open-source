@@ -1344,7 +1344,9 @@ audit line with the caller's tailnet device name in `peer`. The same check runs 
 `pairing.allowedUsers` (tailnet login names, empty by default) and `pairing.allowedTags` (e.g. `tag:ci`, empty by default) admit
 those users and tags too (an allowed login is admitted from any tailnet, shared-in devices included; `allowedTags` applies only to
 devices of this computer's own tailnet, a tag name from another tailnet means nothing here). If this computer is itself a tagged node it
-has no user login, so every untagged caller not listed in `allowedUsers` is refused (fail closed). `fardeskd rotate-token` replaces the master token (`POST /v1/auth/rotate-token`, master only); device
+has no user login, so every untagged caller not listed in `allowedUsers` is refused (fail closed). While both lists are empty nobody
+can pair with such a computer: it opens no window then (`POST /v1/auth/pair-code` answers 403 `forbidden` and names the setting; the
+same words reach `fardeskd pair` and the app, also through a member), and `fardeskd status` says so on a hub or a single computer. `fardeskd rotate-token` replaces the master token (`POST /v1/auth/rotate-token`, master only); device
 tokens stay valid, and every hub that holds this machine in `coordinator.peerTokens` must be given the new token.
 
 Attachments: a `content-length` is required, the body is read as a stream and cut off at 20 MB, 200 MB per session in total,

@@ -99,6 +99,16 @@ fardesk_machines() {
   printf '%s\n' "${FARDESK_MACHINES:?FARDESK_MACHINES is not set}" | tr ';' '\n' | grep -v '^[[:space:]]*$'
 }
 
+# fardesk_stand_ins: one name per line of FARDESK_STAND_INS ("Name;Name"), the computers that go on for the hub, best first.
+fardesk_stand_ins() {
+  printf '%s\n' "${FARDESK_STAND_INS:-}" | tr ';' '\n' | sed '/^[[:space:]]*$/d'
+}
+
+# fardesk_is_stand_in NAME: true when FARDESK_STAND_INS names this computer.
+fardesk_is_stand_in() {
+  [[ $'\n'"$(fardesk_stand_ins)"$'\n' == *$'\n'"$1"$'\n'* ]]
+}
+
 # fardesk_machine_target NAME: the ssh target of a machine; fails when the name is unknown.
 fardesk_machine_target() {
   local line name target

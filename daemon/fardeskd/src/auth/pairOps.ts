@@ -14,9 +14,9 @@ import { createHubPairing, createHubWindows, memberUsesHub } from "./hubPairing.
 import type { HubWindows } from "./hubPairing.js";
 import { createAttemptLimiter } from "./rateLimit.js";
 import type { AuthDeps } from "./service.js";
-import { PairingRefused, admitTailnetCaller } from "./tailnetCaller.js";
+import { ALLOW_LOGIN_FIX, PairingRefused, admitTailnetCaller, nobodyCanPairReason } from "./tailnetCaller.js";
 import type { Admitted, TailnetGate } from "./tailnetCaller.js";
-import { LOOPBACK_NODE, sameNode } from "./nodeBinding.js";
+import { LOOPBACK_NODE, isLoopbackCaller, sameNode } from "./nodeBinding.js";
 import type { NodeBinding } from "./nodeBinding.js";
 import { MS_PER_SECOND } from "../core/time.js";
 import { HTTP_OK, HTTP_TOO_MANY_REQUESTS } from "./httpStatus.js";
@@ -134,7 +134,13 @@ function openerName({ registry }: AuthDeps, callerId: string): string {
   return registry.list(null).find((device) => device.id === callerId)?.name ?? callerId;
 }
 
-function windowOps(window: PairWindow, deps: AuthDeps, onHub: HubWindows | null): Pick<PairOps, "openPairWindow" | "pairWindowStatus" | "closePairWindow"> {
+/** #584: no code is shown that no device could use. A daemon reached on loopback (a test daemon) is paired from this computer itself. */
+async function requireSomebodyToPair(gate: TailnetGate, computer: string, address: string): Promise<void> {
+  if (isLoopbackCaller(address) || (await gate.admitsSomebody())) return;
+  throw new FardeskError("forbidden", `${nobodyCanPairReason(computer)}. To change that, ${ALLOW_LOGIN_FIX}.`);
+}
+
+function windowOps({ window, gate }: PairGuards, deps: AuthDeps, onHub: HubWindows | null): Pick<PairOps, "openPairWindow" | "pairWindowStatus" | "closePairWindow"> {
   const auditOpened = (callerId: string, ip: string): void => {
     deps.audit.record({ event: "pairing_opened", deviceId: callerId, deviceName: openerName(deps, callerId), method: "POST", route: OPEN_ROUTE, sessionId: null, result: HTTP_OK, ip });
   };
@@ -145,6 +151,7 @@ function windowOps(window: PairWindow, deps: AuthDeps, onHub: HubWindows | null)
         auditOpened(callerId, ip);
         return opened;
       }
+      await requireSomebodyToPair(gate, deps.config.name, address);
       const opened = window.open(callerId);
       auditOpened(callerId, ip);
       return { ...opened, link: pairingLink(buildPairingPayload(deps.config, address, opened.code)) };
@@ -169,7 +176,7 @@ export function createPairOps({ deps, tailnet, master, issueLogin }: PairParts):
   let masterToken = deps.config.token;
   const onHub = memberUsesHub(deps.config) ? createHubWindows(createHubPairing(deps.config, () => masterToken)) : null;
   return {
-    ...windowOps(guards.window, deps, onHub),
+    ...windowOps(guards, deps, onHub),
     async pair(request, ip): Promise<LoginResult> {
       const { admitted, opener } = await admitPairing(guards, deps, request, ip);
       let login: LoginResult;

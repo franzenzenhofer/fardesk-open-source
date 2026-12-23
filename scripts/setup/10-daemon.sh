@@ -35,10 +35,14 @@ PUSH_CONTENT="${FARDESK_PUSH_CONTENT:-generic}"
 # There is always one Coordinator: the daemon runs it on the hub, or on each machine when there is no hub. There an empty
 # FARDESK_COORDINATOR leaves coordinator.enabled out of config.json (null here: the daemon's default, on, with every
 # tool: FARDESK_COORDINATOR_FULL_TOOLS defaults to true, owner 2026-12-08), false turns it off, true turns it on and lets it name chats. A member writes false, as before: its hub runs it.
+# A stand-in goes on with it while the hub is down: it leaves enabled out (naming chats stays with the hub) and has the hub's tools.
 COORDINATOR=false
 FULL_TOOLS=false
 if [[ "$IS_HUB" == "true" || -z "${FARDESK_HUB:-}" ]]; then
   COORDINATOR="${FARDESK_COORDINATOR:-null}"
+  FULL_TOOLS="${FARDESK_COORDINATOR_FULL_TOOLS:-true}"
+elif fardesk_is_stand_in "$NAME"; then
+  [[ "${FARDESK_COORDINATOR:-}" == false ]] || COORDINATOR=null
   FULL_TOOLS="${FARDESK_COORDINATOR_FULL_TOOLS:-true}"
 fi
 

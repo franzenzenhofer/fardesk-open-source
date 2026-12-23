@@ -189,7 +189,8 @@ is the machine to protect most.
 
 Optional: `FARDESK_STAND_INS` in `fardesk.env` names computers that take the hub's place while it is down (best first,
 computers that are usually on). The phone then switches by itself. Each stand-in gets its own key at every computer, so
-ask the user before you set it. The same script writes it.
+ask the user before you set it. The same script writes it. On a computer that was installed before you named it here, run
+`10-daemon.sh` once more first: it turns the Coordinator on there.
 
 Check: asking the hub for `/v1/hub` lists every machine as online (`bash scripts/setup/90-verify.sh --check` does
 this).

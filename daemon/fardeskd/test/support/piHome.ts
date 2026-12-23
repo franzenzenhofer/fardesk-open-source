@@ -1,6 +1,6 @@
 // A real pi home in a temp dir for tests: session files in pi's own layout (`sessions/--<folder>--/<time>_<id>.jsonl`)
 // and a fake `pi` executable that speaks the rpc protocol (fakePi.mjs).
-import { appendFileSync, chmodSync, copyFileSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixturePath, makeTempDir } from "./env.js";
 
@@ -14,6 +14,7 @@ export type PiTestHome = {
   fakePi(): string;
 };
 
+/** Never touched here: macOS refuses to start (SIGKILL) a program whose file changes while other tests start it; git keeps it executable. */
 const FAKE_PI = new URL("./fakePi.mjs", import.meta.url).pathname;
 
 export const piLine = {
@@ -42,7 +43,6 @@ export function createPiHome(): PiTestHome {
     fakePi(): string {
       const path = join(dir, "pi");
       symlinkSync(FAKE_PI, path);
-      chmodSync(FAKE_PI, 0o755);
       return path;
     },
   };

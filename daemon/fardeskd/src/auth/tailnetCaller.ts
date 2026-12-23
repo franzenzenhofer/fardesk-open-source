@@ -12,6 +12,13 @@ export const PAIRING_UNVERIFIED_MESSAGE = "Tailscale could not identify this dev
 
 export type TailnetPolicy = { allowedUsers: string[]; allowedTags: string[] };
 
+/** #584: a tagged computer has no login, so while `pairing` names nobody either, every device is refused. */
+export const somebodyCanPair = (self: NodeInfo, policy: TailnetPolicy): boolean =>
+  self.login !== null || policy.allowedUsers.length > 0 || policy.allowedTags.length > 0;
+export const nobodyCanPairReason = (computer: string): string =>
+  `${computer} has no login of its own in Tailscale (a tagged device), so no new device can pair with it`;
+export const ALLOW_LOGIN_FIX = "add the person's Tailscale login to pairing.allowedUsers in its config.json and restart its daemon";
+
 /** The refusal of a pairing request; `device` is the caller's tailnet device name for the audit line (null when unknown). */
 export class PairingRefused extends FardeskError {
   readonly device: string | null;
@@ -25,7 +32,11 @@ export class PairingRefused extends FardeskError {
 
 /** The admitted caller: its tailnet device name (null for a caller on this computer) and the node it is bound to. */
 export type Admitted = { device: string | null; node: NodeBinding };
-export type TailnetGate = { check: (ip: string) => Promise<Admitted> };
+export type TailnetGate = {
+  check: (ip: string) => Promise<Admitted>;
+  /** False when `check` would refuse every device (`somebodyCanPair`), asked afresh like a pairing itself. */
+  admitsSomebody: () => Promise<boolean>;
+};
 export type TailnetGateDeps = { identity: NodeIdentity; policy: TailnetPolicy; log: Logger };
 
 /** F15: two nodes are of one tailnet only when both names say which one; a missing name is not a tailnet. A daemon that is itself tagged has no login, so only `allowedUsers` and `allowedTags` admit a caller then. */
@@ -53,6 +64,7 @@ export function createTailnetGate({ identity, policy, log }: TailnetGateDeps): T
       log.warn("pairing_refused", { device: caller.device });
       throw new PairingRefused(PAIRING_REFUSED_MESSAGE, caller.device);
     },
+    admitsSomebody: async () => somebodyCanPair(await identity.self(true), policy),
   };
 }
 

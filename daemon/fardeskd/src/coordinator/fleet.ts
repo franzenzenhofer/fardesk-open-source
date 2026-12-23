@@ -6,6 +6,7 @@ import { describeMachine, resolveMachineName } from "../service/machineNames.js"
 import type { KnownMachine } from "../service/machineNames.js";
 
 export type FleetMachine = Pick<KnownMachine, "name" | "displayName"> & { online: boolean; sessions: readonly SessionSummary[] };
+/** The computer the Coordinator runs on comes first (service/coordinate.ts). */
 export type Fleet = () => readonly FleetMachine[];
 /** A chat and the configured name of its computer. */
 export type Chat = { machine: string; session: SessionSummary };

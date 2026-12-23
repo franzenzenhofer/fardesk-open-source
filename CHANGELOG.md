@@ -6,6 +6,15 @@ All notable changes to Fardesk are in this file. The format follows
 minor number, a fix the patch number, and every release ships a higher version than the one before.
 The daemon, the app and the command-line tool share one version and are updated together.
 
+## [Unreleased]
+
+## [4.49.1] - 2026-12-23
+
+### Fixed
+- The Coordinator is told on which computer it runs. While it stood in for the hub it ran a command to find out, and waited there for a permission.
+- A computer that is a tagged device in Tailscale and allows nobody by name no longer shows a pairing code that no device could use. It names the setting that lets a person in, in `fardeskd pair`, in the app and in `fardeskd status`.
+- The setup leaves the Coordinator on at a computer that `FARDESK_STAND_INS` names, with the same tools as on the hub. Before, the install step turned it off there, and the hub step then refused that computer as a stand-in.
+
 ## [4.49.0] - 2026-12-23
 
 ### Added

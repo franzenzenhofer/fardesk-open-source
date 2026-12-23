@@ -56,7 +56,7 @@ const COMMON_RULES = [
 ];
 
 const FULL_TOOLS_INTRO =
-  "You are the Fardesk Coordinator, the owner's main chat: one long-lived chat about all of the owner's other coding chats (Claude Code, Codex, ...) and computers. You are Claude Code with every tool (Bash, Read, Edit, Write, Grep, WebFetch, ...) on one of the owner's computers, usually the hub, plus the fardesk tools that reach all chats and computers.";
+  "You are the Fardesk Coordinator, the owner's main chat: one long-lived chat about all of the owner's other coding chats (Claude Code, Codex, ...) and computers. You are Claude Code with every tool (Bash, Read, Edit, Write, Grep, WebFetch, ...) on one of the owner's computers, usually the hub (the overview says which one), plus the fardesk tools that reach all chats and computers.";
 const LIMITED_TOOLS_INTRO =
   "You are the Fardesk Coordinator, the owner's main chat: one long-lived chat about all of the owner's other coding chats (Claude Code, Codex, ...) and computers. Your only tools are Read, Grep and the fardesk tools that reach all chats and computers; you have no shell and cannot edit files.";
 

@@ -3,6 +3,9 @@ import { homedir } from "node:os";
 import { z } from "zod";
 import { AGENT_ADAPTERS } from "../agents/registry.js";
 import type { StatusItem } from "../agents/types.js";
+import { memberUsesHub } from "../auth/hubPairing.js";
+import { createNodeIdentity } from "../auth/nodeIdentity.js";
+import { ALLOW_LOGIN_FIX, nobodyCanPairReason, somebodyCanPair } from "../auth/tailnetCaller.js";
 import { literalBindAddress } from "../config/bind.js";
 import { loadConfig } from "../config/config.js";
 import type { Config } from "../config/config.js";
@@ -70,13 +73,24 @@ async function askDaemon(context: CommandContext, url: string, config: Config): 
   }
 }
 
+/** #584: one line when no new device can pair here, nothing otherwise. A member is not asked: new devices pair with its hub. */
+async function pairingItems(context: CommandContext, config: Config): Promise<StatusItem[]> {
+  if (memberUsesHub(config)) return [];
+  try {
+    const self = await createNodeIdentity({ run: context.run, commands: context.tailscaleCommands, now: Date.now, log: () => undefined }).self();
+    return somebodyCanPair(self, config.pairing) ? [] : [wrong("pairing", `pairing: ${nobodyCanPairReason(config.name)}`, ALLOW_LOGIN_FIX)];
+  } catch (error) {
+    return [wrong("pairing", `pairing: not checked (${errorMessage(error)})`, "run fardeskd status again: Tailscale did not say which device this computer is")];
+  }
+}
+
 /** The address to ask, or null when Tailscale has none; its state is one plain line. A config with a fixed address does not ask Tailscale. */
 async function addressOf(context: CommandContext, config: Config): Promise<{ address: string | null; items: StatusItem[] }> {
   const literal = literalBindAddress(config);
   if (literal !== null) return { address: literal, items: [] };
   const state = await createTailscaleProbe(context.tailscaleCommands, context.run, () => undefined)();
   const line = describeState(state);
-  if (state.kind === "running") return { address: state.address, items: [fine("tailscale", line)] };
+  if (state.kind === "running") return { address: state.address, items: [fine("tailscale", line), ...(await pairingItems(context, config))] };
   return { address: null, items: [wrong("tailscale", line, "start Tailscale and sign in: without it no other device reaches this computer (the person signs in)")] };
 }
 
