@@ -9,26 +9,8 @@ public func makeTemporaryDirectory() throws -> URL {
     try TestRunFolder.folder(tempPrefix)
 }
 
-public func freePort() throws -> Int {
-    let descriptor = socket(AF_INET, SOCK_STREAM, 0)
-    guard descriptor >= 0 else { throw TestDaemonError.noFreePort }
-    defer { close(descriptor) }
-    var address = sockaddr_in()
-    address.sin_family = sa_family_t(AF_INET)
-    address.sin_addr.s_addr = inet_addr("127.0.0.1")
-    address.sin_port = 0
-    let bound = withUnsafePointer(to: &address) {
-        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-            bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-        }
-    }
-    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-    let named = withUnsafeMutablePointer(to: &address) {
-        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(descriptor, $0, &length) }
-    }
-    guard bound == 0, named == 0 else { throw TestDaemonError.noFreePort }
-    return Int(UInt16(bigEndian: address.sin_port))
-}
+/// A free TCP port of this test process's own (`TestPorts`), for a server that must know it before it listens.
+public func freePort() throws -> Int { try TestPorts.next() }
 
 /// Polls `check` until it returns true or the timeout passes.
 public func waitUntil(

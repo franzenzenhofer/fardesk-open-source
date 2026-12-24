@@ -3,8 +3,10 @@ import { defineConfig } from "vitest/config";
 // Pragmatic floor: cannot regress far, but the last lines of glue are not chased.
 const COVERAGE_FLOOR = 90;
 
-// The gate hands its worker budget in FARDESK_TEST_WORKERS (scripts/gates.sh); never more than 4 (see maxWorkers below).
-const WORKERS = Math.max(1, Math.min(4, Number(process.env.FARDESK_TEST_WORKERS) || 4));
+// 4 on a computer that is used for other work too (see maxWorkers below). The gate hands its budget in FARDESK_TEST_WORKERS
+// (scripts/gates.sh); on a computer that does nothing else it is higher: most tests wait for real programs and models
+// (8 cores, 2026-12-23, all green: 6 workers 310 s, 14 workers 147 s).
+const WORKERS = Math.max(1, Number(process.env.FARDESK_TEST_WORKERS) || 4);
 
 export default defineConfig({
   test: {
@@ -18,6 +20,7 @@ export default defineConfig({
     include: ["src/**/*.test.ts"],
     // Takes away the socket files of test tmux servers that are gone, before and after the run (EBADF of 2026-12-02).
     globalSetup: ["test/support/globalSetup.ts"],
+    setupFiles: ["test/support/ownTmuxFolder.ts"],
     // Many suites start real claude, tmux and daemons: with one worker per core they starve each other
     // and time out (3 timeouts on 2026-11-16 at 10 workers; every one passed alone).
     maxWorkers: WORKERS,

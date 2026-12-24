@@ -26,6 +26,10 @@ struct PairingInFlightTests {
         }
     }
 
+    /// How often a code was exchanged at this computer. Only these requests count: the port may have belonged to another
+    /// test's computer a moment ago, and that test's app may still ask there.
+    private nonisolated static func exchanges(_ machine: LocalHTTPServer) -> Int { machine.requests.count { $0.path == "/v1/auth/pair" } }
+
     /// The body of a successful `POST /v1/auth/pair` answer: a token and a machine, no peers.
     private nonisolated static let pairedAnswer = Data(#"""
     {"token":"token-other","deviceId":"dev_other","machine":{"contractVersion":4,"name":"Other Mac","hostname":"other-mac.local","os":"macos","version":"4.2.0","claudeVersion":"2.4.1","sessionsCount":0,"models":[],"ghosttyAutomation":"ok","allowBypass":true,"coordinatorEnabled":true,"homes":[".claude"],"tailscale":{"state":"running"},"features":[]},"peers":[]}
@@ -49,7 +53,7 @@ struct PairingInFlightTests {
             await model.start()
             let link = try PairingLinks.make(url: try #require(URL(string: "http://127.0.0.1:\(machine.port)")), name: "box", code: String(repeating: "ab12cd34", count: 4))
             let first = Task { await model.pair(link: link) }
-            let reached = try await waitUntil { machine.requests.count == 1 }
+            let reached = try await waitUntil { Self.exchanges(machine) == 1 }
             #expect(reached, "the first pairing is exchanging its code")
             let ended = Ended()
             let secondCall = Task {
@@ -64,7 +68,7 @@ struct PairingInFlightTests {
             #expect(second != .paired && second.failure?.contains(Self.refusal) == true, "and reports what the first one got")
             #expect(await first.value == second)
             #expect(model.loginError == second.failure)
-            #expect(machine.requests.count == 1, "the one-time code went once")
+            #expect(Self.exchanges(machine) == 1, "the one-time code went once")
             model.stop()
         }
     }
@@ -91,13 +95,13 @@ struct PairingInFlightTests {
             let otherLink = try PairingLinks.make(url: otherURL, name: "other", code: String(repeating: "cd34ab12", count: 4))
 
             let first = Task { await model.pair(link: firstLink) }
-            let reached = try await waitUntil { slowMachine.requests.count == 1 }
+            let reached = try await waitUntil { Self.exchanges(slowMachine) == 1 }
             #expect(reached, "the first pairing is exchanging its code")
 
             let busy = await model.pair(link: otherLink)
             #expect(busy == .busy, "a different link is told it is busy, not the first one's outcome: \(busy)")
             #expect(model.loginError == nil, "the running pairing's failure is not yet known, so none is shared")
-            #expect(otherMachine.requests.isEmpty, "the other link's code never went while the first one ran")
+            #expect(Self.exchanges(otherMachine) == 0, "the other link's code never went while the first one ran")
 
             release.signal()
             let firstOutcome = await first.value

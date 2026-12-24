@@ -66,4 +66,13 @@ extension StoreSandbox {
         await model.start()
         return model
     }
+
+    /// The same, once the app shows the rig's live peer online; with the peer's id.
+    @MainActor
+    public func hubModelWithLivePeer(for rig: HubRig) async throws -> (model: AppModel, peer: UUID) {
+        let model = try await startedHubModel(for: rig)
+        let peer = HubIdentity.machineID(name: HubRig.peerName)
+        try await model.waitUntilOnline(peer)
+        return (model, peer)
+    }
 }

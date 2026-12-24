@@ -5,7 +5,8 @@ import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
 import { createCoordinatorBackend } from "../../src/coordinator/backend.js";
 import { coordinatorTools } from "../../src/coordinator/tools.js";
 import type { CoordinatorBackend } from "../../src/coordinator/types.js";
-import { freePort, waitUntil } from "./env.js";
+import { waitUntil } from "./env.js";
+import { freePort } from "./ports.js";
 import { startTestDaemon, TEST_TOKEN } from "./daemon.js";
 import type { TestDaemon } from "./daemon.js";
 

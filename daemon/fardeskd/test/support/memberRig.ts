@@ -1,7 +1,7 @@
 // A member and its hub, two real daemons on loopback that name each other's address: what `fardeskd network` runs on.
 import { startTestDaemon } from "./daemon.js";
 import type { TestDaemon } from "./daemon.js";
-import { freePort } from "./env.js";
+import { freePort } from "./ports.js";
 
 export const MEMBER_TOKEN = "m".repeat(48);
 const TAILNET_HUB = "100.64.0.1";

@@ -8,7 +8,8 @@ import { createClaudeHome } from "../test/support/claudeHome.js";
 import { writeCliConfig } from "../test/support/cliConfig.js";
 import { TEST_TOKEN } from "../test/support/daemon.js";
 import { runMain } from "./cli/bin.js";
-import { freePort, portAccepts, sleep, waitUntil } from "../test/support/env.js";
+import { portAccepts, sleep, waitUntil } from "../test/support/env.js";
+import { freePort } from "../test/support/ports.js";
 
 const MAIN = new URL("./main.ts", import.meta.url).pathname;
 const children: ChildProcess[] = [];

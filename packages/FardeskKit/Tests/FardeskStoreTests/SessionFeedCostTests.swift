@@ -8,7 +8,6 @@ import Testing
 /// Ratios, never absolute milliseconds, so a loaded machine does not fail them.
 struct SessionFeedCostTests {
     static let start = Date(timeIntervalSince1970: 1_800_000_000)
-    static let samples = 15
 
     /// `count` rows, a mix of messages and tool rows, with ids `row-<n>` and one second between them.
     static func rows(_ count: Int, from first: Int = 0, shift: Int = 0) throws -> [Activity] {
@@ -29,31 +28,17 @@ struct SessionFeedCostTests {
         SessionFeed(page: try Fixtures.page(items: try rows(count), nextBefore: "older"))
     }
 
-    static func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
-
-    static func seconds(_ work: () -> Void) -> Double {
-        let began = ContinuousClock.now
-        work()
-        let took = began.duration(to: .now)
-        return Double(took.components.seconds) + Double(took.components.attoseconds) / 1e18
-    }
-
-    /// The fastest of `samples` changes to a feed of 200 rows and to one of 2,000, in seconds. They are measured in turns:
-    /// load that comes in the middle of the test slows both (on 2026-12-22 it slowed only the long half and failed the
-    /// gate), and the fastest run is the least disturbed one.
+    /// The fastest change to a feed of 200 rows and to one of 2,000, in seconds.
     private static func cost<Input>(
         prepare: (_ count: Int, _ sample: Int) throws -> Input, change: (inout SessionFeed, Input) -> Void
     ) throws -> (short: Double, long: Double) {
-        let counts = [200, 2000]
-        var feeds = try counts.map { try feed(of: $0) }
-        let inputs = try counts.map { count in try (0..<samples).map { try prepare(count, $0) } }
-        var fastest = counts.map { _ in Double.infinity }
-        for sample in 0..<samples {
-            for index in counts.indices {
-                fastest[index] = min(fastest[index], seconds { change(&feeds[index], inputs[index][sample]) })
-            }
-        }
-        return (fastest[0], fastest[1])
+        func inputs(_ count: Int) throws -> [Input] { try (0..<CostMeasure.samples).map { try prepare(count, $0) } }
+        var short = try feed(of: 200), long = try feed(of: 2000)
+        let shortInputs = try inputs(200), longInputs = try inputs(2000)
+        return CostMeasure.fastest(
+            { sample in CostMeasure.seconds { change(&short, shortInputs[sample]) } },
+            { sample in CostMeasure.seconds { change(&long, longInputs[sample]) } }
+        )
     }
 
     /// One new newest row.

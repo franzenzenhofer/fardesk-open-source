@@ -18,7 +18,8 @@ import type { ServiceOptions, Services } from "../../src/service/types.js";
 import { programsAsNamed } from "./agentHost.js";
 import { createClaudeHome } from "./claudeHome.js";
 import type { ClaudeHome } from "./claudeHome.js";
-import { freePort, makeTempDir, waitUntil } from "./env.js";
+import { makeTempDir, waitUntil } from "./env.js";
+import { freePort } from "./ports.js";
 import { createFakeOsascript } from "./fakeOsascript.js";
 import { writeWrapper } from "./terminals.js";
 

@@ -7,7 +7,7 @@ import { captureIo, writeCliConfig } from "../../test/support/cliConfig.js";
 import type { CapturedIo } from "../../test/support/cliConfig.js";
 import { startTestDaemon, writeConfigFile } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
-import { freePort } from "../../test/support/env.js";
+import { freePort } from "../../test/support/ports.js";
 import { createFakeTailscale, putOnPath } from "../../test/support/fakeTailscale.js";
 import { createRealOwned } from "../agents/claude/service/ownedFactory.js";
 import { runCli } from "./index.js";

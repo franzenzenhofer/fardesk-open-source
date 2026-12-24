@@ -1,4 +1,5 @@
 // Before and after every run: the socket files of test tmux servers that are gone are taken away (see staleTestSockets.ts).
+// Before every run: what runs left that were killed is ended and deleted (see deadRuns.ts).
 // Every run gets a temp folder of its own (#439): TMPDIR points at it for the run, so every helper that calls tmpdir()
 // (makeTempDir and the homes in test/support) makes its folders there, and teardown deletes the folder with all of them.
 // Before, those folders stayed in the real temp folder until macOS deleted them at the next boot (95,453 entries in
@@ -7,6 +8,7 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { SANDBOX_ENV } from "../../src/core/sandbox.js";
+import { endDeadRuns, markRun } from "./deadRuns.js";
 import { removeProjectFoldersOfRun, RUN_FOLDER_PREFIX } from "./projectFolders.js";
 import { sweepDeadTestSockets } from "./staleTestSockets.js";
 
@@ -17,8 +19,10 @@ const SHORT_TEMP_ROOT = "/tmp";
 let runFolder: string | undefined;
 
 export async function setup(): Promise<void> {
+  endDeadRuns(SHORT_TEMP_ROOT);
   await sweepDeadTestSockets();
   runFolder = realpathSync(mkdtempSync(join(SHORT_TEMP_ROOT, RUN_FOLDER_PREFIX)));
+  markRun(runFolder);
   process.env["TMPDIR"] = runFolder;
   process.env[SANDBOX_ENV] = runFolder;
 }

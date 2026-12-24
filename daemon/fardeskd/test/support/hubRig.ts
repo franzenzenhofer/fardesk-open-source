@@ -1,7 +1,8 @@
 // The hub config every hub test starts from: one linked peer, one that never answers, one without a token.
 import { TEST_TOKEN } from "./daemon.js";
 import type { TestDaemon } from "./daemon.js";
-import { freePort, waitUntil } from "./env.js";
+import { waitUntil } from "./env.js";
+import { freePort } from "./ports.js";
 
 export async function hubConfig(peerUrl: string): Promise<Record<string, unknown>> {
   const dead = await freePort();

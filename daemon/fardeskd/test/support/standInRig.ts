@@ -10,7 +10,8 @@ import { EMPTY_MEMORY } from "../../src/coordinator/memory.js";
 import { TAKE_OVER_PATH } from "../../src/standIn/shape.js";
 import { restartTestDaemon, startTestDaemon, TEST_TOKEN } from "./daemon.js";
 import type { TestDaemon } from "./daemon.js";
-import { freePort, waitUntil } from "./env.js";
+import { waitUntil } from "./env.js";
+import { freePort } from "./ports.js";
 
 export const HUB = "Linux";
 export const STAND_IN = "Studio";

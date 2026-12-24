@@ -210,9 +210,7 @@ extension AppModel {
                 changed = true
             }
             heardFrom(machineID)
-            if before != nil, wasOnline != info.online {
-                recordEvent("hub", "\(info.name) went \(info.online ? "online" : "offline")\(info.problem.map { ": \($0)" } ?? "")", machineID: machineID)
-            }
+            recordOnlineChange(of: machineID, from: before, to: info.online, problem: info.problem)
             guard let endpoint = endpoints.first(where: { $0.id == machineID }) else { continue }
             if info.online, !wasOnline {
                 Task {
@@ -230,12 +228,21 @@ extension AppModel {
     func markMachineOffline(_ machineID: UUID, problem: String) {
         guard isListed(machineID) else { return }
         do {
+            let before = try state.machine(id: machineID).hubInfo
             try state.markOffline(machineID: machineID, problem: problem, now: Date())
+            recordOnlineChange(of: machineID, from: before, to: false, problem: problem)
             persist(machineID)
             heardFrom(machineID)
         } catch {
             raiseFailure(error, machineID: machineID, action: "update the machine state")
         }
+    }
+
+    /// A computer that went online or offline is an event, whoever noticed it first: the hub's list or a refused call.
+    private func recordOnlineChange(of machineID: UUID, from before: HubMachine?, to online: Bool, problem: String?) {
+        guard let before, before.online != online else { return }
+        let reason = problem.map { ": \($0)" } ?? ""
+        recordEvent("hub", "\(before.name) went \(online ? "online" : "offline")\(reason)", machineID: machineID)
     }
 
     /// Takes the hub's list as the machine list. A machine the hub no longer lists is gone: its stream is closed (it

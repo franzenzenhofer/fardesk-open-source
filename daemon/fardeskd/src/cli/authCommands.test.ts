@@ -6,7 +6,7 @@ import { pairAs } from "../../test/support/auth.js";
 import { runCaptured as run, writeCliConfig } from "../../test/support/cliConfig.js";
 import { startTestDaemon, writeConfigFile } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
-import { freePort } from "../../test/support/env.js";
+import { freePort } from "../../test/support/ports.js";
 import { MASTER_DEVICE_ID, REGISTRY_FILE, createDeviceRegistry } from "../auth/deviceRegistry.js";
 import { pairCodeResultSchema } from "../contract/schema.js";
 

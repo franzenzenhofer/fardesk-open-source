@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sourced by scripts/gates.sh and the private gate script: the load rule of the gate as small locks.
-#   worker budget: GATES_JOBS test slots in all (default: half the CPU cores plus one, at least 2; the older
+#   worker budget: GATES_JOBS test slots in all (default: gate_default_jobs, by the CPU cores; the older
 #               name GATES_TEST_SLOTS is still read). Every test-running process of the gate holds slots while it runs: a bats
 #               job one, the Swift tests one, the daemon tests one per vitest worker. So the gate never runs more test
 #               workers at once than the budget, whatever lanes run side by side.
@@ -12,15 +12,16 @@
 # A lock is a directory made with mkdir (atomic). The folder is GATES_LOCK_DIR, set by scripts/gates.sh inside its own
 # log folder; when it is unset (a step run by hand) nothing is locked and the command just runs.
 
-# gate_default_jobs: half the CPU cores plus one, at least 2 (5 on an 8-core Mac). Measured on that Mac (2026-12-02),
-# full gate: 5 slots 636 s with the 1 minute load mostly 12 to 20 (30 in the first two minutes); 8 slots about 500 s with
-# the load at 40 to 57.
+# gate_default_jobs: all CPU cores but two, or half of them plus one where that is more, at least 2 (6 on 8 cores, 8 on 10).
+# The daemon tests take four of the slots for most of a run; with half the cores plus one the bats jobs had two left on 10
+# cores and ended last (2026-12-24). As many slots as cores is too many: 8 on 8 cores had a load of 40 to 57 (2026-12-02).
 gate_default_jobs() {
-  local cores
+  local cores jobs
   cores="$(getconf _NPROCESSORS_ONLN 2> /dev/null || sysctl -n hw.ncpu 2> /dev/null || echo 4)"
-  cores=$((cores / 2 + 1))
-  [ "$cores" -ge 2 ] || cores=2
-  printf '%s\n' "$cores"
+  jobs=$((cores / 2 + 1))
+  [ "$jobs" -ge $((cores - 2)) ] || jobs=$((cores - 2))
+  [ "$jobs" -ge 2 ] || jobs=2
+  printf '%s\n' "$jobs"
 }
 
 GATE_SLOTS="${GATES_JOBS:-${GATES_TEST_SLOTS:-$(gate_default_jobs)}}"

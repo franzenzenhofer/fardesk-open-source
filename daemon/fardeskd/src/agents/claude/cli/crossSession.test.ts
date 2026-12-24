@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createClaudeHome } from "../../../../test/support/claudeHome.js";
 import type { ClaudeHome } from "../../../../test/support/claudeHome.js";
 import { captureIo, runWithoutProcesses, writeCliConfig } from "../../../../test/support/cliConfig.js";
-import { freePort } from "../../../../test/support/env.js";
+import { freePort } from "../../../../test/support/ports.js";
 import { createRealOwned } from "../service/ownedFactory.js";
 import { runCli } from "../../../cli/index.js";
 import { homesFardeskAccepted } from "../sessions/crossSessionRecord.js";

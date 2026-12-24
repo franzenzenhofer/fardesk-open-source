@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
-# Usage: scripts/testflight.sh [ios|macos]   (default ios; macos ships the Mac app through TestFlight for Mac)
+# Usage: scripts/testflight.sh [ios|macos] [stage]   (default ios; macos ships the Mac app through TestFlight for Mac)
 # Ships the Fardesk app to the internal TestFlight group: archive, upload, wait for processing,
 # make sure the internal group and its tester exist. Never submits for review, no external testers.
+# Without a stage it does everything. The stages let a release build while its tests run, both platforms side by side,
+# and upload only when they are green:
+#   number        prints the next build number (refuses a version this platform already has)
+#   project       makes the Xcode project, once for both platforms
+#   archive <n>   archives build n; nothing leaves this computer
+#   upload        uploads the archived build of this version
+#   finish        waits for Apple's processing, then the group and its tester
 # Resumable: after a successful upload the version and the build number are stored in
 # $FARDESK_BUILD_DIR/pending-build-<platform>; a re-run of the SAME version skips archive and upload and continues
 # polling. A pending file of another version (or in the old format) is moved aside and ignored, so a new version always
@@ -28,6 +35,8 @@ TEAM_ID="$FARDESK_TEAM_ID"
 export ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_PATH
 BUILD_DIR="${FARDESK_BUILD_DIR:-${TMPDIR:-/tmp}/fardesk-build}"
 BUILD_DIR="${BUILD_DIR%/}"
+# Build products between releases; one folder per platform, because two builds in one folder lock each other out.
+DERIVED_DATA_ROOT="${FARDESK_DERIVED_DATA:-$HOME/Library/Developer/Xcode/DerivedData}"
 
 log() { printf '[testflight] %s\n' "$*"; }
 die() { fardesk_die '[testflight] ERROR: ' "$*"; }
@@ -39,13 +48,17 @@ case "$PLATFORM" in
   *) die "platform must be ios or macos, got $PLATFORM" ;;
 esac
 PENDING_FILE="$BUILD_DIR/pending-build-$PLATFORM"
+ARCHIVED_FILE="$BUILD_DIR/archived-build-$PLATFORM"
+# Logs and request bodies of this platform: both platforms can run at the same time.
+WORK_DIR="$BUILD_DIR/$PLATFORM"
 RELEASE_VERSION="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION")"
 ASC_PAGE_LIMIT=50
 
 # asc METHOD PATH [BODY_FILE]: prints the JSON response on stdout and nothing else. What asc.mjs says on stderr (the
 # retry notices) goes to this script's stderr, on success and on failure; on failure the error body is shown there too.
 asc() {
-  local out code=0 notices="$BUILD_DIR/asc-stderr.log"
+  local out code=0 notices="$WORK_DIR/asc-stderr.log"
+  mkdir -p "$WORK_DIR"
   out="$(bash "$SCRIPT_DIR/asc-env.sh" "$@" 2> "$notices")" || code=$?
   [[ ! -s "$notices" ]] || cat "$notices" >&2
   if [[ "$code" -ne 0 ]]; then
@@ -76,7 +89,7 @@ next_build_number() {
 }
 
 write_export_options() {
-  local plist="$BUILD_DIR/ExportOptions.plist"
+  local plist="$WORK_DIR/ExportOptions.plist"
   printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
     '<plist version="1.0"><dict>' \
@@ -90,14 +103,16 @@ write_export_options() {
   plutil -lint "$plist" > /dev/null
 }
 
+make_project() { (cd "$APP_DIR" && xcodegen generate) > "$WORK_DIR/xcodegen.log" 2>&1 || { tail -20 "$WORK_DIR/xcodegen.log" >&2; die "xcodegen failed"; }; }
+
 archive_app() {
   local number="$1"
-  log "generating project and archiving $PLATFORM build $number"
-  (cd "$APP_DIR" && xcodegen generate) > "$BUILD_DIR/xcodegen.log" 2>&1
+  log "archiving $PLATFORM build $number"
   xcodebuild archive -project "$APP_DIR/Fardesk.xcodeproj" -scheme Fardesk \
     -destination "$ARCHIVE_DESTINATION" -archivePath "$BUILD_DIR/Fardesk-$number.xcarchive" \
-    CURRENT_PROJECT_VERSION="$number" FARDESK_BUNDLE_PREFIX="$FARDESK_BUNDLE_PREFIX" FARDESK_TEAM_ID="$FARDESK_TEAM_ID" "${AUTH_FLAGS[@]}" > "$BUILD_DIR/archive.log" 2>&1 \
-    || { tail -40 "$BUILD_DIR/archive.log" >&2; die "archive failed, see $BUILD_DIR/archive.log"; }
+    -derivedDataPath "$DERIVED_DATA_ROOT/fardesk-testflight-$PLATFORM" \
+    CURRENT_PROJECT_VERSION="$number" FARDESK_BUNDLE_PREFIX="$FARDESK_BUNDLE_PREFIX" FARDESK_TEAM_ID="$FARDESK_TEAM_ID" "${AUTH_FLAGS[@]}" > "$WORK_DIR/archive.log" 2>&1 \
+    || { tail -40 "$WORK_DIR/archive.log" >&2; die "archive failed, see $WORK_DIR/archive.log"; }
   check_archive_has_no_tailnet_address "$BUILD_DIR/Fardesk-$number.xcarchive/Products/Applications/Fardesk.app"
 }
 
@@ -117,9 +132,9 @@ export_and_upload() {
   write_export_options
   # Xcode shells out to rsync -E; Homebrew's rsync earlier in PATH rejects that flag ("Copy failed").
   PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH" xcodebuild -exportArchive -archivePath "$BUILD_DIR/Fardesk-$number.xcarchive" \
-    -exportPath "$BUILD_DIR/export-$number" -exportOptionsPlist "$BUILD_DIR/ExportOptions.plist" \
-    "${AUTH_FLAGS[@]}" > "$BUILD_DIR/export.log" 2>&1 \
-    || { tail -40 "$BUILD_DIR/export.log" >&2; die "export failed, see $BUILD_DIR/export.log"; }
+    -exportPath "$BUILD_DIR/export-$number" -exportOptionsPlist "$WORK_DIR/ExportOptions.plist" \
+    "${AUTH_FLAGS[@]}" > "$WORK_DIR/export.log" 2>&1 \
+    || { tail -40 "$WORK_DIR/export.log" >&2; die "export failed, see $WORK_DIR/export.log"; }
   package="$(find "$BUILD_DIR/export-$number" -maxdepth 1 \( -name '*.ipa' -o -name '*.pkg' \) | head -1)"
   [[ -n "$package" ]] || die "export wrote no .ipa or .pkg in $BUILD_DIR/export-$number"
   upload_package "$package"
@@ -131,8 +146,8 @@ upload_package() {
   mkdir -p "$keys" && chmod 700 "$keys"
   [[ -f "$keys/AuthKey_$ASC_KEY_ID.p8" ]] || install -m 600 "$ASC_KEY_PATH" "$keys/AuthKey_$ASC_KEY_ID.p8"
   xcrun altool --upload-app -f "$package" -t "$ALTOOL_PLATFORM" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" \
-    > "$BUILD_DIR/upload.log" 2>&1 || { tail -20 "$BUILD_DIR/upload.log" >&2; die "upload failed, see $BUILD_DIR/upload.log"; }
-  grep -q "UPLOAD SUCCEEDED" "$BUILD_DIR/upload.log" || die "altool did not report UPLOAD SUCCEEDED, see $BUILD_DIR/upload.log"
+    > "$WORK_DIR/upload.log" 2>&1 || { tail -20 "$WORK_DIR/upload.log" >&2; die "upload failed, see $WORK_DIR/upload.log"; }
+  grep -q "UPLOAD SUCCEEDED" "$WORK_DIR/upload.log" || die "altool did not report UPLOAD SUCCEEDED, see $WORK_DIR/upload.log"
 }
 
 build_json() {
@@ -156,7 +171,7 @@ wait_for_processing() {
 }
 
 set_export_compliance() {
-  local number="$1" id uses body="$BUILD_DIR/build-patch.json"
+  local number="$1" id uses body="$WORK_DIR/build-patch.json"
   id="$(build_json "$number" | jq -r '.data[0].id')"
   uses="$(build_json "$number" | jq -r '.data[0].attributes.usesNonExemptEncryption')"
   [[ "$uses" == "null" ]] || return 0
@@ -166,7 +181,7 @@ set_export_compliance() {
 }
 
 ensure_group() {
-  local id body="$BUILD_DIR/group-create.json"
+  local id body="$WORK_DIR/group-create.json"
   id="$(asc GET "/v1/apps/$APP_ID/betaGroups?limit=200" \
     | jq -r --arg n "$GROUP_NAME" '[.data[] | select(.attributes.name == $n and .attributes.isInternalGroup == true)][0].id // empty')"
   if [[ -z "$id" ]]; then
@@ -179,7 +194,7 @@ ensure_group() {
 }
 
 account_holder_file() {
-  local file="$BUILD_DIR/account-holder.json"
+  local file="$WORK_DIR/account-holder.json"
   asc GET "/v1/users?limit=200" | jq '[.data[] | select(.attributes.roles | index("ACCOUNT_HOLDER"))][0].attributes
     | {email:.username, firstName, lastName}' > "$file"
   [[ "$(jq -r '.email // empty' "$file")" != "" ]] || die "no ACCOUNT_HOLDER user found"
@@ -191,14 +206,14 @@ tester_id_in_file() {
 }
 
 create_tester_in_group() {
-  local group="$1" holder="$2" body="$BUILD_DIR/tester.json"
+  local group="$1" holder="$2" body="$WORK_DIR/tester.json"
   jq --arg g "$group" '{data:{type:"betaTesters",attributes:.,
     relationships:{betaGroups:{data:[{type:"betaGroups",id:$g}]}}}}' "$holder" > "$body"
   asc POST /v1/betaTesters "$body" > /dev/null
 }
 
 add_tester_to_group() {
-  local group="$1" tester="$2" body="$BUILD_DIR/tester-link.json"
+  local group="$1" tester="$2" body="$WORK_DIR/tester-link.json"
   jq -n --arg t "$tester" '{data:[{type:"betaTesters",id:$t}]}' > "$body"
   asc POST "/v1/betaGroups/$group/relationships/betaTesters" "$body" > /dev/null
 }
@@ -259,21 +274,31 @@ pending_build_number() {
   set_pending_aside "stale-pending-build" "it is for version ${version:-unknown}, this is $RELEASE_VERSION"
 }
 
-main() {
-  [[ -f "$ASC_KEY_PATH" ]] || die "missing API key file $ASC_KEY_PATH"
-  mkdir -p "$BUILD_DIR" && chmod 700 "$BUILD_DIR"   # holds the account holder file and API answers: owner only
-  auth_flags
+# The archived file says "<version> <build number>", like the pending file.
+archive_stage() {
+  local number="$1"
+  [[ "$number" =~ ^[0-9]+$ ]] || die "archive needs a build number, got '$number'"
+  archive_app "$number"
+  echo "$RELEASE_VERSION $number" > "$ARCHIVED_FILE"
+}
+
+upload_stage() {
+  local version="" number=""
+  [[ ! -f "$ARCHIVED_FILE" ]] || read -r version number < "$ARCHIVED_FILE"
+  [[ "$version" == "$RELEASE_VERSION" ]] || die "no archived $PLATFORM build of version $RELEASE_VERSION: run the archive stage first"
+  export_and_upload "$number"
+  mv "$ARCHIVED_FILE" "$PENDING_FILE"
+}
+
+next_number_stage() {
+  require_unreleased_version >&2
+  next_build_number
+}
+
+finish_stage() {
   local number group
   number="$(pending_build_number)"
-  if [[ -n "$number" ]]; then
-    log "build $number of version $RELEASE_VERSION already uploaded, resuming at processing"
-  else
-    require_unreleased_version
-    number="$(next_build_number)"
-    archive_app "$number"
-    export_and_upload "$number"
-    echo "$RELEASE_VERSION $number" > "$PENDING_FILE"
-  fi
+  [[ -n "$number" ]] || die "no uploaded $PLATFORM build of version $RELEASE_VERSION waits for processing"
   wait_for_processing "$number"
   set_export_compliance "$number"
   group="$(ensure_group)"
@@ -282,8 +307,37 @@ main() {
   mv "$PENDING_FILE" "$BUILD_DIR/last-shipped-build-$PLATFORM"
   log "version: $(bash "$SCRIPT_DIR/version.sh" show)"
 }
+
+all_stages() {
+  local number
+  number="$(pending_build_number)"
+  if [[ -n "$number" ]]; then
+    log "build $number of version $RELEASE_VERSION already uploaded, resuming at processing"
+  else
+    number="$(next_number_stage)"
+    make_project
+    archive_stage "$number"
+    upload_stage
+  fi
+  finish_stage
+}
+
+main() {
+  [[ -f "$ASC_KEY_PATH" ]] || die "missing API key file $ASC_KEY_PATH"
+  mkdir -p "$WORK_DIR" && chmod 700 "$BUILD_DIR"   # holds the account holder file and API answers: owner only
+  auth_flags
+  case "${1:-all}" in
+    all) all_stages ;;
+    number) next_number_stage ;;
+    project) make_project ;;
+    archive) archive_stage "${2:-}" ;;
+    upload) upload_stage ;;
+    finish) finish_stage ;;
+    *) die "unknown stage $1: number, project, archive <n>, upload or finish" ;;
+  esac
+}
 # The version is set on purpose at the start of a release (scripts/version.sh set <x.y.z>, major for a breaking
 # change, minor for features, patch for fixes) and the same version ships on every platform of that release. This
 # script only checks it (require_unreleased_version); it never bumps.
 
-[[ "${BASH_SOURCE[0]}" != "$0" ]] || main "$@"
+[[ "${BASH_SOURCE[0]}" != "$0" ]] || main "${@:2}"

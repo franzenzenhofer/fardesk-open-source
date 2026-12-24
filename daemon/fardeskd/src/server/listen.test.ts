@@ -1,7 +1,7 @@
 import { Agent, request as httpRequest } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { startTestDaemon } from "../../test/support/daemon.js";
-import { freePort } from "../../test/support/env.js";
+import { freePort } from "../../test/support/ports.js";
 import { createLogger } from "../core/log.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { createApp } from "./app.js";

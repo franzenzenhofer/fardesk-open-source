@@ -3,6 +3,7 @@
 #   dry            DRY gate: zero clones (TypeScript and Swift, sources and tests)
 #   check-tree, check-internal, cross-version, bats, relay   the private gates (internal/gates.sh) when it exists
 #   daemon         typecheck, lint, tests with the coverage floor of daemon/fardeskd/vitest.config.ts, build
+#   app            the iPhone and the Mac app build with the example settings (scripts/app-gate.sh, macOS only)
 #   swift          FardeskKit + CLI tests with the coverage floor of scripts/swift-coverage.sh (lines, functions, regions)
 #   ats            the CLI with the app's App Transport Security dictionary pairs over plain HTTP (macOS only)
 # The floors that are really enforced (and the Node minimum, daemon/fardeskd/package.json engines) are read from the
@@ -14,12 +15,14 @@
 # and at most GATES_JOBS test workers at once over all lanes (a bats job holds one slot, the Swift tests one, the daemon
 # tests one per vitest worker). The gate runs at a lower CPU priority (GATES_NICE), so the machine's own daemon stays quick.
 # The daemon is built once, first (the build step of the daemon gates): the daemon tests, the Swift tests, the ATS check
-# and the bats tests all use that build. Then two phases: every other lane side by side, then the Swift tests and the ATS
-# check ("code" lane) on a quiet machine, because their timing tests fail under load.
+# and the bats tests all use that build. Then two phases: every other lane side by side, with the build of the Swift tests;
+# then, when all of them but the daemon tests have ended, the Swift tests and the ATS check.
 # --quick (in-between runs): a lane is skipped only when its stamp says its inputs did not change since its last green
 # run (stamps in trash/gate-stamps/, inputs in the one table of scripts/lib/gate-stamps.sh); a private lane that keeps its
 # own stamps (the bats lane, file by file) decides itself. The leak and DRY checks always run.
-# --lane <name>: exactly one lane, stamps ignored. Neither is the full gate: they never print the full-run pass line.
+# --lane <name>[,<name>]: exactly these lanes, stamps ignored. Neither is the full gate: they never print the full-run pass line.
+# In a full run the private gate script can name lanes that another computer runs at the same time, on the same files
+# (internal/gates.sh elsewhere); their stamps and seconds are written here, and the gate is green only when they are.
 set -euo pipefail
 # The gate reads no input: its tests get /dev/null, whatever the caller's stdin is (an agent's socket, a terminal).
 exec < /dev/null
@@ -34,12 +37,14 @@ LANES=()
 LANE_PIDS=()
 MODE="full"
 ONLY=""
+# The lanes of this run that another computer runs, and the process here that waits for them.
+ELSEWHERE=""
 
 usage() {
-  echo "usage: scripts/gates.sh [full | --quick | --lane <name> | --help]"
+  echo "usage: scripts/gates.sh [full | --quick | --lane <name>[,<name>] | --help]"
   echo "  full (default)  every lane, stamps ignored: the rule before a commit and a release"
   echo "  --quick         skip a lane (bats: a test file) only when its inputs are unchanged since its last green run (says which and why)"
-  echo "  --lane <name>   run exactly that lane, stamps ignored. Lanes:"
+  echo "  --lane <name>   run exactly that lane (or several: a,b), stamps ignored. Lanes:"
   echo "    dry             zero code clones (jscpd), always part of --quick"
   echo "    check-tree      static export gates on the working tree: denylist, secrets, patterns, images (always part of --quick)"
   echo "    check-internal  owner values in tracked private files (always part of --quick)"
@@ -47,10 +52,12 @@ usage() {
   echo "    bats            layout, export and commit-gate tests"
   echo "    relay           the push relay Worker: typecheck, lint, tests, wire check against the daemon"
   echo "    daemon          typecheck, lint, vitest with coverage floor, build"
+  echo "    app             the iPhone and the Mac app build (Debug, unsigned, example settings; macOS)"
   echo "    swift           FardeskKit tests with coverage floor"
   echo "    ats             App Transport Security check (macOS)"
   echo "  knobs (environment):"
-  echo "    GATES_JOBS=<n>  test workers at once over all lanes (default $(gate_default_jobs) here: half the cores plus one)"
+  echo "    GATES_JOBS=<n>  test workers at once over all lanes (default $(gate_default_jobs) here, by its cores)"
+  echo "    GATES_DAEMON_WORKERS=<n>  workers of the daemon tests (default 4; more only on a computer that does nothing else)"
   echo "    GATES_NICE=<n>  CPU priority of the gate, 0 to 20 (default 10; 0 = normal)"
   echo "  logs of the run: trash/gates-last/<lane>.log, step timings in trash/gates-last/timings.tsv"
 }
@@ -63,9 +70,12 @@ parse_args() {
     --quick) MODE="quick" ;;
     --lane)
       MODE="lane"
-      ONLY="${2:-}"
-      gate_lane_is_known "$ONLY" || { echo "unknown lane '$ONLY'; the lanes are: $GATE_LANES" >&2; exit 2; }
-      lane_available "$ONLY" || { echo "lane '$ONLY' needs internal/gates.sh, which this checkout does not have" >&2; exit 2; }
+      ONLY="$(printf '%s' "${2:-none}" | tr ',' ' ')"
+      local name
+      for name in $ONLY; do
+        gate_lane_is_known "$name" || { echo "unknown lane '$name'; the lanes are: $GATE_LANES" >&2; exit 2; }
+        lane_available "$name" || { echo "lane '$name' needs internal/gates.sh, which this checkout does not have" >&2; exit 2; }
+      done
       ;;
     -h | --help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
@@ -125,8 +135,8 @@ DAEMON_STEPS=""
 # one slot per vitest worker. Without a plain chain with a build (or without a package.json) the gate runs gates:daemon
 # as one step and the Swift and ATS steps after it, as before.
 daemon_split() { printf '%s\n' "$DAEMON_STEPS" | grep -qx build; }
-# The vitest workers: at most 4 (vitest.config.ts says why), at most the budget.
-DAEMON_WORKERS=4
+# The vitest workers: 4 (vitest.config.ts says why; GATES_DAEMON_WORKERS on a computer that does nothing else), at most the budget.
+DAEMON_WORKERS="${GATES_DAEMON_WORKERS:-4}"
 [ "$DAEMON_WORKERS" -le "$GATE_SLOTS" ] || DAEMON_WORKERS="$GATE_SLOTS"
 
 daemon_npm() { (cd "$DAEMON_DIR" && npm run "$@"); }
@@ -154,7 +164,9 @@ daemon_split_gates() {
 daemon_gates() { if daemon_split; then daemon_split_gates; else gate_with_slot daemon_npm gates:daemon; fi; }
 daemon_build() { daemon_npm build; }
 swift_gates() { gate_with_swift_slot bash "$ROOT/scripts/swift-coverage.sh"; }
+swift_build() { gate_with_swift_slot bash "$ROOT/scripts/swift-coverage.sh" build; }
 ats_gates() { bash "$ROOT/scripts/check-ats.sh"; }
+app_gates() { gate_with_slot bash "$ROOT/scripts/app-gate.sh"; }
 dry_gates() { bash "$ROOT/scripts/dry-gate.sh"; }
 private_step() { bash "$PRIVATE" "$1"; }
 
@@ -164,10 +176,14 @@ require_node() {
   fardesk_version_at_least "$have" "$minimum" || { echo "ERROR: node $have is older than the $minimum the daemon needs (daemon/fardeskd/package.json engines)" >&2; exit 1; }
 }
 
-# selected <lane>: is the lane part of this run (a quick run decides per stamp later, in run_step).
+# in_words <word> <words>: is the word one of them.
+in_words() { case " $2 " in *" $1 "*) return 0 ;; esac; return 1; }
+
+# selected <lane>: does the lane run here, in this run (a quick run decides per stamp later, in run_step).
 selected() {
   lane_available "$1" || return 1
-  [ "$MODE" != "lane" ] || [ "$1" = "$ONLY" ]
+  if in_words "$1" "$ELSEWHERE"; then return 1; fi
+  [ "$MODE" != "lane" ] || in_words "$1" "$ONLY"
 }
 
 record() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$LOGS/timings.tsv"; }
@@ -212,12 +228,26 @@ lane() {
   LANE_PIDS+=("$!")
 }
 
-# The "code" lane: the Swift and ATS steps, and the daemon gates first when they are not split (they then also build
-# the daemon the Swift tests start, at their end).
+# The lanes another computer runs, all in one background lane: its seconds per lane come back in elsewhere.tsv, and a
+# green run writes the stamps of the files as they were when it started.
+elsewhere_gates() {
+  local name code=0
+  for name in $ELSEWHERE; do
+    gate_lane_is_always "$name" || hash_for_stamp "$name" > "$LOGS/$name.elsewhere-hash"
+  done
+  bash "$PRIVATE" run-elsewhere $ELSEWHERE || code=$?
+  [ ! -s "$LOGS/elsewhere.tsv" ] || grep -v "$(printf '\t')hook$(printf '\t')" "$LOGS/elsewhere.tsv" >> "$LOGS/timings.tsv"
+  [ "$code" = 0 ] || return "$code"
+  for name in $ELSEWHERE; do
+    [ ! -s "$LOGS/$name.elsewhere-hash" ] || gate_stamp_write "$name" "$(cat "$LOGS/$name.elsewhere-hash")"
+  done
+}
+
+# The "code" lane, only when the daemon gates are not split: they come first, because they build the daemon the Swift
+# tests start at their end.
 code_gates() {
-  local step steps="swift ats"
-  daemon_split || steps="daemon swift ats"
-  for step in $steps; do
+  local step
+  for step in daemon swift ats; do
     selected "$step" || continue
     run_step "$step" "${step}_gates" || return 1
   done
@@ -252,24 +282,30 @@ build_first() {
 # Phase 1: the light leak and DRY lanes first, then the build, then the lanes that use it, side by side.
 start_lanes() {
   local step
+  if [ -n "$ELSEWHERE" ]; then lane elsewhere elsewhere_gates; fi
   if selected dry; then lane dry run_step dry dry_gates; fi
   for step in check-tree check-internal; do
     if selected "$step"; then lane "$step" run_step "$step" private_step "$step"; fi
   done
   build_first || return 1
   if daemon_split && selected daemon; then lane daemon run_step daemon daemon_gates; fi
+  if selected app; then lane app run_step app app_gates; fi
+  # A quick run leaves the build to the Swift lane: it is skipped there when nothing changed.
+  if daemon_split && selected swift && [ "$MODE" = full ]; then lane swift-build swift_build; fi
   for step in cross-version bats relay; do
     if selected "$step"; then lane "$step" run_step "$step" private_step "$step"; fi
   done
   if ! daemon_split && { selected daemon || selected swift || selected ats; }; then lane code code_gates; fi
 }
 
-# Phase 2 (split daemon gates only): the Swift tests and the ATS check, after every other lane, on a quiet machine. Their
-# timing tests failed in 3 of 6 runs while the daemon tests and the bats jobs ran beside them (2026-12-02), and passed
-# alone.
-start_quiet_lanes() {
+# Phase 2 (split daemon gates only): the Swift tests and the ATS check, when every lane here but the daemon tests has
+# ended. The Swift tests take all cores for about a minute; the daemon tests mostly wait for real programs and models.
+start_phase_2() {
+  local step
   daemon_split || return 0
-  if selected swift || selected ats; then lane code code_gates; fi
+  for step in swift ats; do
+    if selected "$step"; then lane "$step" run_step "$step" "${step}_gates"; fi
+  done
 }
 
 wait_lanes() {
@@ -277,12 +313,21 @@ wait_lanes() {
   for pid in ${LANE_PIDS[@]+"${LANE_PIDS[@]}"}; do wait "$pid" || true; done
   LANE_PIDS=()
 }
+# Waits for every lane but the daemon tests and what another computer does.
+wait_for_phase_1() {
+  local i running=()
+  for i in "${!LANE_PIDS[@]}"; do
+    if in_words "${LANES[$i]}" "daemon elsewhere"; then running+=("${LANE_PIDS[$i]}"); else wait "${LANE_PIDS[$i]}" || true; fi
+  done
+  LANE_PIDS=(${running[@]+"${running[@]}"})
+}
 
 # The hook install and the sweep of leftover work folders (#438) are quick and come first, before any private lane starts.
 install_hook() {
   [ -f "$PRIVATE" ] || return 0
-  [ "$MODE" != "lane" ] || gate_lane_is_private "$ONLY" || return 0
-  local started=$SECONDS
+  local started=$SECONDS name private=0
+  for name in $ONLY; do if gate_lane_is_private "$name"; then private=1; fi; done
+  [ "$MODE" != "lane" ] || [ "$private" = 1 ] || return 0
   bash "$PRIVATE" start
   record $((SECONDS - started)) hook ok
 }
@@ -334,14 +379,16 @@ rotate_logs
 gate_tool_versions > /dev/null # once, here: every lane inherits the answer instead of asking xcodebuild again
 label="$MODE"
 [ "$MODE" != "lane" ] || label="lane $ONLY"
+if [ "$MODE" = full ] && [ -f "$PRIVATE" ]; then ELSEWHERE="$(bash "$PRIVATE" elsewhere)"; fi
 echo "== Gates ($label), logs in $LOGS =="
+[ -z "$ELSEWHERE" ] || echo "   on another computer at the same time: $ELSEWHERE"
 echo "   floors enforced: daemon coverage $DAEMON_FLOOR %, FardeskKit lines, functions and regions $SWIFT_FLOOR %, node $MIN_NODE or newer (this run: $(node --version))"
 echo "   budget: $GATE_SLOTS test workers at once (GATES_JOBS), CPU priority nice $GATES_NICE (GATES_NICE)"
 install_hook
 failed=0
 if start_lanes; then
-  wait_lanes
-  start_quiet_lanes
+  wait_for_phase_1
+  start_phase_2
 else
   failed=1
 fi

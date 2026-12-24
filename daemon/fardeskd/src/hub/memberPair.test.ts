@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { TEST_TOKEN, startTestDaemon } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
-import { freePort } from "../../test/support/env.js";
+import { freePort } from "../../test/support/ports.js";
 import { captureIo, runPairCli, waitUntil, writeConfigFile } from "../../test/support/pairCli.js";
 import type { CapturedIo } from "../../test/support/pairCli.js";
 import { windowIdOf } from "../auth/pairCodes.js";

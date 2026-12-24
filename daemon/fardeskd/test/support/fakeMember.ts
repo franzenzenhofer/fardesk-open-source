@@ -10,7 +10,7 @@ import { createLogger } from "../../src/core/log.js";
 import type { Logger } from "../../src/core/log.js";
 import { createPeerMonitor } from "../../src/hub/monitor.js";
 import type { PeerMonitor } from "../../src/hub/monitor.js";
-import { freePort } from "./env.js";
+import { freePort } from "./ports.js";
 
 /** `status`: what the member answered to this POST. */
 export type Received = { path: string; body: string; header: string | undefined; status: number };

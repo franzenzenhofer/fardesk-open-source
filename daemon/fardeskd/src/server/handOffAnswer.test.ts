@@ -30,6 +30,16 @@ let apns: ApnsTestServer;
 let typed = "";
 let panePid = 0;
 
+const LINE_START_CHARS = 30;
+
+/** Starts a pane that runs `command` and resolves once it shows the end of `text`: before that the daemon reads an empty screen, and keeps that answer. */
+async function startShowing(text: string, command: string, size?: { width: number; height: number }): Promise<{ pane: string; panePid: number }> {
+  const started = sandbox.start(command, size);
+  const end = (text.trimEnd().split("\n").at(-1) ?? "").trim().slice(0, LINE_START_CHARS);
+  await waitUntil(() => execFileSync(sandbox.binary, ["capture-pane", "-p", "-t", started.pane], { encoding: "utf8" }).includes(end));
+  return started;
+}
+
 beforeEach(async () => {
   sandbox = createTmuxSandbox();
   apns = await startApnsServer();
@@ -42,7 +52,7 @@ beforeEach(async () => {
   // The pane shows the permission dialog of the Bash fixture, as Claude Code draws it, then records what is typed.
   const dialog = join(daemon.config.stateDir, "dialog.txt");
   writeFileSync(dialog, `${BASH_DIALOG}\n`);
-  panePid = sandbox.start(`sh -c 'cat ${dialog}; while IFS= read -r line; do printf "%s\\n" "$line" >> ${typed}; done; true'`).panePid;
+  panePid = (await startShowing(BASH_DIALOG, `sh -c 'cat ${dialog}; while IFS= read -r line; do printf "%s\\n" "$line" >> ${typed}; done; true'`)).panePid;
   await seedHookTranscript(daemon, () => { setRegistry("waiting"); });
 });
 
@@ -222,16 +232,19 @@ describe("a permission that timed out", () => {
   });
 });
 
+/** The session moves to another pane, in one step: its registry entry names that pane's process instead of the one before. */
+function moveTo(pid: number, status = "waiting"): void {
+  daemon.home.removeRegistry(panePid);
+  panePid = pid;
+  daemon.home.addRegistry({ fixture: "busy", sessionId: HOOK_SESSION_ID, pid, overrides: { status, waitingFor: "dialog open" } });
+}
+
 /** A pane of 100 x 30 that prints `text` (no echo of typed keys, as in Claude Code's raw mode) and records what is typed. */
-function showInSmallPane(text: string, status = "waiting"): string {
+async function showInSmallPane(text: string, status = "waiting"): Promise<void> {
   const dialog = join(daemon.config.stateDir, "pane-dialog.txt");
   writeFileSync(dialog, text);
-  // The session moves to the new pane: its registry entry names the new pane's process instead of the first one's.
-  daemon.home.removeRegistry(panePid);
-  const started = sandbox.start(`sh -c 'stty -echo; cat ${dialog}; while IFS= read -r line; do printf "%s\\n" "$line" >> ${typed}; done; true'`, { width: 100, height: 30 });
-  panePid = started.panePid;
-  daemon.home.addRegistry({ fixture: "busy", sessionId: HOOK_SESSION_ID, pid: panePid, overrides: { status, waitingFor: "dialog open" } });
-  return started.pane;
+  const started = await startShowing(text, `sh -c 'stty -echo; cat ${dialog}; while IFS= read -r line; do printf "%s\\n" "$line" >> ${typed}; done; true'`, { width: 100, height: 30 });
+  moveTo(started.panePid, status);
 }
 
 const screenFixture = (name: string): string => readFileSync(new URL(`../../test/fixtures/screens/${name}`, import.meta.url), "utf8");
@@ -246,7 +259,7 @@ describe("a dialog no request describes (feature screen-dialogs, #255)", () => {
 
   it("shows the dialog's own words and choices, and types the chosen number only into that same dialog", async () => {
     expect(await daemon.call("GET", "/v1/machine")).toMatchObject({ json: { features: expect.arrayContaining(["screen-dialogs"]) as unknown } });
-    showInSmallPane(screenFixture("dialog-model-picker.txt").replace(/\n+$/u, ""));
+    await showInSmallPane(screenFixture("dialog-model-picker.txt").replace(/\n+$/u, ""));
     await waitingAtDialog();
     const shown = await screenDialog();
     expect(shown).toMatchObject({ shown: true });
@@ -259,7 +272,7 @@ describe("a dialog no request describes (feature screen-dialogs, #255)", () => {
   });
 
   it("types nothing when the screen no longer shows the words the phone was shown", async () => {
-    showInSmallPane(screenFixture("dialog-model-picker.txt").replace(/\n+$/u, ""));
+    await showInSmallPane(screenFixture("dialog-model-picker.txt").replace(/\n+$/u, ""));
     await waitingAtDialog();
     const response = await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/screen-dialog`, { id: "0".repeat(64), digit: "2" });
     expect(response.status).toBe(409);
@@ -269,7 +282,7 @@ describe("a dialog no request describes (feature screen-dialogs, #255)", () => {
   });
 
   it("offers the options of a dialog without numbers, and refuses a choice it does not have", async () => {
-    showInSmallPane(screenFixture("dialog-trust-folder.txt"));
+    await showInSmallPane(screenFixture("dialog-trust-folder.txt"));
     await waitingAtDialog();
     const { dialog } = await screenDialog();
     expect(dialog?.choices).toEqual([{ digit: "1", label: "No, exit" }, { digit: "2", label: "Yes, I trust this folder" }]);
@@ -277,15 +290,26 @@ describe("a dialog no request describes (feature screen-dialogs, #255)", () => {
     expect(typedText()).toBe("");
   });
 
+  it("shows a dialog soon that was not drawn yet when the phone first asked", async () => {
+    const [dialog, drawn] = [join(daemon.config.stateDir, "late-dialog.txt"), join(daemon.config.stateDir, "drawn")];
+    writeFileSync(dialog, screenFixture("dialog-trust-folder.txt"));
+    const { panePid: latePid } = sandbox.start(`sh -c 'until [ -e ${drawn} ]; do sleep 0.1; done; cat ${dialog}; sleep 300; true'`, { width: 100, height: 30 });
+    moveTo(latePid);
+    await waitingAtDialog();
+    expect((await screenDialog()).shown).toBe(false);
+    writeFileSync(drawn, "");
+    await waitUntil(async () => (await screenDialog()).shown === true);
+  });
+
   it("has nothing to show while the chat does not wait, and refuses an answer then", async () => {
-    showInSmallPane(screenFixture("dialog-model-picker.txt"), "busy");
+    await showInSmallPane(screenFixture("dialog-model-picker.txt"), "busy");
     await waitUntil(() => summary()?.pid === panePid && summary()?.waitingFor === null);
     expect(await screenDialog()).toEqual({ shown: false, reason: "the chat does not wait at a dialog at the computer" });
     expect((await daemon.call("POST", `/v1/sessions/${HOOK_SESSION_ID}/screen-dialog`, { id: "a".repeat(64), digit: "1" })).status).toBe(409);
   });
 
   it("leaves a dialog that a request describes to that request's card", async () => {
-    showInSmallPane(screenFixture("question-answered-permission-open.txt"));
+    await showInSmallPane(screenFixture("question-answered-permission-open.txt"));
     await handOff("PermissionRequest-bash.json");
     expect(await screenDialog()).toEqual({ shown: false, reason: "the chat waits for a request: answer it on its card" });
   });
@@ -296,11 +320,10 @@ describe("a dialog no request describes (feature screen-dialogs, #255)", () => {
 describe("a permission whose dialog is taller than the terminal (#254)", () => {
   const fixtureLines = (name: string): string[] => screenFixture(name).replace(/\n$/u, "").split("\n");
 
-  /** Resolves once the list names the new pane's process and the dialog's footer is drawn: before that the daemon reads the first pane, or an empty one. */
+  /** Resolves once the list names the new pane's process: before that the daemon reads the first pane. */
   async function showTallDialog(dialog: string): Promise<void> {
-    const pane = showInSmallPane(dialog);
-    const screen = (): string => execFileSync(sandbox.binary, ["capture-pane", "-p", "-t", pane], { encoding: "utf8" });
-    await waitUntil(() => summary()?.pid === panePid && screen().split("\n").some((line) => CANCEL_FOOTER.test(line)));
+    await showInSmallPane(dialog);
+    await waitUntil(() => summary()?.pid === panePid);
   }
 
   it("is answered from the phone: the screen is read with the lines above it that the dialog reaches into", async () => {

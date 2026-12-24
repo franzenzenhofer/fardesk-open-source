@@ -18,28 +18,31 @@ struct FeedRowBuilderTests {
         #expect(again.items == render.items)
     }
 
-    /// Median seconds to build the render after one new answer on a feed of `count` rows (the previous render reused).
-    private static func oneNewAnswer(onFeedOf count: Int) -> Double {
-        var blocks = F.blocks(count)
-        var edits = FeedBlockEdits()
-        edits.changed(from: 0)
-        var render = FeedItems.make(F.input(blocks, edits: edits), style: F.style, previous: nil) { _ in [] }
-        var times: [Double] = []
-        for sample in 0..<SessionFeedCostTests.samples {
+    /// A feed of `count` rows, drawn once, that gets new answers.
+    private struct GrowingFeed {
+        private var blocks: [FeedBlock]
+        private var edits = FeedBlockEdits()
+        private var render: FeedRender
+
+        init(count: Int) {
+            blocks = F.blocks(count)
+            edits.changed(from: 0)
+            render = FeedItems.make(F.input(blocks, edits: edits), style: F.style, previous: nil) { _ in [] }
+        }
+
+        /// Seconds to build the render after one new answer (the previous render reused).
+        mutating func addAnswer(_ sample: Int) -> Double {
             edits.changed(from: blocks.count)
             blocks.append(.assistant(id: "new\(sample)", text: "A new answer **\(sample)** with `code`\nand a second line"))
             let input = F.input(blocks, version: sample + 2, edits: edits)
             let previous = render
-            times.append(SessionFeedCostTests.seconds {
-                render = FeedItems.make(input, style: F.style, previous: previous, parse: ParsedMarkdown.parse)
-            })
+            return CostMeasure.seconds { render = FeedItems.make(input, style: F.style, previous: previous, parse: ParsedMarkdown.parse) }
         }
-        return SessionFeedCostTests.median(times)
     }
 
     @Test func oneNewAnswerCostsAboutTheSameOnALongFeedAsOnAShortOne() {
-        let short = Self.oneNewAnswer(onFeedOf: 200)
-        let long = Self.oneNewAnswer(onFeedOf: 2000)
+        var shortFeed = GrowingFeed(count: 200), longFeed = GrowingFeed(count: 2000)
+        let (short, long) = CostMeasure.fastest({ shortFeed.addAnswer($0) }, { longFeed.addAnswer($0) })
         print("BUILD-MEASURE one new answer: 200 rows \(short * 1e6) us, 2000 rows \(long * 1e6) us, ratio \(long / short)")
         #expect(long < short * 4, "10 times the rows must not cost more than 4 times as much")
     }

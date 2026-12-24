@@ -7,7 +7,7 @@ import { createClaudeHome } from "../../../test/support/claudeHome.js";
 import type { ClaudeHome } from "../../../test/support/claudeHome.js";
 import { setupBroker } from "../../../test/support/brokerSetup.js";
 import { testConfig } from "../../../test/support/daemon.js";
-import { freePort } from "../../../test/support/env.js";
+import { freePort } from "../../../test/support/ports.js";
 import { NOT_AN_ERROR } from "../../../test/support/fakeAgents.js";
 import type { ProgramFinder } from "../program.js";
 import type { AgentHost, AgentRuntime } from "../types.js";

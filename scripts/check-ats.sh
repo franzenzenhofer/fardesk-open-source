@@ -88,7 +88,8 @@ PROBE_WITHOUT="$(make_bundle probe-without "$WORK/ats-probe" without)"
 # 3. ATS is active in a bundle: plain HTTP to a public IP literal (TEST-NET-3) is refused before any connection.
 PUBLIC_URL="http://203.0.113.7:9/"
 for probe in "$PROBE_WITH" "$PROBE_WITHOUT"; do
-  answer="$("$probe" "$PUBLIC_URL")"
+  answer="$("$probe" "$PUBLIC_URL")" ||
+    fail "macOS did not let the freshly built probe app run (exit $?). When that stays so, its program check hangs: sudo killall syspolicyd (it starts again by itself)"
   [ "$answer" = "error NSURLErrorDomain#-1022" ] || fail "ATS did not refuse plain HTTP to a public IP literal in $(basename "$(dirname "$(dirname "$(dirname "$probe")")")"): got '$answer'"
 done
 echo "check-ats: OK ATS is active in a bundle (plain HTTP to a public IP refused, -1022), with and without the exception"

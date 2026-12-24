@@ -8,7 +8,8 @@ import { startTestDaemon, testConfig, writeConfigFile } from "../../test/support
 import type { TestDaemon } from "../../test/support/daemon.js";
 import { createClaudeHome } from "../../test/support/claudeHome.js";
 import { trackHomes } from "../../test/support/trackedHomes.js";
-import { freePort, makeTempDir, sleep, waitUntil } from "../../test/support/env.js";
+import { makeTempDir, sleep, waitUntil } from "../../test/support/env.js";
+import { freePort } from "../../test/support/ports.js";
 import { fireHook, hookFixtureText, seedHookSession } from "../../test/support/hookSession.js";
 import { createLogger } from "../core/log.js";
 import { buildHookCommand } from "../agents/claude/hooks/command.js";

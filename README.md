@@ -39,7 +39,7 @@ Install Fardesk on this computer: https://fardesk.franzai.com
 - <img src="docs/install/terminal.svg" width="32" height="32" alt=""> [**Claude Code**](https://code.claude.com/docs/en/quickstart#step-1-install-claude-code)<br>
   On your Mac or Linux computer.
 - <img src="docs/install/download.svg" width="32" height="32" alt=""> [**Fardesk on the App Store**](https://apps.apple.com/app/id6835099723)<br>
-  For iPhone or iPad. Mac app in App Store review.
+  For iPhone, iPad and Mac.
 
 ### 2. Paste the prompt
 
@@ -137,9 +137,9 @@ Full detail, limits and how to report a problem: [SECURITY.md](SECURITY.md).
 
 The install steps above list what you need. In addition:
 
-- Only for your own build of the app (the Mac app until it is out of App Store review): a Mac with Xcode (the project
-  targets iOS 26 and macOS 26, Swift 6) and an Apple account. A free account works, but the app must be reinstalled
-  every 7 days and has no push notifications. A paid developer account gives push and TestFlight.
+- Only for your own build of the app: a Mac with Xcode (the project targets iOS 26 and macOS 26, Swift 6) and an
+  Apple account. A free account works, but the app must be reinstalled every 7 days and has no push notifications.
+  A paid developer account gives push and TestFlight.
 - Linux: systemd, for the user service the daemon runs as.
 - Optional: one always-on machine (a small Linux server or a Mac) as the hub, so the phone talks to one address.
 - Optional: tmux or Ghostty, so Fardesk can type into sessions you started in a terminal.
@@ -268,11 +268,10 @@ for example from `claude setup-token`), the chat gets that token; otherwise the 
 It can. See "What it does not do".
 
 **Do I have to build the app myself?**
-No, for iPhone and iPad: [Fardesk is on the App Store](https://apps.apple.com/app/id6835099723), free. The Mac app is
-in App Store review; until it is out, build it yourself with [AGENT-INSTALL.md](AGENT-INSTALL.md). The App Store app
+No. [Fardesk is on the App Store](https://apps.apple.com/app/id6835099723) for iPhone, iPad and Mac, free. The app
 talks only to your own computers over Tailscale; its push goes through the optional push relay, which forwards
-notifications that are sealed on your computer and cannot read them. You can always build the app yourself from this
-repository instead.
+notifications that are sealed on your computer and cannot read them. You can also build the app yourself from this
+repository with [AGENT-INSTALL.md](AGENT-INSTALL.md).
 
 **Did an agent really install it?**
 The install file is written for an agent and is tested by having a fresh Claude Code session follow only that

@@ -68,4 +68,18 @@ struct EventTelemetryTests {
             }
         }
     }
+
+    /// A call that is refused can notice it before the next look at the hub's list: the same event, once.
+    @Test func aMachineACallFindsOfflineIsTheSameEvent() async throws {
+        try await HubRig.with { rig in
+            try await StoreSandbox.with { sandbox in
+                let (model, peer) = try await sandbox.hubModelWithLivePeer(for: rig)
+                model.markMachineOffline(peer, problem: "no answer")
+                model.markMachineOffline(peer, problem: "no answer")
+                let events = model.configuration.telemetry.pending.filter { $0.area == "hub" && $0.message.contains("went offline") }
+                #expect(events.map(\.message) == ["\(HubRig.peerName) went offline: no answer"])
+                model.stop()
+            }
+        }
+    }
 }

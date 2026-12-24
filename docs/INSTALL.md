@@ -16,7 +16,7 @@ Install Fardesk on this computer: https://fardesk.franzai.com
 - <img src="install/terminal.svg" width="32" height="32" alt=""> [**Claude Code**](https://code.claude.com/docs/en/quickstart#step-1-install-claude-code)<br>
   On your Mac or Linux computer.
 - <img src="install/download.svg" width="32" height="32" alt=""> [**Fardesk on the App Store**](https://apps.apple.com/app/id6835099723)<br>
-  For iPhone or iPad. Mac app in App Store review.
+  For iPhone, iPad and Mac.
 
 ### 2. Paste the prompt
 

@@ -1,6 +1,6 @@
 // A real `tailscale` executable in a temp dir: fails N times, then reports Running with the address in <dir>/address
 // (no address file = Stopped). Put `dir` first on PATH to make the daemon find it like the real one.
-import { chmodSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { vi } from "vitest";
 import { makeTempDir } from "./env.js";
@@ -17,7 +17,7 @@ const SCRIPT = [
   "fi",
   'if [ "$1" = "ip" ]; then cat "$dir/address"; exit 0; fi',
   'if [ "$1" = "whois" ]; then',
-  '  if [ -f "$dir/whois-delay" ]; then sleep "$(cat "$dir/whois-delay")"; fi',
+  '  if [ -f "$dir/whois-delay" ]; then echo "$3" >> "$dir/slow-whois-calls"; sleep "$(cat "$dir/whois-delay")"; fi',
   '  if [ -f "$dir/whois-$3.json" ]; then cat "$dir/whois-$3.json"; exit 0; fi',
   '  echo "peer not found" >&2; exit 1',
   "fi",
@@ -49,6 +49,8 @@ export type FakeTailscale = {
   failNext(count: number): void;
   /** Every `whois` call now takes this many seconds before it answers. */
   setWhoisDelay(seconds: number): void;
+  /** Whether a `whois` call has begun since `setWhoisDelay`: the daemon has the request that asked for it. */
+  slowWhoisBegan(): boolean;
   /** Replaces the whole answer of `status --json` (for a Peer list); null = back to the plain Running/Stopped answer. */
   setStatus(raw: string | null): void;
   /** The tailnet address now reported; null = Tailscale reports Stopped. */
@@ -72,6 +74,7 @@ export function createFakeTailscale(address: string | null): FakeTailscale {
     clearDevice: (whoisAddress) => { rmSync(join(dir, `whois-${whoisAddress}.json`), { force: true }); },
     setDevice: (whoisAddress, device) => { setRaw(whoisAddress, whoisJson(whoisAddress, device)); },
     setWhoisDelay: (seconds) => { writeFileSync(join(dir, "whois-delay"), `${seconds}\n`); },
+    slowWhoisBegan: () => existsSync(join(dir, "slow-whois-calls")),
     failNext: (count) => {
       writeFileSync(join(dir, "failures-left"), `${count}\n`);
     },

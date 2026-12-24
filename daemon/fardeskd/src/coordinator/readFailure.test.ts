@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { describe, expect, it } from "vitest";
 import { LOCAL_NAME, PEER_NAME, UNLINKED_NAME, linkedPairSuite, runTool } from "../../test/support/coordinator.js";
 import { rejected } from "../../test/support/errors.js";
-import { freePort } from "../../test/support/env.js";
+import { freePort } from "../../test/support/ports.js";
 import { errorResponseSchema } from "../contract/schema.js";
 import { FardeskError } from "../core/errors.js";
 import { createRemoteEndpoint } from "./remoteEndpoint.js";

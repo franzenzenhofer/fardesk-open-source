@@ -6,7 +6,7 @@ import type { ClaudeHome } from "../../test/support/claudeHome.js";
 import { captureIo, writeCliConfig } from "../../test/support/cliConfig.js";
 import { startTestDaemon, writeConfigFile, TEST_TOKEN } from "../../test/support/daemon.js";
 import type { TestDaemon } from "../../test/support/daemon.js";
-import { freePort } from "../../test/support/env.js";
+import { freePort } from "../../test/support/ports.js";
 import { AUDIT_FILE, createAuditLog } from "../audit/store.js";
 import { createRealOwned } from "../agents/claude/service/ownedFactory.js";
 import { parseSince } from "./auditCommand.js";

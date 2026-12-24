@@ -13,7 +13,8 @@ export type TmuxSandbox = {
   /** Starts a detached session running `command` (80 x 24, or `size`); resolves to its first pane id and pane pid. */
   start(command: string, size?: { width: number; height: number }): { pane: string; panePid: number };
   paneIds(): string[];
-  childOf(pid: number): Promise<number>;
+  /** The child of `pid` that runs `program`. Not just any child: a login shell runs short-lived programs of its own while it starts. */
+  childOf(pid: number, program: string): Promise<number>;
   dispose(): void;
 };
 
@@ -84,10 +85,10 @@ export function createTmuxSandbox(): TmuxSandbox {
       return { pane, panePid: Number(panePid) };
     },
     paneIds: () => listPanes(tmux),
-    async childOf(pid): Promise<number> {
+    async childOf(pid, program): Promise<number> {
       let found = 0;
       await waitUntil(() => {
-        found = Number(spawnPgrep(pid));
+        found = Number(spawnPgrep(pid, program));
         return found > 0;
       });
       return found;
@@ -124,9 +125,9 @@ function killAll(pids: number[]): void {
   }
 }
 
-function spawnPgrep(parent: number): string {
+function spawnPgrep(parent: number, program?: string): string {
   try {
-    return execFileSync("pgrep", ["-P", String(parent)], { encoding: "utf8" }).split("\n")[0] ?? "";
+    return execFileSync("pgrep", ["-P", String(parent), ...(program === undefined ? [] : ["-x", program])], { encoding: "utf8" }).split("\n")[0] ?? "";
   } catch {
     return "";
   }

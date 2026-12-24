@@ -38,7 +38,7 @@ export function removeProjectFolders(cwd: string, claudeHome: string = CLAUDE_HO
  */
 export function removeProjectFoldersOfRun(claudeHome: string = CLAUDE_HOME, runFolder: string = tmpdir()): void {
   if (!RUN_FOLDER.test(basename(runFolder))) throw new Error(`not the temp folder of a test run: ${runFolder}`);
-  removeFoldersStartingWith(encodeCwd(`${realpathSync(runFolder)}/`), claudeHome);
+  removeFoldersStartingWith(encodeCwd(`${existsSync(runFolder) ? realpathSync(runFolder) : runFolder}/`), claudeHome);
 }
 
 function removeFoldersStartingWith(prefix: string, claudeHome: string): void {

@@ -42,19 +42,17 @@ struct OutboxScanTests {
         #expect(outbox.isDelivered(rowID: "just-before") && !outbox.isDelivered(rowID: "after"))
     }
 
-    /// Median seconds of a reconcile that finds nothing, on a feed of `count` rows.
-    private func reconcileCost(onFeedOf count: Int) throws -> Double {
+    /// A reconcile that finds nothing, on a feed of `count` rows; gives its seconds.
+    private func reconcile(onFeedOf count: Int) throws -> (_ sample: Int) -> Double {
         let rows = try history(count)
-        let times = (0..<25).map { _ -> Double in
+        return { _ in
             var (outbox, _) = outbox("no row says this")
-            return SessionFeedCostTests.seconds { outbox.reconcile(ref, rows: rows) }
+            return CostMeasure.seconds { outbox.reconcile(ref, rows: rows) }
         }
-        return times.sorted()[times.count / 2]
     }
 
     @Test func aMessageInFlightCostsTheSameOnALongFeedAsOnAShortOne() throws {
-        let short = try reconcileCost(onFeedOf: 200)
-        let long = try reconcileCost(onFeedOf: 5000)
+        let (short, long) = CostMeasure.fastest(try reconcile(onFeedOf: 200), try reconcile(onFeedOf: 5000))
         print("OUTBOX-MEASURE reconcile: 200 rows \(short * 1e6) us, 5000 rows \(long * 1e6) us, ratio \(long / short)")
         #expect(long < max(short * 4, 0.00005), "25 times the rows must not cost more than 4 times as much")
     }

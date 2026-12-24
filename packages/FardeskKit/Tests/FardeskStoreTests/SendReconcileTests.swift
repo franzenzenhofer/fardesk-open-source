@@ -60,9 +60,7 @@ struct SendReconcileTests {
     @Test func theSameWordsSentTwiceThroughARealHubMarkTheNewRowOnly() async throws {
         try await HubRig.with { rig in
             try await StoreSandbox.with { sandbox in
-                let model = try await sandbox.startedHubModel(for: rig)
-                let peer = HubIdentity.machineID(name: HubRig.peerName)
-                try await model.waitUntilOnline(peer)
+                let (model, peer) = try await sandbox.hubModelWithLivePeer(for: rig)
                 let ref = SessionRef(machineID: peer, sessionID: SeedSession.hookSessionID)
                 await model.openSession(ref)
                 let existing = model.feeds.feed(for: SessionRef(machineID: peer, sessionID: ref.sessionID)).activities.compactMap { row -> (String, String)? in

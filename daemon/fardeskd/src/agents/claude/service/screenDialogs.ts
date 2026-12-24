@@ -2,7 +2,8 @@
 // chat's terminal with the same readers as a hand-off answer, and a numbered choice typed only into the very same dialog.
 //
 // When the screen is read: only when a phone asks (GET /v1/sessions/:id/screen-dialog), only while the chat waits at the
-// computer with no open request, and at most once per SCREEN_REFRESH_MS per chat (a Ghostty read passes the clipboard);
+// computer with no open request, and at most once per SCREEN_REFRESH_MS per chat (a Ghostty read passes the clipboard),
+// or per NOTHING_SHOWN_MS when the last read found no dialog: it may still have been drawing;
 // a chat that leaves that state forgets its read. The text goes to the asking phone only: never into the session list,
 // the stream, a push or a log line. An answer reads the screen again, without the cache, and types the digit only when
 // the dialog there has exactly the words (`id`, SHA-256 of the whole text) the phone was shown (#240, M-1). A choice
@@ -17,6 +18,7 @@ import { confirmPointed } from "./pointerKeys.js";
 import type { PointedChoice, PointerPad } from "./pointerKeys.js";
 
 export const SCREEN_REFRESH_MS = 30_000;
+const NOTHING_SHOWN_MS = 3_000;
 const AT_COMPUTER = "answer it at the computer";
 const OPEN_REQUEST_STATES: readonly string[] = ["pending", "terminal"];
 
@@ -76,7 +78,7 @@ export function createScreenDialogs(deps: Pick<ActionDeps, "store">, broker: Bro
         return { shown: false, reason };
       }
       const cached = cache.get(sessionId);
-      if (cached !== undefined && now() - cached.at < SCREEN_REFRESH_MS) return cached.result;
+      if (cached !== undefined && now() - cached.at < (cached.result.shown ? SCREEN_REFRESH_MS : NOTHING_SHOWN_MS)) return cached.result;
       const result = await readFresh(screens, sessionId, now);
       cache.set(sessionId, { at: now(), result });
       return result;

@@ -14,7 +14,7 @@ const seed = async (pid: number, overrides: Record<string, unknown> = {}): Promi
 
 async function kill(id: string, body?: unknown): Promise<unknown> {
   const response = await rig.daemon.call("POST", `/v1/sessions/${id}/kill`, body);
-  expect(response.status).toBe(200);
+  expect(response.status, JSON.stringify(response.json)).toBe(200);
   return killResultSchema.parse(response.json);
 }
 
@@ -64,7 +64,7 @@ describe("reply into a tmux pane", () => {
 describe("kill with closeTab in tmux", () => {
   it("kills claude and its pane, and reports pane", async () => {
     const { pane, panePid } = rig.sandbox.start("sh -c 'sleep 300; exec sleep 300'");
-    const claudePid = await rig.sandbox.childOf(panePid);
+    const claudePid = await rig.sandbox.childOf(panePid, "sleep");
     const { id } = await seed(claudePid);
     expect(await kill(id, { closeTab: true })).toEqual({ ok: true, closed: "pane" });
     expect(isProcessAlive(claudePid)).toBe(false);
@@ -74,7 +74,7 @@ describe("kill with closeTab in tmux", () => {
 
   it("leaves the pane alone without closeTab, with an empty body or closeTab false", async () => {
     const { pane, panePid } = rig.sandbox.start("sh -c 'sleep 300; exec sleep 300'");
-    const claudePid = await rig.sandbox.childOf(panePid);
+    const claudePid = await rig.sandbox.childOf(panePid, "sleep");
     const { id } = await seed(claudePid);
     expect(await kill(id, { closeTab: false })).toEqual({ ok: true, closed: "none" });
     expect(rig.sandbox.paneIds()).toContain(pane);

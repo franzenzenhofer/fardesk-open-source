@@ -3,10 +3,11 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../test/support/env.js";
 import { encodeCwd, removeProjectFolders, removeProjectFoldersOfRun, RUN_FOLDER_PREFIX } from "../../test/support/projectFolders.js";
+import { writeWrapper } from "../../test/support/terminals.js";
 import { SANDBOX_ENV } from "./sandbox.js";
 
 const MKDTEMP_SUFFIX = /^[A-Za-z0-9]{6}$/;
@@ -26,6 +27,14 @@ describe("the run's temp folder", () => {
   it("leaves a socket path four folders deep inside it well under the 104-byte limit of macOS", () => {
     const deepest = join(realpathSync(tmpdir()), "fdk-XXXXXX", "tmux-501", "fardesk-test-stale-0");
     expect(deepest.length).toBeLessThan(MACOS_SOCKET_PATH_LIMIT - SOCKET_HEADROOM);
+  });
+
+  it("has a tmux folder of its own for every test file, so no test daemon sees the terminals of another test", () => {
+    const own = process.env["TMUX_TMPDIR"] ?? "";
+    expect(dirname(own)).toBe(realpathSync(tmpdir()));
+    const { socket } = writeWrapper();
+    expect(socket.startsWith(`${own}/`)).toBe(true);
+    expect(socket.length).toBeLessThan(MACOS_SOCKET_PATH_LIMIT - SOCKET_HEADROOM);
   });
 
   it("holds the folders the helpers make", () => {

@@ -1,6 +1,6 @@
 // Shared helpers for tests. Real temp dirs, real ports, real waiting. No mocks.
 import { mkdtempSync, realpathSync } from "node:fs";
-import { createConnection, createServer } from "node:net";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,23 +17,6 @@ export function fixturePath(...parts: string[]): string {
 // Short real path (macOS tmpdir is a symlink; Unix socket paths must stay under 104 bytes).
 export function makeTempDir(prefix = "fd-"): string {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
-}
-
-export async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      if (address === null || typeof address === "string") {
-        reject(new Error("no port assigned"));
-        return;
-      }
-      server.close(() => {
-        resolve(address.port);
-      });
-    });
-  });
 }
 
 // True when something accepts TCP connections on that local port.

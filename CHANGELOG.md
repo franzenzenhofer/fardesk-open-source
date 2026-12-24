@@ -8,6 +8,14 @@ The daemon, the app and the command-line tool share one version and are updated 
 
 ## [Unreleased]
 
+## [4.49.2] - 2026-12-24
+
+### Changed
+- The install guide and the README say that the Mac app is in the App Store, like the one for iPhone and iPad.
+
+### Fixed
+- A question in a terminal that was still being drawn when the phone first looked shows up within seconds. Before, the phone could say for half a minute that there was nothing to answer.
+
 ## [4.49.1] - 2026-12-23
 
 ### Fixed

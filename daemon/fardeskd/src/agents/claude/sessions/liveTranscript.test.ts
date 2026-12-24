@@ -41,7 +41,7 @@ function expectSameAsWhole(lines: readonly TranscriptLine[], tail: TailLimits): 
     expect(live.activities()).toEqual(whole);
     expect(live.summary()).toEqual(summarise(soFar, SUMMARY_MAX_CHARS));
     for (const activity of change.changed) seen.set(activity.id, activity);
-    for (const activity of whole) expect(seen.get(activity.id)).toEqual(activity);
+    expect(whole.map((activity) => seen.get(activity.id))).toEqual(whole);
     finished.push(...change.finished.map((call) => call.id));
   }
   expect(finished.toSorted()).toEqual(finishedToolCalls(lines).map((call) => call.id).toSorted());
@@ -58,7 +58,9 @@ describe("the live transcript against the whole mapping", () => {
       lines.push(user(second, `Step ${second}`), toolUse(second + 1, `read-${second}`, "Read", { file_path: `/work/project/file-${second}.ts` }));
       lines.push(toolResult(second + 2, `read-${second}`, "content"), toolUse(second + 3, `bash-${second}`, "Bash", { command: `echo ${second}` }), toolResult(second + 4, `bash-${second}`, "ok"));
     }
-    expectSameAsWhole(lines, TINY_TAIL);
+    // Every step maps the whole chat again, so the time grows with the square of the length: the tiny limits cut every
+    // few lines and need no 1,500 of them, the real ones cut three times in 1,500.
+    expectSameAsWhole(lines.slice(0, 400), TINY_TAIL);
     expectSameAsWhole(lines, { max: 600, keep: 200 });
   });
 
